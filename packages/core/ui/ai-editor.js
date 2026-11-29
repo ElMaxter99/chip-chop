@@ -30,13 +30,13 @@
   }
 
   // Configuración básica por herramienta: modelo de cada etapa (potente para descubrir/mocks/reparar, barato para flujos).
-  // Solo se propone un modelo que esté en la lista real de la herramienta; si no hay, queda «Predeterminado». Nada va escrito a mano.
+  // Con Copilot se propone el más barato de la lista real (mini/haiku/flash/lite) en todas las etapas: el predeterminado de la cuenta puede ser caro. Solo se propone un modelo que esté en la lista real; si no hay, queda «Predeterminado». Nada va escrito a mano.
   var PRESET = { claude: { discover: "sonnet", flows: "haiku", mocks: "sonnet", repair: "sonnet" } };
   function preset(provider, info, ids) {
     var i = info[provider] || {}, opts = (i.models && i.models.options) || [], base = PRESET[i.type] || {}, out = {};
     ids.forEach(function (id) {
       var m = base[id];
-      if (!m && i.type === "copilot" && id === "flows") { var cheap = opts.filter(function (o) { return /mini|haiku|flash|lite/i.test(o.value); })[0]; m = cheap && cheap.value; }
+      if (!m && i.type === "copilot") { var cheap = opts.filter(function (o) { return /mini|haiku|flash|lite/i.test(o.value); })[0]; m = cheap && cheap.value; }
       var o = { provider: provider }; if (m && opts.some(function (x) { return x.value === m; })) o.model = m; out[id] = o;
     });
     return out;

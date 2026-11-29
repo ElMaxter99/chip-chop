@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { loadAiConfig, runAi, testProvider } from "./ai.js";
+import { loadAiConfig, planAi, runAi, testProvider } from "./ai.js";
 import { hasCatalog, loadCatalog } from "./catalog.js";
 import { failureReasons, rerender, reportDir, type Mode } from "./compare.js";
 import { doctor } from "./doctor.js";
@@ -24,7 +24,7 @@ const COMMANDS: Record<string, string> = {
   compare: "Capture two refs and write the comparison report",
   report: "Re-render HTML/Markdown from an existing comparison",
   graph: "Print the flow graph (Mermaid) of the catalog",
-  ai: "ai run [stages] | ai test <provider> [--model m] | ai show   (uses your Claude/Copilot CLI)",
+  ai: "ai plan | ai run [stages] | ai test <provider> [--model m] | ai show   (uses your Claude/Copilot CLI)",
   ui: "Open the local app in your browser",
   doctor: "Check node, git, Chromium and the AI CLIs",
   update: "update [--check] | update channel [stable|latest]   (GitHub releases; latest includes release candidates)",
@@ -53,6 +53,7 @@ function help(): string {
     "  --no-install          skip dependency install in the worktree   --keep-worktree",
     "  --framework angularjs|angular|react|other   init   --force   init: overwrite",
     "  --dry-run             ai run: print the commands without running them",
+    "  --force               ai run/plan: run every stage even if nothing changed since last time",
     "  --no-open             ui: do not open the browser   --port <n>",
     "  --check / --channel stable|latest   update: only look / pick the channel for this run",
   ].join("\n");
@@ -194,10 +195,19 @@ async function main(): Promise<number> {
         console.log(JSON.stringify(loadAiConfig(appDir), null, 2));
         return 0;
       }
+      if (sub === "plan") {
+        const p = planAi(appDir, undefined, !!o.force);
+        console.log(`code scan: ${p.scan.framework}, ${p.scan.routes} routes, ${p.scan.modals} modals, ${p.scan.endpoints} network calls, ${p.scan.files} source files, ${p.scan.unresolved} unresolved`);
+        for (const x of p.stages) console.log(`${x.willRun ? "RUN " : "skip"} ${x.stage.padEnd(8)} ${x.provider}${x.model ? ` / ${x.model}` : ""}  ~${x.promptTokens} prompt tokens  (${x.reason})`);
+        console.log(`at most ${p.maxInvocations} AI call(s); caps: ${p.limits.maxTurns} turns, ${p.limits.maxAiCredits} AI credits per stage, ${p.limits.maxRunAiCredits} AI credits per run`);
+        for (const w of p.warnings) console.log(`warning: ${w}`);
+        return 0;
+      }
       if (sub === "run") {
         const stages = pos.slice(2) as StageName[];
-        const r = await runAi({ appDir, log, dryRun: !!o["dry-run"], ...(stages.length ? { stages } : {}), ...(str("extra") ? { extra: str("extra")! } : {}) });
-        console.log(r.ok ? "OK: catalog validates." : `Still invalid after repairs:\n${r.issues}`);
+        const r = await runAi({ appDir, log, dryRun: !!o["dry-run"], force: !!o.force, ...(stages.length ? { stages } : {}), ...(str("extra") ? { extra: str("extra")! } : {}) });
+        for (const w of r.warnings) console.log(`warning: ${w}`);
+        console.log(r.ok ? "OK: catalog validates." : `Not done:\n${r.issues}`);
         return r.ok ? 0 : 1;
       }
       console.error("usage: chip-chop ai run [discover|flows|mocks|repair ...] | ai test <provider> | ai show");

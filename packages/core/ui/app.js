@@ -159,10 +159,15 @@
     var s3 = step(3, "Validar capturas", "Compila las dos ramas y prueba los estados, flujos y mocks en el navegador.", '<span id="valst"></span>', '<button class="btn" id="val"' + (p.hasCatalog ? "" : " disabled") + ">Validar</button>");
     c.innerHTML = '<div><h1>Preparar la app</h1><p class="sub">Elige las ramas del informe, prepara el catálogo y comprueba sus capturas.</p></div>' +
       '<div class="card"><h2>Ramas del informe</h2><div class="row">' + branchCombo("project-base", "base", "Rama base") + branchCombo("project-head", "head", "Rama a comparar") + '</div></div>' + s1 + s2 + s3 +
-      '<div id="genRun" hidden></div><div id="validation-run" hidden></div><div id="validation-result" hidden></div><div class="card"><h2>Entorno</h2><div id="env" class="mut">Comprobando…</div></div>';
+      '<div id="genPlan" class="small mut" style="margin:4px 0 10px"></div><div id="genRun" hidden></div><div id="validation-run" hidden></div><div id="validation-result" hidden></div><div class="card"><h2>Entorno</h2><div id="env" class="mut">Comprobando…</div></div>';
     bindBranchCombos(c);
     renderValidation();
     if ($("init")) $("init").onclick = function () { api("/api/init", "POST", { framework: $("fw").value }).then(load); };
+    api("/api/ai/plan").then(function (pl) {
+      var host = $("genPlan"); if (!host) return;
+      var run = pl.stages.filter(function (x) { return x.willRun; }), skip = pl.stages.filter(function (x) { return !x.willRun; });
+      host.innerHTML = "Qué hará: el código analiza <b>" + pl.scan.routes + " ruta(s), " + pl.scan.modals + " modal(es) y " + pl.scan.endpoints + " llamada(s) de red</b> sin gastar IA" + (pl.scan.unresolved ? " (" + pl.scan.unresolved + " sin resolver)" : "") + ". La IA " + (run.length ? "ejecutará " + run.map(function (x) { return esc(x.stage) + (x.model ? " (" + esc(x.model) + ")" : ""); }).join(", ") : "no tiene nada que hacer") + (skip.length ? "; omite " + skip.map(function (x) { return esc(x.stage); }).join(", ") : "") + ". Como máximo " + pl.maxInvocations + " llamada(s)" + (pl.limits.maxRunAiCredits ? " y " + pl.limits.maxRunAiCredits + " AI credits" : "") + "." + pl.warnings.map(function (w) { return '<br><span style="color:var(--er)">⚠ ' + esc(w) + "</span>"; }).join("");
+    }, function () {});
     $("gen").onclick = function () {
       busy(this, function () {
         var pair = { base: branchPair.base, head: branchPair.head };
@@ -174,7 +179,7 @@
           validation = null;
           renderValidation();
           var lines = [], host = $("genRun"), rn = window.ChipRun.start({ host: host, title: "Generar con IA" });
-          return job("/api/ai/run", { extra: "Genera un catálogo compartido para comparar estas dos referencias Git: " + JSON.stringify(pair) + ". Consulta ambas al definir rutas, selectores y contratos de mocks. Prioriza un flujo de login que produzca una sesión válida y los estados que se puedan capturar en ambas referencias." }, null, function (l) { lines.push(l); rn.push(l); }).then(function (r) {
+          return job("/api/ai/run", { extra: "Genera un catálogo compartido para comparar estas dos referencias Git: " + JSON.stringify(pair) + ". Trabaja sobre el árbol de trabajo actual (no puedes ejecutar git). Usa solo estados que se puedan capturar en ambas referencias; no inventes pantallas, flujos de login ni llamadas que no estén en el código." }, null, function (l) { lines.push(l); rn.push(l); }).then(function (r) {
             rn.finish(r.status === "done" && r.result && !r.result.ok ? "failed" : r.status, r.result);
             return load().then(function () {
               rn.attach($("genRun"));
@@ -235,11 +240,11 @@
       $("ia").innerHTML = '<div><h1>Modelos por etapa</h1><p class="sub">Cada etapa puede usar otra herramienta y otro modelo. Lo que cambies se guarda solo. Si tu CLI tiene un modelo que no sale en la lista, usa «Otro…».</p></div>' +
         (Object.keys(info).every(function (n) { return !info[n].found; }) ? '<div class="banner er"><strong>No se encuentra ninguna herramienta de IA.</strong><span class="grow">Instala Claude Code, GitHub Copilot CLI u OpenAI Codex e inicia sesión una vez en una terminal. chip-chop busca en el PATH y en las carpetas habituales de instalación; al abrir una lista vuelve a buscar.</span></div>' : "") +
         '<div class="card" id="aiEd"></div>' +
-        '<div class="row"><label class="f">Reintentos de reparación<input type="number" id="maxr" min="0" max="10" value="' + cfg.settings.maxRepairs + '" style="width:90px"></label></div><div class="card" id="aiUse" hidden></div><p class="mut small">Comandos y argumentos avanzados: archivo .chipchop/ai.yaml (por app) o la carpeta de usuario (para todas).</p>';
+        '<div class="card"><h2>Límites de consumo</h2><p class="mut small">Para que una generación no pueda gastar sin freno. Los topes por etapa solo se pasan a tu CLI si lo soporta.</p><div class="row"><label class="f">Reintentos de reparación<input type="number" id="maxr" min="0" max="10" value="' + cfg.settings.maxRepairs + '" style="width:110px"></label><label class="f">Pasos máx. por etapa (Claude)<input type="number" id="maxt" min="1" max="200" value="' + (cfg.settings.maxTurns || 30) + '" style="width:110px"></label><label class="f">AI credits máx. por etapa (Copilot)<input type="number" id="maxc" min="0" value="' + (cfg.settings.maxAiCredits || 0) + '" style="width:110px"></label><label class="f">AI credits máx. por generación<input type="number" id="maxrun" min="0" value="' + (cfg.settings.maxRunAiCredits || 0) + '" style="width:110px"></label></div><p class="mut small">0 = sin tope. Más límites (coste en USD, esfuerzo, contexto mínimo) en .chipchop/ai.yaml.</p></div><div class="card" id="aiUse" hidden></div><p class="mut small">Comandos y argumentos avanzados: archivo .chipchop/ai.yaml (por app) o la carpeta de usuario (para todas).</p>';
       var root = $("aiEd"), opts = {
         stages: STAGES, cfg: cfg, info: info, extra: ex,
         refresh: function () { return api("/api/ai/info?refresh=1"); },
-        save: function (stages) { return api("/api/ai", "PUT", { providers: cfg.providers, stages: stages, settings: { maxRepairs: Number($("maxr").value) } }).then(function () { return api("/api/ai").then(function (c) { ai = c; renderProject(); }); }); }
+        save: function (stages) { return api("/api/ai", "PUT", { providers: cfg.providers, stages: stages, settings: Object.assign({}, cfg.settings, { maxRepairs: Number($("maxr").value), maxTurns: Number($("maxt").value) || 30, maxAiCredits: Number($("maxc").value) || 0, maxRunAiCredits: Number($("maxrun").value) || 0 }) }).then(function () { return api("/api/ai").then(function (c) { ai = c; renderProject(); }); }); }
       };
       root.innerHTML = ChipAi.rows(opts);
       var ed = ChipAi.bind(root, opts);

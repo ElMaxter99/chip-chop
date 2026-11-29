@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
-import { loadAiConfig, runAi, testProvider } from "./ai.js";
+import { loadAiConfig, planAi, runAi, testProvider } from "./ai.js";
 import { summarizeUsage } from "./aiUsage.js";
 import { hasCatalog, loadCatalog } from "./catalog.js";
 import { failureReasons, reportDir } from "./compare.js";
@@ -214,13 +214,14 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
         const b = await body(req);
         return void send(res, 200, await testProvider(appDir, String(b.provider), b.model ? String(b.model) : undefined));
       }
+      if (u.pathname === "/api/ai/plan" && req.method === "GET") return void send(res, 200, planAi(appDir, undefined, u.searchParams.get("force") === "1"));
       if (u.pathname === "/api/ai/run" && req.method === "POST") {
         const b = await body(req);
         // Sin una herramienta y un modelo utilizables no se lanza nada: la interfaz lleva al usuario a la configuración de IA.
         const cfgNow = loadAiConfig(appDir);
         const probs = aiProblems(cfgNow, await aiInfo(cfgNow, true), Array.isArray(b.stages) ? (b.stages as string[]) : undefined);
         if (probs.length && !b.dryRun) return void send(res, 409, { error: `La configuración de IA necesita atención: ${probs.map((p) => `${p.stage}: ${p.message}`).join("; ")}`, code: "ai-config", problems: probs });
-        const job = start("ai", async (log) => runAi({ appDir, log, ...(Array.isArray(b.stages) ? { stages: b.stages as StageName[] } : {}), ...(b.extra ? { extra: String(b.extra) } : {}), dryRun: !!b.dryRun }));
+        const job = start("ai", async (log) => runAi({ appDir, log, ...(Array.isArray(b.stages) ? { stages: b.stages as StageName[] } : {}), ...(b.extra ? { extra: String(b.extra) } : {}), dryRun: !!b.dryRun, force: !!b.force }));
         return void send(res, 200, { job: job.id });
       }
       if (u.pathname === "/api/capture" && req.method === "POST") {

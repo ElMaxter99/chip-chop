@@ -194,10 +194,20 @@ export interface StageConfig {
   extraArgs?: string[];
 }
 
+export interface AiLimits {
+  maxTurns?: number;
+  maxBudgetUsd?: number;
+  maxAiCredits?: number;
+  maxRunAiCredits?: number;
+  maxRunCostUsd?: number;
+  lean?: boolean;
+  effort?: "low" | "medium" | "high";
+}
+
 export interface AiSettings {
   providers?: Record<string, ProviderConfig>;
   stages?: Partial<Record<StageName, StageConfig>>;
-  settings?: { maxRepairs?: number; promptsDir?: string };
+  settings?: AiLimits & { maxRepairs?: number; promptsDir?: string };
 }
 
 // ---------- Capture runs ----------
