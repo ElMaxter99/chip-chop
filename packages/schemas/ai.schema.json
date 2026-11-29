@@ -6,21 +6,33 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "$schema": { "type": "string" },
+    "$schema": {
+      "type": "string"
+    },
     "providers": {
       "type": "object",
       "description": "Named providers. The names are free; stages refer to them.",
-      "additionalProperties": { "$ref": "#/$defs/provider" }
+      "additionalProperties": {
+        "$ref": "#/$defs/provider"
+      }
     },
     "stages": {
       "type": "object",
       "additionalProperties": false,
       "description": "One entry per stage, so each can use a different provider and model (a small model for flows, a stronger one for mocks).",
       "properties": {
-        "discover": { "$ref": "#/$defs/stage" },
-        "flows": { "$ref": "#/$defs/stage" },
-        "mocks": { "$ref": "#/$defs/stage" },
-        "repair": { "$ref": "#/$defs/stage" }
+        "discover": {
+          "$ref": "#/$defs/stage"
+        },
+        "flows": {
+          "$ref": "#/$defs/stage"
+        },
+        "mocks": {
+          "$ref": "#/$defs/stage"
+        },
+        "repair": {
+          "$ref": "#/$defs/stage"
+        }
       }
     },
     "settings": {
@@ -31,12 +43,56 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 10,
-          "default": 3,
+          "default": 1,
           "description": "How many times validation errors are sent back to the AI to fix."
         },
         "promptsDir": {
           "type": "string",
           "description": "Folder with prompt templates that replace the built-in ones: discover.md, flows.md, mocks.md, repair.md."
+        },
+        "maxTurns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 30,
+          "description": "Claude: --max-turns por etapa (solo se pasa si tu CLI lo soporta). Tope de pasos de la IA."
+        },
+        "maxBudgetUsd": {
+          "type": "number",
+          "minimum": 0,
+          "default": 2,
+          "description": "Claude: --max-budget-usd por etapa (solo si tu CLI lo soporta)."
+        },
+        "maxAiCredits": {
+          "type": "number",
+          "minimum": 0,
+          "default": 60,
+          "description": "Copilot: --max-ai-credits por etapa (solo si tu CLI lo soporta)."
+        },
+        "maxRunAiCredits": {
+          "type": "number",
+          "minimum": 0,
+          "default": 150,
+          "description": "Tope de AI credits de toda la generación; al superarlo se corta antes de la siguiente etapa. 0 = sin tope."
+        },
+        "maxRunCostUsd": {
+          "type": "number",
+          "minimum": 0,
+          "default": 6,
+          "description": "Tope de coste (USD, el que informe el CLI) de toda la generación. 0 = sin tope."
+        },
+        "lean": {
+          "type": "boolean",
+          "default": true,
+          "description": "Arranca los CLI con el mínimo contexto: sin instrucciones personalizadas ni MCP (solo los flags que tu CLI soporte)."
+        },
+        "effort": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "description": "Esfuerzo de razonamiento (Copilot --effort, Codex model_reasoning_effort). Sin definir: el del CLI."
         }
       }
     }
@@ -44,20 +100,47 @@
   "$defs": {
     "provider": {
       "type": "object",
-      "required": ["type"],
+      "required": [
+        "type"
+      ],
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["claude", "copilot", "codex", "custom"],
+          "enum": [
+            "claude",
+            "copilot",
+            "codex",
+            "custom"
+          ],
           "description": "claude: Claude Code CLI. copilot: GitHub Copilot CLI. codex: OpenAI Codex CLI (ChatGPT). custom: any CLI, described with args."
         },
-        "command": { "type": "string", "description": "Executable name or absolute path. Defaults to claude / copilot / codex." },
-        "extraArgs": { "type": "array", "items": { "type": "string" }, "description": "Appended to the built-in arguments." },
-        "env": { "type": "object", "additionalProperties": { "type": "string" } },
-        "timeoutMs": { "type": "integer", "minimum": 10000, "default": 900000 },
+        "command": {
+          "type": "string",
+          "description": "Executable name or absolute path. Defaults to claude / copilot / codex."
+        },
+        "extraArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Appended to the built-in arguments."
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 10000,
+          "default": 900000
+        },
         "allowedTools": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "claude only. Tools allowed without prompting. Default: Read, Glob, Grep, Write, Edit."
         },
         "permissionMode": {
@@ -66,37 +149,63 @@
         },
         "allowTools": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "copilot only. Passed to --allow-tool. Default: write."
         },
         "denyTools": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "copilot only. Passed to --deny-tool. Default: shell."
         },
         "sandbox": {
-          "enum": ["read-only", "workspace-write", "danger-full-access"],
+          "enum": [
+            "read-only",
+            "workspace-write",
+            "danger-full-access"
+          ],
           "description": "codex only. Passed to --sandbox. Default: workspace-write (it must write .chipchop/)."
         },
         "args": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "custom only. Full argument list. {prompt} and {model} are replaced; an argument pair is dropped when {model} is empty."
         },
         "promptVia": {
-          "enum": ["arg", "stdin"],
+          "enum": [
+            "arg",
+            "stdin"
+          ],
           "description": "custom only. How the prompt is delivered. Default: arg."
         }
       }
     },
     "stage": {
       "type": "object",
-      "required": ["provider"],
+      "required": [
+        "provider"
+      ],
       "additionalProperties": false,
       "properties": {
-        "provider": { "type": "string", "description": "Key of an entry in providers." },
-        "model": { "type": "string", "description": "Free text, passed to the CLI as is (an alias or a full model name)." },
-        "extraArgs": { "type": "array", "items": { "type": "string" } }
+        "provider": {
+          "type": "string",
+          "description": "Key of an entry in providers."
+        },
+        "model": {
+          "type": "string",
+          "description": "Free text, passed to the CLI as is (an alias or a full model name)."
+        },
+        "extraArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     }
   }

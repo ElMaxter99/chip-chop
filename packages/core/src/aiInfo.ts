@@ -58,7 +58,7 @@ export function parseCopilotModels(help: string): string[] {
   return out;
 }
 
-function helpText(path: string, topic?: string): Promise<string> {
+export function helpText(path: string, topic?: string): Promise<string> {
   const args = topic ? ["help", topic] : ["help"];
   return new Promise((resolve) => {
     const cb = (_e: Error | null, stdout: string | Buffer): void => resolve(stdout.toString());
@@ -152,4 +152,20 @@ export function aiProblems(cfg: ReturnType<typeof loadAiConfig>, info: Record<st
     }
   }
   return out;
+}
+
+const flagCache = new Map<string, { at: number; flags: Set<string> }>();
+
+/** Flags que el CLI documenta en su ayuda. Solo se pasan al CLI los que aparecen aquí: si una versión no los tiene, no se rompe. */
+export async function supportedFlags(path: string): Promise<Set<string>> {
+  const hit = flagCache.get(path);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.flags;
+  const flags = new Set<string>();
+  for (const text of [await helpText(path).catch(() => ""), await new Promise<string>((r) => {
+    const cb = (_e: Error | null, out: string | Buffer): void => r(out.toString());
+    if (needsShell(path)) execFile(quoteForCmd(path), ["--help"], { timeout: 20000, shell: true, windowsHide: true }, cb);
+    else execFile(path, ["--help"], { timeout: 20000, windowsHide: true }, cb);
+  })]) for (const m of text.matchAll(/(?<![\w-])--[a-z][a-z0-9-]*/g)) flags.add(m[0]);
+  flagCache.set(path, { at: Date.now(), flags });
+  return flags;
 }
