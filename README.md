@@ -84,7 +84,7 @@ Después ves **Inicio**: tus proyectos, el uso de IA y los ajustes. Al principio
 
 ![Inicio vacío](docs/screenshots/home-vacio.png)
 
-Cada proyecto es la carpeta de una app web. La lista muestra si está configurado, cuándo lo abriste y el resultado de su último informe.
+Cada proyecto es la carpeta de una app web. La lista muestra su nombre, ruta, estado de configuración y último informe. Al abrirlo, la cabecera muestra el nombre de la carpeta. Sitúa el cursor encima para ver la ruta completa.
 
 ![Inicio con proyectos](docs/screenshots/home-proyectos.png)
 

@@ -205,11 +205,11 @@
         '<button class="btn ghost" data-rm="' + i + '" aria-label="Quitar ' + n + ' de la lista">Quitar de la lista</button>';
       var help = p.exists && !p.initialized ? '<div class="small mut" id="init-' + i + '"><b>Inicializar</b> crea ' + INIT_CREA + (p.framework !== "other" ? " Marco detectado: <b>" + esc(p.framework) + "</b>." : "") + "</div>" : "";
       var msg = msgs[p.path] ? '<div class="small" role="status">' + msgs[p.path] + "</div>" : "";
-      return '<div class="proj" role="listitem"><div class="grow"><div class="nm">' + n + " " + (!p.exists ? badge("no encontrada", "er") : p.initialized ? badge("configurado", "ok") : badge("sin inicializar", "wa")) + '</div><div class="pt" title="' + esc(p.path) + '">' + esc(p.path) + '</div><div class="small mut">Abierto ' + ago(p.lastOpened) + "</div>" + reportLine(p) + help + msg + '</div><div class="acts">' + act + "</div></div>";
+      return '<div class="proj" role="listitem"><span class="proj-icon" aria-hidden="true"><span class="folder-icon"></span></span><div class="grow"><div class="nm"><span>' + n + "</span>" + (!p.exists ? badge("no encontrada", "er") : p.initialized ? badge("configurado", "ok") : badge("sin inicializar", "wa")) + '</div><div class="pt" title="' + esc(p.path) + '">' + esc(p.path) + '</div><div class="small mut">Abierto ' + ago(p.lastOpened) + "</div>" + reportLine(p) + help + msg + '</div><div class="acts">' + act + "</div></div>";
     }).join("");
     $("proyectos").innerHTML = '<div class="hero"><img src="' + esc(S.logoHref) + '" alt=""><div><h1>Tus proyectos</h1><p class="sub">Cada proyecto es la carpeta de una app web que quieres auditar (AngularJS, Angular, React…). Chip Chop captura todos sus estados en dos versiones de git y los compara.</p></div></div>' +
       '<div class="stack" data-home-warnings>' + warnings() + "</div>" +
-      '<div class="card">' + (list ? '<div role="list" aria-label="Proyectos">' + list + "</div>" : steps()) +
+      '<div class="card">' + (list ? '<div class="project-list" role="list" aria-label="Proyectos">' + list + "</div>" : steps()) +
       '<div class="row" style="margin-top:16px"><button class="btn p" id="add"' + (blocked ? " disabled" : "") + ">Añadir proyecto…</button>" + (blocked ? '<span class="small mut">Disponible cuando termine la descarga del navegador.</span>' : "") + "</div></div>";
     $("add").onclick = function () { api.invoke("home:addProject").catch(fail); };
     document.querySelectorAll("[data-open]").forEach(function (b) { b.onclick = function () { b.disabled = true; api.invoke("home:openProject", S.projects[+b.dataset.open].path).catch(function (e) { b.disabled = false; fail(e); }); }; });

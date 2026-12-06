@@ -9,7 +9,12 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Bricolage Gro
 .top{background:var(--ink);clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 32px) 100%,0 100%);padding-bottom:14px}
 .top-in{max-width:960px;margin:0 auto;padding:12px 24px 0;display:flex;align-items:center;gap:16px}
 .brand{flex:none;font-size:22px;font-weight:800;color:var(--sf);letter-spacing:-.01em}
-.path{font:12px "JetBrains Mono",ui-monospace,Consolas,monospace;color:var(--sf);padding:4px 8px;border:1px dashed var(--sf);border-radius:4px;flex:0 1 340px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder-icon{position:relative;display:inline-block;flex:none;width:1em;height:.69em;margin-top:.17em;border-radius:.12em;background:currentColor}
+.folder-icon::before{content:"";position:absolute;inset:-.17em auto auto 0;width:.48em;height:.25em;border-radius:.11em .13em 0 0;background:currentColor}
+.active-project{display:flex;align-items:center;gap:8px;min-width:0;padding:5px 10px;border:1px solid #ffffff45;border-radius:6px;color:var(--sf);font-size:15px;font-weight:800}
+.active-project .folder-icon{color:var(--wa)}
+#app{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:760px){.top-in:has(.active-project){flex-wrap:wrap;gap:8px 12px}.active-project{flex:1 1 150px}.top-in:has(.active-project) nav{order:1;flex:1 1 100%;flex-wrap:wrap;margin-left:0}}
 nav{display:flex;gap:4px;margin-left:auto;flex-wrap:nowrap;flex:none}
 nav button{background:transparent;color:var(--sf);border:2px solid transparent;border-radius:6px;padding:8px 14px;font:800 14px inherit;cursor:pointer;font-family:inherit}
 nav button.on{background:var(--ac);color:#fff;border-color:var(--ink)}

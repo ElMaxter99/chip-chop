@@ -148,7 +148,8 @@
   }
   function renderProject() {
     var c = $("proyecto"), p = project, k = p.counts || {};
-    $("app").textContent = p.appDir || ""; $("app").title = p.appDir || "";
+    $("app").textContent = p.projectName;
+    $("app").parentElement.title = p.appDir;
     var generated = k.states > 1 || k.mocks > 0;
     var disc = ai && ai.stages && ai.stages.discover ? ai.stages.discover.provider + (ai.stages.discover.model ? " · " + ai.stages.discover.model : "") : "tu IA";
     var aiBad = aiInfo && ai && ai.stages ? ChipAi.problems(ai.stages, aiInfo) : [];

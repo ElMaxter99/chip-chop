@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
-import { extname, join, resolve, sep } from "node:path";
+import { basename, extname, join, resolve, sep } from "node:path";
 import { loadAiConfig, planAi, runAi, testProvider } from "./ai.js";
 import { summarizeUsage } from "./aiUsage.js";
 import { hasCatalog, loadCatalog } from "./catalog.js";
@@ -46,6 +46,7 @@ export interface UiOptions {
 }
 
 export async function startUi(appDir: string, port = 0, options: UiOptions = {}): Promise<UiServer> {
+  const projectName = basename(resolve(appDir)) || resolve(appDir);
   const token = randomBytes(16).toString("hex");
   const projectPath = exists(appDir) ? realpathSync.native(appDir) : resolve(appDir);
   const projectKey = createHash("sha256").update(projectPath).digest("hex");
@@ -139,7 +140,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
           }
         })();
         const branchPair = { base: readBranch("base"), head: readBranch("head") };
-        return void send(res, 200, { appDir, version: currentVersion(), hasCatalog: hasCatalog(appDir), counts, refs, reports, branchPair });
+        return void send(res, 200, { appDir, projectName, version: currentVersion(), hasCatalog: hasCatalog(appDir), counts, refs, reports, branchPair });
       }
       if (u.pathname === "/api/project/branches" && req.method === "PUT") {
         const { side, ref } = await body(req);

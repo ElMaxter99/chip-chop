@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { stringify } from "yaml";
@@ -25,7 +25,8 @@ assert.ok(readFileSync(0, "utf8").includes('{"base":"develop","head":"restyle"}'
     let page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
     await page.goto(ui.url);
     await page.getByRole("heading", { name: "Preparar la app" }).waitFor();
-    assert.ok((await page.locator("#app").textContent())?.length);
+    assert.equal(await page.locator("#app").textContent(), basename(dir));
+    assert.equal(await page.locator(".active-project").getAttribute("title"), dir);
     await page.getByText("Comprobando").waitFor({ state: "detached", timeout: 30000 });
     if (process.env.CHIPCHOP_SHOTS) await page.screenshot({ path: `${process.env.CHIPCHOP_SHOTS}/proyecto.png` });
 
