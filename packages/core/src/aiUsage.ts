@@ -27,6 +27,7 @@ export interface StreamResult {
   text: string;
   usage: AiUsage | null;
   isError: boolean;
+  error?: string;
   /** el CLI emitió eventos que sabemos leer */
   parsed: boolean;
 }
@@ -36,6 +37,12 @@ const base = (p: unknown): string => String(p ?? "").split(/[\\/]/).pop()!.slice
 const cut = (s: unknown, n = 90): string => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+function copilotError(event: Json): string | undefined {
+  if (event.type !== "session.error" && event.type !== "error" && !(event.type === "result" && event.exitCode !== 0)) return undefined;
+  const message = event.data?.message ?? event.data?.error?.message ?? event.error?.message ?? event.error ?? event.message;
+  return typeof message === "string" && message.trim() ? cut(message, 500) : undefined;
+}
 
 /** Una línea de evento → líneas legibles para la persona (vacío si el evento no aporta). */
 export function describeEvent(kind: ParserKind, line: string): string[] {
@@ -55,6 +62,8 @@ export function describeEvent(kind: ParserKind, line: string): string[] {
       }
     } else if (j.type === "system" && j.subtype === "init") out.push(`sesión iniciada${j.model ? ` con ${j.model}` : ""}`);
   } else if (kind === "copilot") {
+    const reason = copilotError(j);
+    if (reason) out.push(`error de Copilot: ${reason}`);
     if (j.type === "assistant.message") {
       for (const r of (j.data?.toolRequests ?? []) as Json[]) out.push(toolLine(String(r?.name ?? "herramienta"), r?.arguments ?? {}));
       if (typeof j.data?.content === "string" && j.data.content) out.push(`responde (${j.data.content.length} caracteres)`);
@@ -122,6 +131,7 @@ export function parseOutput(kind: ParserKind, stdout: string): StreamResult {
   let text = "";
   let usage: AiUsage | null = null;
   let isError = false;
+  let error: string | undefined;
   if (kind === "claude") {
     const r = [...typed].reverse().find((e) => e.type === "result");
     if (r) {
@@ -133,6 +143,7 @@ export function parseOutput(kind: ParserKind, stdout: string): StreamResult {
     let cum: AiUsage | null = null;
     let result: Json | undefined;
     for (const e of typed) {
+      error = copilotError(e) ?? error;
       if (e.type === "assistant.message" && typeof e.data?.content === "string" && e.data.content.trim()) text = e.data.content;
       else if (e.type === "session.usage_checkpoint") {
         // Los contadores son acumulados: se queda con el máximo de cada campo (un checkpoint posterior puede venir sin desglose de tokens).
@@ -144,7 +155,7 @@ export function parseOutput(kind: ParserKind, stdout: string): StreamResult {
     usage = cum;
     const prem = Number(result?.usage?.premiumRequests);
     if (Number.isFinite(prem)) usage = { ...(usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }), premiumRequests: prem };
-    isError = typeof result?.exitCode === "number" && result.exitCode !== 0 && !text;
+    isError = typeof result?.exitCode === "number" ? result.exitCode !== 0 : Boolean(error);
   } else {
     let acc: AiUsage | null = null;
     for (const e of typed) {
@@ -159,7 +170,7 @@ export function parseOutput(kind: ParserKind, stdout: string): StreamResult {
     }
     usage = acc;
   }
-  return { text: text || stdout, usage, isError, parsed: true };
+  return { text: text || stdout, usage, isError, parsed: true, ...(isError && error ? { error } : {}) };
 }
 
 /** Tokens que cuentan de verdad para el gasto: entrada, salida y escritura en caché (leer de caché es casi gratis). */

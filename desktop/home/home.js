@@ -46,13 +46,88 @@
 
   function loadScript(href) { return window.ChipUpdate || !href ? Promise.resolve() : new Promise(function (ok) { var s = document.createElement("script"); s.src = href; s.onload = s.onerror = function () { ok(); }; document.head.appendChild(s); }); }
   function loadEditor(href) { return window.ChipAi || !href ? Promise.resolve() : new Promise(function (ok) { var s = document.createElement("script"); s.src = href; s.onload = s.onerror = function () { ok(); }; document.head.appendChild(s); }); }
-  function load() { return api.invoke("home:state").then(function (s) { return loadEditor(s.aiEditorHref).then(function () { return s; }); }).then(function (s) { S = s; if (!document.getElementById("css")) { var l = document.createElement("link"); l.id = "css"; l.rel = "stylesheet"; l.href = s.cssHref; l.onload = function () { document.body.style.visibility = "visible"; }; document.head.appendChild(l); } render(); }); }
+  var cssReady, systemChecks, aiInfo, aiRequest, aiFailed = false;
+  function loadCss(href) {
+    return cssReady || (cssReady = new Promise(function (resolve) {
+      var link = document.createElement("link");
+      link.id = "css"; link.rel = "stylesheet"; link.href = href;
+      link.onload = link.onerror = resolve;
+      document.head.appendChild(link);
+    }));
+  }
+  function applyAiInfo(info) {
+    S.ai.info = info;
+    S.ai.problems = window.ChipAi ? ChipAi.problems(S.ai.stages, info) : [];
+  }
+  function load() {
+    window.__boot?.("Cargando tus proyectos…", "Leemos los proyectos guardados y comprobamos si Chromium está instalado.");
+    return api.invoke("home:state").then(function (state) {
+      window.__boot?.("Preparando Inicio…", "Estamos aplicando el diseño y mostrando tus proyectos.");
+      return Promise.all([loadCss(state.cssHref), loadEditor(state.aiEditorHref)]).then(function () {
+        S = state;
+        S.checks = systemChecks || state.checks || [];
+        if (state.ai.info) aiInfo = state.ai.info; // las capturas de documentación aportan datos detectados
+        if (aiInfo && !S.ai.error) applyAiInfo(aiInfo);
+        render();
+        document.body.style.visibility = "visible";
+        window.__bootDone?.();
+        if (!systemChecks) refreshSystemChecks();
+      });
+    });
+  }
+  function refreshSystemChecks() {
+    systemChecks = S.checks;
+    api.invoke("home:systemChecks").then(function (checks) {
+      if (!Array.isArray(checks)) return;
+      systemChecks = checks;
+      S.checks = systemChecks;
+      updateWarnings();
+      if ($("systemChecks")) $("systemChecks").innerHTML = renderSystemChecks();
+    }, function () {
+      if ($("systemChecks")) $("systemChecks").textContent = "No se pudo comprobar el estado del sistema.";
+    });
+  }
+  function requestAi(refresh) {
+    if (aiRequest) return aiRequest;
+    aiFailed = false;
+    aiRequest = api.invoke("home:aiInfo", refresh).then(function (result) {
+      aiInfo = result.info;
+      applyAiInfo(aiInfo);
+      updateWarnings();
+      return result;
+    }).finally(function () { aiRequest = null; });
+    return aiRequest;
+  }
+  function ensureAi() {
+    if (S.ai.error || aiInfo || aiRequest || aiFailed) return;
+    function updateAiPanel() {
+      if (!S.setupDone) renderSetup();
+      else renderAi();
+    }
+    requestAi(false).then(updateAiPanel, function () { aiFailed = true; updateAiPanel(); });
+  }
+  function aiDetectionStatus() {
+    return aiFailed
+      ? '<p role="status">No se pudo completar la comprobación de IA. <button class="btn" id="retryAi">Reintentar</button></p>'
+      : '<div role="status"><b><span class="spin"></span>Comprobando herramientas de IA…</b><div class="small mut">Buscamos Claude Code, GitHub Copilot y OpenAI Codex y consultamos sus versiones y modelos disponibles. Puedes seguir usando Chip Chop.</div></div>';
+  }
+  function bindAiRetry(renderPanel) {
+    if ($("retryAi")) $("retryAi").onclick = function () {
+      aiFailed = false;
+      renderPanel();
+      ensureAi();
+    };
+  }
+  function updateWarnings() {
+    document.querySelectorAll("[data-home-warnings]").forEach(function (el) { el.innerHTML = warnings(); });
+  }
 
   var TABS = ["proyectos", "ia", "ajustes"];
   function show(t, focus) {
     tab = t;
     document.querySelectorAll("#tabs [role=tab]").forEach(function (b) { var on = b.dataset.tab === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); });
     document.querySelectorAll(".tab").forEach(function (x) { x.hidden = x.id !== t; });
+    if (S && t === "ia") ensureAi();
   }
   document.addEventListener("click", function (e) { var t = e.target.closest("[data-tab]"); if (t) { if (t.tagName === "A") e.preventDefault(); show(t.dataset.tab); } });
   // Pestañas con teclado (patrón WAI-ARIA): flechas, Inicio y Fin cambian de pestaña; Tab sale de la lista.
@@ -69,19 +144,18 @@
     linux: "En Linux: <code>sudo apt install git</code> (Debian/Ubuntu), <code>sudo dnf install git</code> (Fedora) o <code>sudo pacman -S git</code> (Arch)."
   };
   function check(pred) { return (S.checks || []).filter(pred)[0]; }
-  function providerName(c) { var m = /^ai: (.+?) \(/.exec(c.name); return m ? m[1] : ""; }
   function warnings() {
     var out = [], git = check(function (c) { return c.name === "git"; });
     if (git && !git.ok) out.push('<div class="banner er" role="status"><div class="grow"><b>Falta git</b><div class="small">Chip Chop lo necesita para sacar cada versión de tu app (ramas, etiquetas) sin tocar tu carpeta de trabajo. ' + (GIT_HOWTO[S.os] || GIT_HOWTO.linux) + " Después cierra y vuelve a abrir Chip Chop.</div></div></div>");
     var badModel = (S.ai.problems || []).filter(function (p) { return /modelo/.test(p.message); });
     if (badModel.length) out.push('<div class="banner er" role="status"><div class="grow"><b>Hay que revisar la configuración de IA</b><div class="small">' + badModel.map(function (p) { return esc(p.stage) + ": " + esc(p.message); }).join("; ") + '. Hasta que lo cambies, la IA no se usará. <a href="#" data-tab="ia">Ir a IA</a></div></div></div>');
     if (!S.ai.error) {
-      var tools = (S.checks || []).filter(function (c) { return c.name.indexOf("ai:") === 0; });
-      var okName = {}; tools.forEach(function (c) { if (c.ok) okName[providerName(c)] = 1; });
+      var tools = S.ai.info || {};
+      var okName = {}; Object.keys(tools).forEach(function (name) { if (tools[name].found) okName[name] = 1; });
       var used = {}; STAGES.forEach(function (st) { var cur = S.ai.stages[st[0]]; if (cur) used[cur.provider] = 1; });
       var missing = Object.keys(used).filter(function (n) { return !okName[n]; });
       var anyOk = Object.keys(okName).length > 0;
-      if (tools.length && missing.length) {
+      if (Object.keys(tools).length && missing.length) {
         out.push('<div class="banner ' + (anyOk ? "wa" : "er") + '" role="status"><div class="grow"><b>' + (anyOk ? "Alguna etapa usa una herramienta de IA que no está instalada" : "Falta Claude Code, GitHub Copilot u OpenAI Codex") + '</b><div class="small">' + (anyOk
           ? "Las etapas por defecto usan <code>" + esc(missing.join(", ")) + "</code>. Cambia el proveedor en la pestaña <a href=\"#\" data-tab=\"ia\">IA</a> o instala la que falta."
           : "La etapa por defecto usa <code>" + esc(missing.join(", ")) + "</code> y no se encuentra en tu PATH. Instala Claude Code (<code>" + (S.os === "win32" ? "irm https://claude.ai/install.ps1 | iex" : "curl -fsSL https://claude.ai/install.sh | bash") + "</code>) o GitHub Copilot CLI (<code>" + (S.os === "win32" ? "winget install GitHub.Copilot" : "npm install -g @github/copilot") + "</code>) u OpenAI Codex (<code>npm install -g @openai/codex</code>), inicia sesión una vez en una terminal (<code>claude</code>, <code>copilot</code> o <code>codex login</code>) y reabre Chip Chop. Sin IA puedes seguir capturando y comparando, pero no generar el catálogo.") + "</div></div></div>");
@@ -134,7 +208,7 @@
       return '<div class="proj" role="listitem"><div class="grow"><div class="nm">' + n + " " + (!p.exists ? badge("no encontrada", "er") : p.initialized ? badge("configurado", "ok") : badge("sin inicializar", "wa")) + '</div><div class="pt" title="' + esc(p.path) + '">' + esc(p.path) + '</div><div class="small mut">Abierto ' + ago(p.lastOpened) + "</div>" + reportLine(p) + help + msg + '</div><div class="acts">' + act + "</div></div>";
     }).join("");
     $("proyectos").innerHTML = '<div class="hero"><img src="' + esc(S.logoHref) + '" alt=""><div><h1>Tus proyectos</h1><p class="sub">Cada proyecto es la carpeta de una app web que quieres auditar (AngularJS, Angular, React…). Chip Chop captura todos sus estados en dos versiones de git y los compara.</p></div></div>' +
-      '<div class="stack">' + warnings() + "</div>" +
+      '<div class="stack" data-home-warnings>' + warnings() + "</div>" +
       '<div class="card">' + (list ? '<div role="list" aria-label="Proyectos">' + list + "</div>" : steps()) +
       '<div class="row" style="margin-top:16px"><button class="btn p" id="add"' + (blocked ? " disabled" : "") + ">Añadir proyecto…</button>" + (blocked ? '<span class="small mut">Disponible cuando termine la descarga del navegador.</span>' : "") + "</div></div>";
     $("add").onclick = function () { api.invoke("home:addProject").catch(fail); };
@@ -158,7 +232,7 @@
     if (!window.ChipAi) { host.innerHTML = '<div class="banner er">No se pudo cargar el editor de IA. Cierra y vuelve a abrir Chip Chop.</div>'; return; }
     var opts = {
       stages: STAGES, cfg: { providers: S.ai.providers, stages: S.ai.stages }, info: info,
-      refresh: function () { return api.invoke("home:aiInfo").then(function (r) { S.ai.info = r.info; S.ai.problems = r.problems; if (onAiSaved) onAiSaved(); if (toolsHost) toolsHost.innerHTML = toolsHtml(r.info); return r; }); },
+      refresh: function () { return requestAi(true).then(function (r) { S.ai.info = r.info; S.ai.problems = r.problems; if (onAiSaved) onAiSaved(); if (toolsHost) toolsHost.innerHTML = toolsHtml(r.info); return r; }); },
       onProblems: function (list) { S.ai.problems = list; if (onAiSaved) onAiSaved(); },
       save: function (stages) { return api.invoke("home:saveAi", stages).then(function () { S.ai.stages = stages; S.ai.problems = ChipAi.problems(stages, S.ai.info || {}); if (onAiSaved) onAiSaved(); }); }
     };
@@ -173,24 +247,31 @@
       return;
     }
     var info = S.ai.info || {};
-    $("ia").innerHTML = warnings() + '<div><h1>Inteligencia artificial</h1><p class="sub">Chip Chop no trae IA propia: usa la herramienta de línea de comandos que ya tengas (Claude Code, GitHub Copilot u OpenAI Codex) para leer el código de tu app y escribir su catálogo de estados. Estos valores son los de partida para todos los proyectos; cada proyecto puede cambiarlos en su pestaña IA. Lo que cambies se guarda solo.</p></div>' +
-      '<div class="card"><h2>Herramientas detectadas</h2><div id="aiTools">' + toolsHtml(info) + '</div></div>' +
+    $("ia").innerHTML = '<div data-home-warnings>' + warnings() + '</div><div><h1>Inteligencia artificial</h1><p class="sub">Chip Chop no trae IA propia: usa la herramienta de línea de comandos que ya tengas (Claude Code, GitHub Copilot u OpenAI Codex) para leer el código de tu app y escribir su catálogo de estados. Estos valores son los de partida para todos los proyectos; cada proyecto puede cambiarlos en su pestaña IA. Lo que cambies se guarda solo.</p></div>' +
+      '<div class="card"><h2>Herramientas detectadas</h2><div id="aiTools">' + (S.ai.info ? toolsHtml(info) : aiDetectionStatus()) + '</div></div>' +
       '<div class="card"><h2>Qué herramienta y modelo usa cada etapa</h2><div id="aiEd"></div>' +
       '<p class="small mut" style="margin-bottom:0">Se guarda en <code>' + esc(S.ai.globalPath) + "</code>. Sobre el consumo: Chip Chop no lo mide; lo contabiliza tu proveedor (Claude, Copilot u OpenAI) en su propia cuenta.</p></div>";
     onAiSaved = null;
-    mountAiEditor($("aiEd"), $("aiTools"));
+    if (S.ai.info) mountAiEditor($("aiEd"), $("aiTools"));
+    else bindAiRetry(renderAi);
   }
 
   // ---------- ajustes ----------
+  function renderSystemChecks() {
+    if (!S.checks.length) return '<p role="status">Comprobando Node.js y Git…</p>';
+    return S.checks.filter(function (c) { return c.name.indexOf("ai:") !== 0; }).map(function (c) {
+      return '<div class="kv"><span>' + esc(c.name) + "</span><span>" + badge(c.ok ? "ok" : "falta", c.ok ? "ok" : "er") + ' <span class="small mut">' + esc(tr(c.detail)) + "</span></span></div>";
+    }).join("");
+  }
   function renderSettings() {
     var info = updInfo;
     var upd = info ? (info.error ? '<div class="banner er">No se pudo consultar: ' + esc(info.error) + "</div>" : info.available ? '<div class="banner"><div class="grow"><b>Hay una versión nueva: ' + esc(info.latest) + "</b>" + (info.prerelease ? " " + badge("candidata", "wa") : "") + '<div class="small">' + (S.updateMode !== "manual" ? (S.updateMode === "package" ? "Se descarga, te pide la contraseña de administrador para instalarla y la app se reinicia sola." : "Se descarga e instala sola y la app se reinicia.") : "En este sistema se abre la página de descargas para instalarla a mano.") + '</div></div><button class="btn p" id="doUpd">' + (S.updateMode !== "manual" ? "Actualizar ahora" : "Abrir descargas") + "</button></div>" : '<div class="banner">Estás al día (' + esc(info.current) + ").</div>") : "";
-    $("ajustes").innerHTML = '<div><h1>Ajustes</h1><p class="sub">Versión, actualizaciones y estado del sistema.</p></div>' + warnings() +
+    $("ajustes").innerHTML = '<div><h1>Ajustes</h1><p class="sub">Versión, actualizaciones y estado del sistema.</p></div><div data-home-warnings>' + warnings() + '</div>' +
       '<div class="card"><h2>Actualizaciones</h2><div class="kv"><span>Versión instalada</span><b>' + esc(S.version) + "</b></div>" +
       '<div role="radiogroup" aria-label="Canal de actualizaciones"><label class="radio"><input type="radio" name="canal" value="stable"' + (S.channel === "stable" ? " checked" : "") + '><span><b>Solo estables</b><br><span class="mut small">Solo versiones finales. Ignora las candidatas (rc).</span></span></label>' +
       '<label class="radio"><input type="radio" name="canal" value="latest"' + (S.channel === "latest" ? " checked" : "") + '><span><b>Últimas</b><br><span class="mut small">Siempre la más reciente, sea candidata (rc) o final.</span></span></label></div>' +
       '<div class="row" style="margin:12px 0"><button class="btn" id="chk">Buscar actualizaciones</button></div>' + upd + '</div>' +
-      '<div class="card"><h2>Estado del sistema</h2>' + S.checks.filter(function (c) { return c.name.indexOf("ai:") !== 0; }).map(function (c) { return '<div class="kv"><span>' + esc(c.name) + "</span><span>" + badge(c.ok ? "ok" : "falta", c.ok ? "ok" : "er") + ' <span class="small mut">' + esc(tr(c.detail)) + "</span></span></div>"; }).join("") + '<div class="kv"><span>Sistema</span><span class="mut">' + esc(S.platform) + "</span></div></div>" +
+      '<div class="card"><h2>Estado del sistema</h2><div id="systemChecks">' + renderSystemChecks() + '</div>'  + '<div class="kv"><span>Sistema</span><span class="mut">' + esc(S.platform) + "</span></div></div>" +
       '<div class="card"><h2>Acerca de</h2><p style="margin:0">Chip Chop captura cada estado de la interfaz de una app web en dos versiones de git y compara píxeles, árbol ARIA, peticiones, errores de consola y el grafo de flujos. <a href="#" id="docs">Documentación y versiones</a></p></div>';
     document.querySelectorAll("input[name=canal]").forEach(function (r) { r.onchange = function () { api.invoke("home:setChannel", r.value).then(function () { S.channel = r.value; updInfo = null; }); }; });
     $("chk").onclick = function () { var b = $("chk"); b.disabled = true; b.textContent = "Buscando…"; api.invoke("home:checkUpdate").then(function (i) { updInfo = i; renderSettings(); }, function (e) { updInfo = { error: e.message }; renderSettings(); }); };
@@ -211,12 +292,13 @@
     var chrom = c.installed ? badge("Listo", "ok") : installingChromium ? '<div><b><span class="spin"></span>Descargando el navegador de capturas…</b><div class="small mut">Chip Chop usa su propio Chromium para fotografiar tu app sin tocar tu navegador. Se descarga una sola vez (unos 150 MB) y puede tardar un par de minutos.</div><pre class="log" id="chromiumLog" style="margin-top:8px">' + esc(chromiumLog) + '</pre></div>' : chromiumFailed ? '<div class="banner er"><div class="grow"><b>No se pudo descargar el navegador</b><div class="small">Comprueba la conexión (o el proxy) y reintenta.</div></div><button class="btn p" id="dlChromium">Reintentar</button></div>' : badge("Preparando…", "wa");
     $("setup").innerHTML = '<div><h1>Vamos a dejarlo listo</h1><p class="sub">Dos cosas antes de empezar: el navegador con el que se hacen las capturas y la IA que preparará el catálogo de tu app. Solo se hace una vez; después puedes cambiarlo en Ajustes e IA.</p></div>' +
       '<div class="card"><div class="row"><span class="num">1</span><div class="grow"><b>Navegador de capturas</b></div></div><div style="margin-top:12px">' + chrom + '</div></div>' +
-      '<div class="card"><div class="row"><span class="num">2</span><div class="grow"><b>Tu herramienta de IA</b><div class="small mut">Elige la que ya tengas (Claude Code, GitHub Copilot u OpenAI Codex) y el modelo de cada etapa. Se guarda solo.</div></div></div>' + (ai.error ? '<div class="banner er" style="margin-top:12px">El archivo ' + esc(ai.globalPath) + ' tiene un error: corrígelo y pulsa Recargar. <button class="btn" id="reloadSetup">Recargar</button></div>' : warnings() + presetHtml() + '<div id="aiTools" style="margin:12px 0">' + toolsHtml(ai.info || {}) + '</div><div id="aiEd"></div>') + '</div>' +
+      '<div class="card"><div class="row"><span class="num">2</span><div class="grow"><b>Tu herramienta de IA</b><div class="small mut">Elige la que ya tengas (Claude Code, GitHub Copilot u OpenAI Codex) y el modelo de cada etapa. Se guarda solo.</div></div></div>' + (ai.error ? '<div class="banner er" style="margin-top:12px">El archivo ' + esc(ai.globalPath) + ' tiene un error: corrígelo y pulsa Recargar. <button class="btn" id="reloadSetup">Recargar</button></div>' : '<div data-home-warnings>' + warnings() + '</div>' + (ai.info ? presetHtml() + '<div id="aiTools" style="margin:12px 0">' + toolsHtml(ai.info) + '</div><div id="aiEd"></div>' : aiDetectionStatus())) + '</div>' +
       '<div id="setupFoot" class="row"></div>';
     if ($("dlChromium")) $("dlChromium").onclick = startChromium;
     if ($("reloadSetup")) $("reloadSetup").onclick = function () { load().catch(fail); };
     onAiSaved = footSetup;
-    if (!ai.error) { mountAiEditor($("aiEd"), $("aiTools")); bindPreset(); autoPreset(); }
+    if (ai.info) { mountAiEditor($("aiEd"), $("aiTools")); bindPreset(); autoPreset(); }
+    else bindAiRetry(renderSetup);
     footSetup();
   }
   // «Configuración básica»: una herramienta para las 4 etapas con sus modelos recomendados.
@@ -244,16 +326,15 @@
   }
   function footSetup() {
     var f = $("setupFoot"); if (!f) return;
-    var bad = (S.ai.problems || []).length, ready = S.chromium.installed && !S.ai.error && !bad;
-    f.innerHTML = '<span class="grow small mut">' + (!S.chromium.installed ? "Espera a que termine la descarga del navegador." : bad ? "Hay que dejar la IA bien configurada para continuar (o saltar este paso)." : "Todo listo.") + '</span><button class="btn" id="skipAi">Configurar la IA más tarde</button><button class="btn p" id="finish"' + (ready ? "" : " disabled") + '>Empezar</button>';
+    var bad = (S.ai.problems || []).length, ready = S.chromium.installed && Boolean(S.ai.info) && !S.ai.error && !bad;
+    f.innerHTML = '<span class="grow small mut">' + (!S.chromium.installed ? "Espera a que termine la descarga del navegador." : bad ? "Hay que dejar la IA bien configurada para continuar (o saltar este paso)." : !S.ai.info ? "Puedes empezar y configurar la IA más tarde." : "Todo listo.") + '</span><button class="btn" id="skipAi">Configurar la IA más tarde</button><button class="btn p" id="finish"' + (ready ? "" : " disabled") + '>Empezar</button>';
     $("finish").onclick = finishSetup; $("skipAi").onclick = finishSetup;
     $("skipAi").disabled = !S.chromium.installed;
   }
   function finishSetup() { api.invoke("home:finishSetup").then(function () { S.setupDone = true; document.body.classList.remove("setup"); onAiSaved = null; render(); ChipAi.toast("¡Listo! Ya puedes añadir tu primer proyecto", "ok"); }, fail); }
   function render() {
-    if (window.__bootDone) window.__bootDone();
     $("ver").textContent = "v" + S.version;
-    if (!S.setupDone) { renderSetup(); if (!S.smoke && !S.chromium.installed && !installingChromium && !chromiumFailed && !autoTried) { autoTried = true; startChromium(); } return; }
+    if (!S.setupDone) { renderSetup(); ensureAi(); if (!S.smoke && !S.chromium.installed && !installingChromium && !chromiumFailed && !autoTried) { autoTried = true; startChromium(); } return; }
     document.body.classList.remove("setup");
     renderBrowser(); renderProjects(); renderAi(); renderSettings(); show(tab);
     if (!S.smoke && !S.chromium.installed && !installingChromium && !chromiumFailed && !autoTried) { autoTried = true; startChromium(); }
@@ -270,5 +351,9 @@
     var p = f && api.pathForFile(f);
     if (p) api.invoke("home:dropProject", p).catch(fail);
   });
-  load().catch(fail);
+  load().catch(function (error) {
+    document.body.style.visibility = "visible";
+    window.__bootDone?.();
+    fail(error);
+  });
 })();

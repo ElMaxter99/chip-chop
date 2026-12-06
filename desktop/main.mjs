@@ -3,7 +3,7 @@
 // proceso y la muestra en la misma ventana. Sin Node ni terminal.
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell } from "electron";
 import electronUpdater from "electron-updater";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
@@ -29,6 +29,7 @@ let ui = null;
 let core = null;
 let installingChromium = false;
 let runningJobs = 0;
+let userPath = Promise.resolve();
 
 // ───────── Ventana: recordar tamaño y posición ─────────
 function restoredBounds() {
@@ -128,11 +129,13 @@ function fixPath() {
     } catch {
       return resolve();
     }
-    const timer = setTimeout(() => { child.kill(); resolve(); }, 4000);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill(); resolve(); }, 4000);
     child.stdout.on("data", (d) => (out += d));
     child.on("error", () => { clearTimeout(timer); resolve(); });
-    child.on("close", () => {
+    child.on("close", (code) => {
       clearTimeout(timer);
+      if (timedOut || code !== 0) return resolve();
       const p = out.trim().split("\n").pop();
       if (p && p.includes("/")) process.env.PATH = p;
       resolve();
@@ -143,7 +146,7 @@ function fixPath() {
 async function loadCore() {
   const url = (f) => pathToFileURL(path.join(coreDir, "dist", f)).href;
   const [server, updater, ai, doctor, init, aiInfo] = await Promise.all([import(url("server.js")), import(url("updater.js")), import(url("ai.js")), import(url("doctor.js")), import(url("init.js")), import(url("aiInfo.js"))]);
-  return { startUi: server.startUi, checkForUpdate: updater.checkForUpdate, getChannel: updater.getChannel, setChannel: updater.setChannel, currentVersion: updater.currentVersion, loadAiConfig: ai.loadAiConfig, globalAiPath: ai.globalAiPath, doctor: doctor.doctor, aiInfo: aiInfo.aiInfo, aiProblems: aiInfo.aiProblems, initProject: init.initProject };
+  return { startUi: server.startUi, checkForUpdate: updater.checkForUpdate, getChannel: updater.getChannel, setChannel: updater.setChannel, currentVersion: updater.currentVersion, loadAiConfig: ai.loadAiConfig, globalAiPath: ai.globalAiPath, systemChecks: doctor.systemChecks, aiInfo: aiInfo.aiInfo, aiProblems: aiInfo.aiProblems, initProject: init.initProject };
 }
 
 // ───────── Chromium (Playwright): se descarga la primera vez, desde la pantalla de Inicio ─────────
@@ -182,6 +185,7 @@ function installChromium() {
 
 // ───────── Proyectos + servidor local ─────────
 async function openProject(appDir, tab) {
+  await userPath;
   if (!chromiumInstalled()) throw new Error("Falta el navegador de capturas: espera a que termine la descarga.");
   if (ui) await ui.close().catch(() => {});
   ui = await core.startUi(appDir, 0, { installUpdate, onJob });
@@ -333,42 +337,18 @@ function guessFramework(dir) {
   return "other";
 }
 
-function gitCheck() {
-  const r = spawnSync("git", ["--version"], { encoding: "utf8", timeout: 8000 });
-  const v = r.error || r.status !== 0 ? "" : String(r.stdout).trim();
-  return { name: "git", ok: !!v, detail: v || "not found on PATH", required: true };
-}
-
-async function homeState(refreshAi = false) {
-  let checks = [];
-  let aiError = "";
-  // doctor (git, navegador, herramientas) y la lectura de modelos de la IA tardan: se lanzan a la vez.
-  let cfg0 = null;
-  try {
-    cfg0 = core.loadAiConfig(app.getPath("userData"));
-  } catch {
-    /* el error se explica más abajo */
-  }
-  const infoP = cfg0 ? core.aiInfo(cfg0, refreshAi).catch(() => ({})) : null;
-  try {
-    checks = await core.doctor(app.getPath("userData"));
-  } catch (e) {
-    // doctor lee el ai.yaml global: si está roto no hay lista de herramientas, pero git sí se puede comprobar
-    aiError = String(e?.message ?? e);
-    checks = [gitCheck()];
-  }
+function homeState() {
   let ai = { providers: {}, stages: {}, globalPath: core.globalAiPath(), error: "" };
   try {
     const cfg = core.loadAiConfig(app.getPath("userData"));
-    ai = { providers: cfg.providers, stages: cfg.stages, globalPath: core.globalAiPath(), error: "", info: {}, problems: [] };
-    ai.info = (await infoP) ?? (await core.aiInfo(cfg, refreshAi).catch(() => ({})));
-    ai.problems = core.aiProblems(cfg, ai.info);
+    ai = { ...ai, providers: cfg.providers, stages: cfg.stages };
   } catch (e) {
-    ai.error = String(e?.message ?? e) || aiError; // el ai.yaml global está mal escrito: la pantalla de IA lo explica
+    ai.error = String(e?.message ?? e);
   }
+  const savedProjects = projects();
   return {
     smoke: SMOKE,
-    setupDone: SMOKE || Boolean(readState().setupDone) || projects().length > 0,
+    setupDone: SMOKE || Boolean(readState().setupDone) || savedProjects.length > 0,
     os: process.platform,
     version: app.getVersion(),
     platform: `${process.platform} ${process.arch}`,
@@ -379,8 +359,7 @@ async function homeState(refreshAi = false) {
     updateModalHref: pathToFileURL(path.join(coreDir, "ui", "update-modal.js")).href,
     logoHref: pathToFileURL(path.join(here, "build", "icon.png")).href,
     chromium: { installed: chromiumInstalled() },
-    projects: projects().map((p) => ({ path: p.path, name: path.basename(p.path), lastOpened: p.lastOpened || 0, exists: existsSync(p.path), initialized: existsSync(path.join(p.path, ".chipchop")), framework: guessFramework(p.path), lastReport: lastReport(p.path) })),
-    checks: checks.filter((c) => c.name !== "chromium"),
+    projects: savedProjects.map((p) => ({ path: p.path, name: path.basename(p.path), lastOpened: p.lastOpened || 0, exists: existsSync(p.path), initialized: existsSync(path.join(p.path, ".chipchop")), framework: guessFramework(p.path), lastReport: lastReport(p.path) })),
     ai,
   };
 }
@@ -419,8 +398,17 @@ function initProjectIn(dir, framework) {
 
 function registerIpc() {
   ipcMain.handle("home:finishSetup", () => writeState({ setupDone: true }));
-  ipcMain.handle("home:aiInfo", async () => { const cfg = core.loadAiConfig(app.getPath("userData")); const info = await core.aiInfo(cfg, true); return { info, problems: core.aiProblems(cfg, info) }; });
-  ipcMain.handle("home:state", (_e, opts) => homeState(Boolean(opts && opts.refreshAi)));
+  ipcMain.handle("home:aiInfo", async (_e, refresh) => {
+    await userPath;
+    const cfg = core.loadAiConfig(app.getPath("userData"));
+    const info = await core.aiInfo(cfg, Boolean(refresh));
+    return { info, problems: core.aiProblems(cfg, info) };
+  });
+  ipcMain.handle("home:systemChecks", async () => {
+    await userPath;
+    return core.systemChecks();
+  });
+  ipcMain.handle("home:state", () => homeState());
   ipcMain.handle("home:addProject", async () => {
     const r = await dialog.showOpenDialog(win, { title: "Elige la carpeta del proyecto (la app que quieres auditar)", properties: ["openDirectory", "createDirectory"] });
     if (r.canceled) return null;
@@ -482,19 +470,19 @@ app.whenReady().then(async () => {
   // La ventana sale ya, con el logo animado, y va contando qué está haciendo mientras arranca el resto.
   createWindow();
   await win.loadFile(path.join(here, "home", "splash.html")).catch(() => {});
-  const boot = (m) => win?.webContents.executeJavaScript(`window.__boot&&window.__boot(${JSON.stringify(m)})`).catch(() => {});
+  const boot = (message, detail) => win?.webContents.executeJavaScript(
+    `window.__boot?.(${JSON.stringify(message)}, ${JSON.stringify(detail)})`
+  ).catch(() => {});
   const t0 = Date.now();
   const lap = (what) => console.log(`[arranque] ${what}: ${Date.now() - t0} ms`);
   buildMenu();
   try {
-    await boot("Preparando el entorno y tus herramientas…");
-    await fixPath();
-    lap("PATH del usuario");
-    await boot("Cargando el motor de chip-chop…");
+    await boot("Cargando el motor de capturas…", "Estamos cargando el código que abre y compara tus proyectos.");
+    userPath = fixPath().then(() => lap("PATH del usuario"));
     core = await loadCore();
     registerIpc();
     lap("motor cargado");
-    await boot("Abriendo la pantalla de inicio…");
+    await boot("Abriendo la pantalla de Inicio…", "A continuación se cargarán tus proyectos y el estado del navegador de capturas.");
     await goHome();
     lap("pantalla de inicio cargada");
     if (SMOKE) {
@@ -536,8 +524,16 @@ app.whenReady().then(async () => {
       process.env.CHIPCHOP_HOME = home;
       writeFileSync(path.join(home, "ai.yaml"), "stages: [\n  : :");
       const broken = await homeState();
-      must(broken.ai.error && broken.checks.some((c) => c.name === "git"), "ai.yaml roto debe informar");
+      must(broken.ai.error && (await run('window.chipchop.invoke("home:systemChecks")')).some((c) => c.name === "git"), "ai.yaml roto debe informar");
       await win.loadFile(path.join(here, "home", "index.html"));
+      await run(`new Promise((resolve) => {
+        function openAi() {
+          if (document.getElementById("boot")) return setTimeout(openAi, 25);
+          document.getElementById("tab-ia").click();
+          resolve();
+        }
+        openAi();
+      })`);
       const ai = await run(`new Promise((ok)=>{var n=0;(function w(){var t=document.getElementById("ia");if(t&&t.querySelector("[data-ai-error]")||n++>100)return ok(!!(t&&t.querySelector("[data-ai-error]")&&!t.querySelector("#saveAi")));setTimeout(w,50)})()})`);
       must(ai === true, "la pantalla de IA debe mostrar el error del ai.yaml");
       if (prev === undefined) delete process.env.CHIPCHOP_HOME;

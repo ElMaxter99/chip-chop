@@ -81,7 +81,7 @@
    * Cada cambio se guarda solo (con aviso); al elegir herramienta se vuelven a buscar sus modelos.
    */
   function bind(el, o) {
-    var names = Object.keys(o.cfg.providers), timer = null, seq = 0;
+    var timer = null, seq = 0;
     var titleOf2 = function (row) { return row.dataset.title || row.dataset.stage; };
     function banner() {
       var box = el.querySelector(".ai-problems"); if (!box) return [];
@@ -197,9 +197,6 @@
       };
     });
     document.addEventListener("click", function (e) { if (!e.target.closest || !e.target.closest(".pvsel")) el.querySelectorAll(".pvsel").forEach(function (x) { x.querySelector(".pv-menu").hidden = true; x.querySelector(".pv-trigger").setAttribute("aria-expanded", "false"); }); });
-    // Cajas vacías (algo sin encontrar o sin lista de modelos): se busca solo, sin botón.
-    var empty = names.some(function (n) { var i = o.info[n]; return !i || !i.found || (i.type === "copilot" && !i.models.options.length); });
-    if (empty) rescan(null);
     banner();
     return { changed: changed, rescan: rescan, banner: banner };
   }

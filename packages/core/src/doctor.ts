@@ -16,13 +16,17 @@ function version(cmd: string, args: string[] = ["--version"]): Promise<string | 
   });
 }
 
-export async function doctor(appDir: string): Promise<Check[]> {
-  const checks: Check[] = [];
+export async function systemChecks(): Promise<Check[]> {
   const major = Number(process.versions.node.split(".")[0]);
-  checks.push({ name: "node", ok: major >= 22, detail: `v${process.versions.node} (needs >= 22)`, required: true });
   const git = await version("git");
-  checks.push({ name: "git", ok: !!git, detail: git ?? "not found on PATH", required: true });
+  return [
+    { name: "node", ok: major >= 22, detail: `v${process.versions.node} (needs >= 22)`, required: true },
+    { name: "git", ok: !!git, detail: git ?? "not found on PATH", required: true },
+  ];
+}
 
+export async function doctor(appDir: string): Promise<Check[]> {
+  const checks = await systemChecks();
   let chromium = "";
   try {
     const { chromium: c } = await import("playwright");

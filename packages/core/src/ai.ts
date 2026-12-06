@@ -112,7 +112,7 @@ export function buildInvocation(p: ProviderConfig, stage: StageConfig, prompt: s
   return { command: p.command, args, ...(viaStdin ? { stdin: prompt } : {}), env, timeoutMs };
 }
 
-export async function execInvocation(inv: Invocation, cwd: string, log: (l: string) => void): Promise<{ code: number; stdout: string; stderr: string; usage: AiUsage | null; isError: boolean }> {
+export async function execInvocation(inv: Invocation, cwd: string, log: (l: string) => void): Promise<{ code: number; stdout: string; stderr: string; usage: AiUsage | null; isError: boolean; providerError?: string }> {
   // Localiza el ejecutable aunque no esté en el PATH de esta app (instalador nativo de Claude Code, npm, winget…).
   const found = await resolveCommand(inv.command);
   const exe = found?.path ?? inv.command;
@@ -156,7 +156,7 @@ export async function execInvocation(inv: Invocation, cwd: string, log: (l: stri
       clearTimeout(timer);
       show(pending);
       const parsed = inv.parser ? parseOutput(inv.parser, out) : null;
-      resolve({ code: code ?? 1, stdout: parsed?.parsed ? parsed.text : out, stderr: err, usage: parsed?.usage ?? null, isError: parsed?.isError ?? false });
+      resolve({ code: code ?? 1, stdout: parsed?.parsed ? parsed.text : out, stderr: err, usage: parsed?.usage ?? null, isError: parsed?.isError ?? false, ...(parsed?.error ? { providerError: parsed.error } : {}) });
     });
     if (inv.stdin !== undefined) child.stdin.end(inv.stdin);
     else child.stdin.end();
@@ -409,9 +409,13 @@ export async function runAi(opts: AiRunOptions): Promise<{ ok: boolean; issues: 
     runs.push(rec);
     recordRun(opts.appDir, rec);
     log(`  uso: ${formatUsage(r.usage)} · ${(rec.ms / 1000).toFixed(0)} s`);
-    if (r.code !== 0) throw new Error(`${stage} stage failed (exit ${r.code})`);
+    if (r.code !== 0) {
+      const stderr = r.stderr.trim().split(/\r?\n/).find((line) => /(?:^|\s)error\b/i.test(line)) ?? r.stderr.trim();
+      const detail = r.providerError || stderr.slice(0, 500) || (provider.type === "copilot" ? "Copilot no indicó el motivo. En IA, usa «Probar esta etapa» para comprobar la sesión y el modelo." : "");
+      throw new Error(`${stage} stage failed (exit ${r.code})${detail ? `: ${detail}` : ""}`);
+    }
     // Con exit 0 pero error informado (API caída, límite alcanzado) no se sigue pagando etapas.
-    if (r.isError) throw new Error(`${stage} stage reported an error: ${r.stdout.trim().slice(0, 300) || "(sin detalle)"}`);
+    if (r.isError) throw new Error(`${stage} stage reported an error: ${r.providerError || r.stdout.trim().slice(0, 300) || "(sin detalle)"}`);
   };
 
   /** Valida y repara; devuelve los errores que quedan (vacío = catálogo bueno). Cada intento va solo con lo que falla. */

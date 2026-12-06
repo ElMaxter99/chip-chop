@@ -103,7 +103,7 @@ export async function aiInfo(cfg: ReturnType<typeof loadAiConfig>, force = false
       const hit = cache.get(key);
       if (hit && !force && Date.now() - hit.at < 120000) return void (out[name] = hit.info);
       const found = (await resolveCommand(command)) ?? null;
-      const version = found ? await versionOf(found.path) : undefined;
+      const versionCheck = found ? versionOf(found.path) : undefined;
       let models: ModelList = { options: [], source: "none", note: "No se pudo leer la lista de modelos. Déjalo en «Predeterminado» o elige «Otro…» y escribe el nombre exacto que acepte tu herramienta." };
       if (!found) models = { options: [], source: "none", note: `No se encuentra «${command}»: instálala para ver sus modelos.` };
       else if (p.type === "claude") {
@@ -114,12 +114,14 @@ export async function aiInfo(cfg: ReturnType<typeof loadAiConfig>, force = false
         if (api.length) models = { options: [...aliases.map((a) => ({ value: a, label: a, hint: "alias: siempre el último" })), ...api], source: "api", note: "Lista pedida a la API de Anthropic con tu clave." };
         else if (aliases.length) models = { options: aliases.map((a) => ({ value: a, label: a, hint: "alias: siempre el último" })), source: "partial", note: "Solo los alias que documenta Claude Code. Para un modelo concreto, elige «Otro…» y escribe su nombre, o define ANTHROPIC_API_KEY para ver la lista completa." };
       } else if (p.type === "copilot") {
-        const names = [...new Set([...parseCopilotModels(await helpText(found.path)), ...parseCopilotConfigModels(await helpText(found.path, "config"))])];
+        const [help, config] = await Promise.all([helpText(found.path), helpText(found.path, "config")]);
+        const names = [...new Set([...parseCopilotModels(help), ...parseCopilotConfigModels(config)])];
         if (names.length) models = { options: names.map((n) => ({ value: n, label: n })), source: "cli", note: "Lista leída de tu Copilot CLI. Según tu plan puede que algún modelo no esté habilitado." };
         else models = { options: [], source: "none", note: "Tu Copilot CLI no publica la lista de modelos. Déjalo en «Predeterminado» o elige «Otro…» y escribe el nombre exacto (puedes verlo con /model dentro de copilot)." };
       } else if (p.type === "codex") {
         models = { options: [], source: "none", note: "Codex no publica su lista de modelos. Déjalo en «Predeterminado» (usa tu ~/.codex/config.toml) o elige «Otro…» y escribe el nombre exacto (-m)." };
       }
+      const version = await versionCheck;
       const info: ProviderInfo = { type: p.type, command, found, ...(version ? { version } : {}), models };
       cache.set(key, { at: Date.now(), info });
       out[name] = info;

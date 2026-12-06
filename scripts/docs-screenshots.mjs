@@ -74,9 +74,11 @@ try {
   await ui.close();
 
   // 5) La pantalla de Inicio de la app de escritorio, con datos de ejemplo.
+  const homeOrigin = "http://127.0.0.1:39197";
+  const homeAsset = (path) => homeOrigin + "/" + path;
   const home = (over) => ({
     version: "0.4.3", os: "linux", platform: "linux x64", channel: "stable", updateMode: "auto",
-    cssHref: pathToFileURL(join(core, "ui", "style.css")).href, aiEditorHref: pathToFileURL(join(core, "ui", "ai-editor.js")).href, updateModalHref: pathToFileURL(join(core, "ui", "update-modal.js")).href, logoHref: pathToFileURL(join(ROOT, "desktop", "build", "icon.png")).href,
+    cssHref: homeAsset("packages/core/ui/style.css"), aiEditorHref: homeAsset("packages/core/ui/ai-editor.js"), updateModalHref: homeAsset("packages/core/ui/update-modal.js"), logoHref: homeAsset("desktop/build/icon.png"),
     chromium: { installed: true }, smoke: true, setupDone: true,
     checks: [{ name: "node", ok: true, detail: "v22.12.0", required: true }, { name: "git", ok: true, detail: "git version 2.45", required: true }, { name: "ai: claude (claude)", ok: true, detail: "1.0.0", required: false }, { name: "ai: copilot (copilot)", ok: false, detail: "not found on PATH (only needed if a stage uses it)", required: false }],
     ai: { providers: { claude: { type: "claude" }, copilot: { type: "copilot" }, codex: { type: "codex" } }, stages: { discover: { provider: "claude", model: "sonnet" }, flows: { provider: "claude", model: "haiku" }, mocks: { provider: "claude", model: "sonnet" }, repair: { provider: "claude", model: "sonnet" } }, globalPath: "~/.chipchop/ai.yaml", error: "", problems: [], info: { claude: { type: "claude", command: "claude", found: { path: "C:\\Users\\ana\\.local\\bin\\claude.exe", via: "known" }, version: "2.1.332 (Claude Code)", models: { source: "builtin", note: "Lista incluida con chip-chop. Si tu Claude Code tiene otro modelo, elige «Otro…» y escribe su nombre.", options: [{ value: "sonnet", label: "Sonnet", hint: "equilibrado" }, { value: "opus", label: "Opus", hint: "el más capaz" }, { value: "haiku", label: "Haiku", hint: "rápido y barato" }] } }, copilot: { type: "copilot", command: "copilot", found: null, models: { source: "builtin", options: [], note: "Instala Copilot CLI para ver sus modelos. Mientras, escribe el nombre." } }, codex: { type: "codex", command: "codex", found: { path: "C:\\Users\\ana\\AppData\\Roaming\\npm\\codex.cmd", via: "system" }, version: "0.1.0", models: { source: "builtin", options: [], note: "Déjalo en «Predeterminado» para usar el modelo de tu ~/.codex/config.toml." } } } },
@@ -92,8 +94,15 @@ try {
   };
   for (const [name, state] of Object.entries(scenes)) {
     const p = await browser.newPage({ viewport: { width: 1100, height: 760 }, locale: "es-ES" });
-    await p.addInitScript((st) => { window.chipchop = { invoke: (c) => (c === "home:state" ? Promise.resolve(st) : c === "home:aiInfo" ? Promise.resolve({ info: st.ai.info, problems: [] }) : Promise.resolve(null)), onLog() {}, pathForFile: () => "" }; }, state);
-    await p.goto(pathToFileURL(join(ROOT, "desktop", "home", "index.html")).href);
+    await p.route(homeOrigin + "/**", async (route) => {
+      const file = new URL(route.request().url()).pathname.slice(1);
+      if (!/^(?:desktop\/home\/[\w.-]+|desktop\/build\/icon\.png|packages\/core\/ui\/(?:fonts\/)?[\w.-]+)$/.test(file)) {
+        return route.abort();
+      }
+      await route.fulfill({ path: join(ROOT, file) });
+    });
+    await p.addInitScript((st) => { window.chipchop = { invoke: (c) => Promise.resolve(c === "home:state" ? st : c === "home:systemChecks" ? st.checks : c === "home:aiInfo" ? { info: st.ai.info, problems: [] } : null), onLog() {}, pathForFile: () => "" }; }, state);
+    await p.goto(homeAsset("desktop/home/index.html"));
     await p.waitForSelector(name === "home-configuracion-inicial" ? "#setupFoot > *" : "#proyectos > *");
     await p.waitForTimeout(500);
     await shot(p, name);
