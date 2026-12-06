@@ -1,8 +1,8 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ResolvedConfig } from "./catalog.js";
-import { ensureDir, readStructured, safeLabel, writeJson, writeText } from "./fsutil.js";
-import { diffPngs } from "./imagediff.js";
+import { captureFileName, ensureDir, readStructured, safeLabel, writeJson, writeText } from "./fsutil.js";
+import { diffPngs, pngSize } from "./imagediff.js";
 import { chipDir } from "./paths.js";
 import { renderHtml, renderMarkdown } from "./render.js";
 import type { GraphEdge, Report, RunInfo, StateResult } from "./types.js";
@@ -59,14 +59,14 @@ export function compareRuns(opts: CompareOptions): Report {
   for (const { id, viewport } of [...keys.values()].sort((a, b) => `${a.id}|${a.viewport}`.localeCompare(`${b.id}|${b.viewport}`))) {
     const b = res(base, id, viewport);
     const h = res(head, id, viewport);
-    const file = `${id}.${viewport}`;
+    const file = captureFileName(id, viewport);
     const bPng = join(baseDir, `${file}.png`);
     const hPng = join(headDir, `${file}.png`);
 
     if (!baseHas.has(id) && headHas.has(id)) {
       if (h?.ok) {
         copyFileSync(hPng, join(out, "images", "head", `${file}.png`));
-        states.push({ id, viewport, status: "added", visual: { headImage: `images/head/${file}.png` } });
+        states.push({ id, viewport, status: "added", visual: { headImage: `images/head/${file}.png`, headSize: pngSize(readFileSync(hPng)) } });
       } else {
         states.push({ id, viewport, status: "failed", error: `head: ${h?.error ?? "not captured"}` });
       }
@@ -74,7 +74,7 @@ export function compareRuns(opts: CompareOptions): Report {
     }
     if (baseHas.has(id) && !headHas.has(id)) {
       if (b?.ok) copyFileSync(bPng, join(out, "images", "base", `${file}.png`));
-      states.push({ id, viewport, status: "removed", ...(b?.ok ? { visual: { baseImage: `images/base/${file}.png` } } : {}) });
+      states.push({ id, viewport, status: "removed", ...(b?.ok ? { visual: { baseImage: `images/base/${file}.png`, baseSize: pngSize(readFileSync(bPng)) } } : {}) });
       continue;
     }
     if (!b && !h) continue;
@@ -109,7 +109,9 @@ export function compareRuns(opts: CompareOptions): Report {
         diffPixels: diff.diffPixels,
         diffRatio: Number(diff.ratio.toFixed(6)),
         baseImage: `images/base/${file}.png`,
+        baseSize: diff.baseSize,
         headImage: `images/head/${file}.png`,
+        headSize: diff.headSize,
         ...(visualChanged ? { diffImage: `diff/${file}.png` } : {}),
       },
       ...(structural ? { structural: { ariaChanged: aria, requestsAdded, requestsRemoved, newConsoleErrors } } : {}),

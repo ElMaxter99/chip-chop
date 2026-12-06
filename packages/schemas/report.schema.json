@@ -60,6 +60,15 @@
     }
   },
   "$defs": {
+    "imageSize": {
+      "type": "object",
+      "required": ["width", "height"],
+      "additionalProperties": false,
+      "properties": {
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 }
+      }
+    },
     "ref": {
       "type": "object",
       "required": ["name"],
@@ -94,7 +103,9 @@
             "diffPixels": { "type": "integer", "minimum": 0 },
             "diffRatio": { "type": "number", "minimum": 0, "maximum": 1 },
             "baseImage": { "type": "string" },
+            "baseSize": { "$ref": "#/$defs/imageSize" },
             "headImage": { "type": "string" },
+            "headSize": { "$ref": "#/$defs/imageSize" },
             "diffImage": { "type": "string" }
           }
         },

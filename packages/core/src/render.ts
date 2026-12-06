@@ -29,6 +29,8 @@ function mermaidFor(report: Report, graph: Graph | undefined): string {
 function card(s: StateResult): string {
   const v = s.visual ?? {};
   const pct = v.diffRatio !== undefined ? ` · ${(v.diffRatio * 100).toFixed(2)}% pixels` : "";
+  const baseSize = v.baseSize ? ` · ${v.baseSize.width} × ${v.baseSize.height} px` : "";
+  const headSize = v.headSize ? ` · ${v.headSize.width} × ${v.headSize.height} px` : "";
   let body = "";
   if (s.error) body += `<p class="err">${esc(s.error)}</p>`;
   if (s.structural) {
@@ -43,8 +45,8 @@ function card(s: StateResult): string {
   if (v.baseImage && v.headImage) {
     body += `<details${s.status === "identical" ? "" : " open"}><summary>Compare</summary>
 <div class="views">
-  <figure><figcaption>Base</figcaption><img loading="lazy" src="${esc(v.baseImage)}"></figure>
-  <figure><figcaption>Head</figcaption><img loading="lazy" src="${esc(v.headImage)}"></figure>
+  <figure><figcaption>Base${baseSize}</figcaption><img loading="lazy" src="${esc(v.baseImage)}"></figure>
+  <figure><figcaption>Head${headSize}</figcaption><img loading="lazy" src="${esc(v.headImage)}"></figure>
   ${v.diffImage ? `<figure><figcaption>Diff</figcaption><img loading="lazy" src="${esc(v.diffImage)}"></figure>` : ""}
 </div>
 <div class="slider" style="--pos:50%">
@@ -52,9 +54,9 @@ function card(s: StateResult): string {
   <input type="range" min="0" max="100" value="50" aria-label="Slide between base and head" oninput="this.parentNode.style.setProperty('--pos',this.value+'%')">
 </div></details>`;
   } else if (v.headImage) {
-    body += `<details open><summary>Head</summary><figure><img loading="lazy" src="${esc(v.headImage)}"></figure></details>`;
+    body += `<details open><summary>Head${headSize}</summary><figure><img loading="lazy" src="${esc(v.headImage)}"></figure></details>`;
   } else if (v.baseImage) {
-    body += `<details open><summary>Base</summary><figure><img loading="lazy" src="${esc(v.baseImage)}"></figure></details>`;
+    body += `<details open><summary>Base${baseSize}</summary><figure><img loading="lazy" src="${esc(v.baseImage)}"></figure></details>`;
   }
   return `<section class="card" data-status="${s.status}">
 <h3>${esc(s.id)} <small>[${esc(s.viewport)}]</small> <span class="badge ${s.status}">${LABEL[s.status]}</span><small>${pct}</small></h3>${body}</section>`;

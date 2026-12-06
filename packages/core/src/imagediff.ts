@@ -1,5 +1,6 @@
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
+import type { ImageSize } from "./types.js";
 
 export interface DiffOutcome {
   diffPixels: number;
@@ -7,26 +8,28 @@ export interface DiffOutcome {
   width: number;
   height: number;
   sizeChanged: boolean;
+  baseSize: ImageSize;
+  headSize: ImageSize;
   diffPng: Buffer;
 }
 
-function padded(src: PNG, width: number, height: number, fill: [number, number, number]): Uint8Array {
-  const out = new PNG({ width, height });
-  for (let i = 0; i < width * height; i++) {
-    out.data[i * 4] = fill[0];
-    out.data[i * 4 + 1] = fill[1];
-    out.data[i * 4 + 2] = fill[2];
-    out.data[i * 4 + 3] = 255;
+export function pngSize(png: Buffer): ImageSize {
+  const { width, height } = PNG.sync.read(png);
+  return { width, height };
+}
+
+function crop(src: PNG, width: number, height: number): Buffer {
+  if (src.width === width && src.height === height) return src.data;
+  const data = Buffer.alloc(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const start = y * src.width * 4;
+    src.data.copy(data, y * width * 4, start, start + width * 4);
   }
-  for (let y = 0; y < src.height; y++) {
-    src.data.copy(out.data, y * width * 4, y * src.width * 4, (y + 1) * src.width * 4);
-  }
-  return out.data;
+  return data;
 }
 
 /**
- * Pixel diff of two PNGs. When sizes differ both are padded to the larger canvas
- * with different colors, so the extra area counts as changed.
+ * Compare the overlap, then count pixels that only exist in one of the captures.
  */
 export function diffPngs(a: Buffer, b: Buffer, opts: { threshold: number; ignoreAntialiasing: boolean }): DiffOutcome {
   const imgA = PNG.sync.read(a);
@@ -34,19 +37,36 @@ export function diffPngs(a: Buffer, b: Buffer, opts: { threshold: number; ignore
   const width = Math.max(imgA.width, imgB.width);
   const height = Math.max(imgA.height, imgB.height);
   const sizeChanged = imgA.width !== imgB.width || imgA.height !== imgB.height;
-  const dataA = sizeChanged ? padded(imgA, width, height, [255, 0, 255]) : imgA.data;
-  const dataB = sizeChanged ? padded(imgB, width, height, [0, 255, 255]) : imgB.data;
-  const diff = new PNG({ width, height });
-  const diffPixels = pixelmatch(dataA, dataB, diff.data, width, height, {
+  const overlapWidth = Math.min(imgA.width, imgB.width);
+  const overlapHeight = Math.min(imgA.height, imgB.height);
+  const overlap = new PNG({ width: overlapWidth, height: overlapHeight });
+  let diffPixels = pixelmatch(crop(imgA, overlapWidth, overlapHeight), crop(imgB, overlapWidth, overlapHeight), overlap.data, overlapWidth, overlapHeight, {
     threshold: opts.threshold,
     includeAA: !opts.ignoreAntialiasing,
   });
+  const diff = sizeChanged ? new PNG({ width, height }) : overlap;
+  if (sizeChanged) {
+    for (let y = 0; y < height; y++) {
+      const overlapRowWidth = y < overlapHeight ? overlapWidth : 0;
+      const rowWidth = Math.max(y < imgA.height ? imgA.width : 0, y < imgB.height ? imgB.width : 0);
+      if (overlapRowWidth) {
+        overlap.data.copy(diff.data, y * width * 4, y * overlapWidth * 4, (y + 1) * overlapWidth * 4);
+      }
+      for (let x = overlapRowWidth; x < rowWidth; x++) {
+        diff.data.writeUInt32BE(0xff0000ff, (y * width + x) * 4);
+      }
+      diffPixels += rowWidth - overlapRowWidth;
+    }
+  }
+  const comparedPixels = imgA.width * imgA.height + imgB.width * imgB.height - overlapWidth * overlapHeight;
   return {
     diffPixels,
-    ratio: width * height === 0 ? 0 : diffPixels / (width * height),
+    ratio: diffPixels / comparedPixels,
     width,
     height,
     sizeChanged,
+    baseSize: { width: imgA.width, height: imgA.height },
+    headSize: { width: imgB.width, height: imgB.height },
     diffPng: PNG.sync.write(diff),
   };
 }

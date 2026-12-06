@@ -12,7 +12,7 @@ import {
 import { angularJsStableInPage } from "./angularjs.js";
 import { downloadCached, matchGlob, placeholderPng, placeholderSize } from "./assets.js";
 import type { Catalog } from "./catalog.js";
-import { ensureDir, writeJson, writeText } from "./fsutil.js";
+import { assertCaptureIdentifier, ensureDir, writeJson, writeText } from "./fsutil.js";
 import { findMock } from "./mocks.js";
 import type { PreparedTarget } from "./runner.js";
 import type { CaptureResult, FlowStep, GraphEdge, Mock, RunInfo, State, Target, Viewport } from "./types.js";
@@ -94,7 +94,8 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
   const catalog: Catalog = target.catalog;
   const config = catalog.config;
   const baseUrl = target.baseUrl;
-  const appOrigin = new URL(baseUrl).origin;
+  const appUrl = new URL(baseUrl);
+  const appOrigin = appUrl.origin;
 
   const statesById = new Map<string, State>(catalog.states.map((s) => [s.id, s]));
   const mocksById = new Map<string, Mock>(catalog.mocks.map((m) => [m.id, m]));
@@ -102,6 +103,8 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
 
   const viewports = config.viewports.filter((v) => !opts.viewport || v.name === opts.viewport);
   if (viewports.length === 0) throw new Error(`viewport "${opts.viewport}" is not defined in config.yaml`);
+  for (const { id } of catalog.states) assertCaptureIdentifier(id, "state ID");
+  for (const { name } of viewports) assertCaptureIdentifier(name, "viewport name");
 
   ensureDir(outDir);
   const results = new Map<string, CaptureResult>();
@@ -194,7 +197,13 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
       await context.addInitScript(storageScript, { local: storage.localStorage ?? {}, session: storage.sessionStorage ?? {} });
     }
     if (storage?.cookies?.length) {
-      await context.addCookies(storage.cookies.map((c) => ({ name: c.name, value: c.value, url: baseUrl, path: c.path ?? "/" })));
+      await context.addCookies(storage.cookies.map((cookie) => ({
+        name: cookie.name,
+        value: cookie.value,
+        domain: appUrl.hostname,
+        path: cookie.path ?? "/",
+        secure: appUrl.protocol === "https:",
+      })));
     }
 
     const mocks: Mock[] = [];

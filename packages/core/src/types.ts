@@ -124,6 +124,11 @@ export interface Mock {
 
 export type StateStatus = "identical" | "visual-only" | "structural" | "added" | "removed" | "failed";
 
+export interface ImageSize {
+  width: number;
+  height: number;
+}
+
 export interface StateResult {
   id: string;
   viewport: string;
@@ -132,7 +137,9 @@ export interface StateResult {
     diffPixels?: number;
     diffRatio?: number;
     baseImage?: string;
+    baseSize?: ImageSize;
     headImage?: string;
+    headSize?: ImageSize;
     diffImage?: string;
   };
   structural?: {
