@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright";
@@ -12,8 +13,10 @@ test("local app: generation validates both selected branches before comparison",
   process.env.CHIPCHOP_HOME = join(dir, "chipchop-home");
   const fakeAi = join(dir, "fake-ai.mjs");
   writeFileSync(fakeAi, `import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { setTimeout } from "node:timers/promises";
 assert.ok(readFileSync(0, "utf8").includes('{"base":"develop","head":"restyle"}'));
+while (!existsSync("ai-release")) await setTimeout(50);
 `);
   writeFileSync(join(dir, ".chipchop", "ai.yaml"), stringify({
     providers: { test: { type: "custom", command: process.execPath, args: [fakeAi], promptVia: "stdin" } },
@@ -52,9 +55,18 @@ assert.ok(readFileSync(0, "utf8").includes('{"base":"develop","head":"restyle"}'
     await page.locator("#project-head").waitFor({ state: "attached" });
     assert.equal(await page.locator("#project-base").inputValue(), "develop");
     assert.equal(await page.locator("#project-head").inputValue(), "restyle");
-    await page.locator("#gen").click();
+    const [started] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === "/api/ai/run"),
+      page.locator("#gen").click(),
+    ]);
+    assert.equal(started.status(), 200);
+    await page.context().close();
+    page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+    await page.goto(ui.url);
+    await page.locator("#genRun .runstrip").waitFor();
+    assert.equal(await page.locator("#gen").isDisabled(), true);
+    writeFileSync(join(dir, "ai-release"), "");
     await page.getByText("10 pares de capturas comparables").waitFor({ timeout: 120000 });
-    await page.locator(".runmodal [data-m=x]").click();
     assert.equal(await page.locator("#validation-result img").count(), 2);
     assert.ok(await page.locator("#validation-result img").first().evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalWidth > 0)));
 
@@ -68,9 +80,15 @@ assert.ok(readFileSync(0, "utf8").includes('{"base":"develop","head":"restyle"}'
       await page.keyboard.press("Enter");
       assert.equal(await page.locator(`#${id}`).inputValue(), ref);
     }
-    await page.locator("#cmp").click();
+    const [comparing] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === "/api/compare"),
+      page.locator("#cmp").click(),
+    ]);
+    assert.equal(comparing.status(), 200);
+    await page.reload();
+    await page.getByRole("button", { name: "Comparar", exact: true }).first().click();
+    await page.locator("#cmpRun .runstrip").waitFor();
     await page.locator(".chip").first().waitFor({ timeout: 240000 });
-    await page.locator(".runmodal [data-m=x]").click(); // el modal de progreso se abre solo al empezar
     const text = await page.locator("#result").innerText();
     assert.match(text, /Solo visual/);
     assert.match(text, /Pasa\./);
@@ -92,6 +110,27 @@ assert.ok(readFileSync(0, "utf8").includes('{"base":"develop","head":"restyle"}'
     // protected: no token, no data
     const r = await fetch(ui.url.split("?")[0] + "api/project");
     assert.equal(r.status, 401);
+  } finally {
+    await browser.close();
+    await ui.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("first project visit proposes Vue and waits for confirmation before writing the generic config", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chipchop-onboarding-"));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ dependencies: { vue: "^3.0.0" } }));
+  const ui = await startUi(dir);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(ui.url);
+    await page.getByText(/Vue detectado/).waitFor();
+    assert.equal(existsSync(join(dir, ".chipchop")), false);
+    assert.equal(await page.locator("#fw").inputValue(), "other");
+    await page.getByRole("button", { name: "Confirmar configuración" }).click();
+    await page.getByText("Catálogo y guías guardados en .chipchop.").waitFor();
+    assert.equal(existsSync(join(dir, ".chipchop", "config.yaml")), true);
   } finally {
     await browser.close();
     await ui.close();

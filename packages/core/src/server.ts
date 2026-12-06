@@ -12,6 +12,7 @@ import { doctor } from "./doctor.js";
 import { aiInfo, aiProblems } from "./aiInfo.js";
 import { exists, writeText } from "./fsutil.js";
 import { initProject } from "./init.js";
+import { detectFramework } from "./framework.js";
 import { runCapture, runCompare, validateCaptures } from "./pipeline.js";
 import { listRefs } from "./runner.js";
 import { chipDir, globalDir, uiDir } from "./paths.js";
@@ -20,13 +21,25 @@ import { formatIssues, validateCatalogDir } from "./validate.js";
 import { stringify } from "yaml";
 import { checkForUpdate, getChannel, installUpdate, normalizeChannel, setChannel } from "./updater.js";
 
+interface BranchPair { base: string; head: string }
+
 interface Job {
   id: string;
   title: string;
   status: "running" | "done" | "failed";
+  startedAt: number;
+  finishedAt?: number;
+  pair?: BranchPair;
   lines: string[];
   listeners: Set<ServerResponse>;
   result?: unknown;
+}
+
+function jobSummary(job: Job) {
+  const { id, title, status, startedAt, finishedAt, pair } = job;
+  const unsuccessful = status === "done" && (title === "ai" || title === "validate")
+    && (job.result as { ok?: boolean } | undefined)?.ok === false;
+  return { id, title, status: unsuccessful ? "failed" as const : status, startedAt, finishedAt, pair, lastLine: job.lines.at(-1) };
 }
 
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".json": "application/json", ".md": "text/markdown; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
@@ -35,6 +48,7 @@ export interface UiServer {
   server: Server;
   url: string;
   token: string;
+  task(): ReturnType<typeof jobSummary> | undefined;
   close(): Promise<void>;
 }
 
@@ -56,6 +70,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
     return exists(file) ? readFileSync(file, "utf8") : undefined;
   };
   const jobs = new Map<string, Job>();
+  const recent = new Map<string, Job>();
   let current: Job | undefined;
 
   const send = (res: ServerResponse, code: number, body: unknown): void => {
@@ -69,15 +84,16 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
   };
   const emit = (job: Job, line: string): void => {
     job.lines.push(line);
-    for (const l of job.listeners) l.write(`data: ${JSON.stringify(line)}\n\n`);
+    for (const l of job.listeners) l.write(`id: ${job.lines.length}\ndata: ${JSON.stringify(line)}\n\n`);
   };
-  const start = (title: string, fn: (log: (l: string) => void) => Promise<unknown>): Job => {
+  const start = <T>(title: string, fn: (log: (l: string) => void) => Promise<T>, pair?: BranchPair, next?: (result: T) => void): Job => {
     if (current?.status === "running") throw new Error(`another job is still running (${current.title})`);
-    const job: Job = { id: randomBytes(4).toString("hex"), title, status: "running", lines: [], listeners: new Set() };
+    const job: Job = { id: randomBytes(4).toString("hex"), title, status: "running", startedAt: Date.now(), ...(pair && { pair }), lines: [], listeners: new Set() };
     jobs.set(job.id, job);
+    recent.set(title, job);
     current = job;
     options.onJob?.({ title, state: "start" });
-    fn((l) => emit(job, l))
+    Promise.resolve().then(() => fn((l) => emit(job, l)))
       .then((r) => {
         job.result = r;
         job.status = "done";
@@ -87,14 +103,18 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
         job.status = "failed";
       })
       .finally(() => {
+        job.finishedAt = Date.now();
         options.onJob?.({ title, state: job.status === "done" ? "done" : "failed" });
         for (const l of job.listeners) {
           l.write(`event: end\ndata: ${JSON.stringify(job.status)}\n\n`);
           l.end();
         }
+        job.listeners.clear();
+        if (job.status === "done") next?.(job.result as T);
       });
     return job;
   };
+  const startValidation = (pair: BranchPair) => start("validate", (log) => validateCaptures(appDir, [pair.base, pair.head], log), pair);
 
   const reportsRoot = join(chipDir(appDir), "reports");
   const server = createServer(async (req, res) => {
@@ -140,7 +160,9 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
           }
         })();
         const branchPair = { base: readBranch("base"), head: readBranch("head") };
-        return void send(res, 200, { appDir, projectName, version: currentVersion(), hasCatalog: hasCatalog(appDir), counts, refs, reports, branchPair });
+        const initialized = hasCatalog(appDir);
+        const detection = initialized ? undefined : detectFramework(appDir);
+        return void send(res, 200, { appDir, projectName, version: currentVersion(), hasCatalog: initialized, detection, counts, refs, reports, branchPair, jobs: [...recent.values()].map(jobSummary) });
       }
       if (u.pathname === "/api/project/branches" && req.method === "PUT") {
         const { side, ref } = await body(req);
@@ -173,7 +195,9 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
       }
       if (u.pathname === "/api/init" && req.method === "POST") {
         const b = await body(req);
-        return void send(res, 200, initProject(appDir, { framework: String(b.framework ?? "other") as never, force: !!b.force }));
+        const framework = b.framework ?? detectFramework(appDir).framework;
+        if (framework !== "angularjs" && framework !== "angular" && framework !== "react" && framework !== "other") return void send(res, 400, { error: "Framework no válido." });
+        return void send(res, 200, initProject(appDir, { framework, force: !!b.force }));
       }
       if (u.pathname === "/api/validate" && req.method === "POST") {
         const issues = validateCatalogDir(appDir);
@@ -184,7 +208,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
         if (typeof base !== "string" || !base.trim() || typeof head !== "string" || !head.trim()) {
           return void send(res, 400, { error: "Selecciona las dos ramas que quieres comprobar." });
         }
-        const job = start("validate", (log) => validateCaptures(appDir, [base.trim(), head.trim()], log));
+        const job = startValidation({ base: base.trim(), head: head.trim() });
         return void send(res, 200, { job: job.id });
       }
       if (u.pathname === "/api/update" && req.method === "GET") {
@@ -218,11 +242,34 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
       if (u.pathname === "/api/ai/plan" && req.method === "GET") return void send(res, 200, planAi(appDir, undefined, u.searchParams.get("force") === "1"));
       if (u.pathname === "/api/ai/run" && req.method === "POST") {
         const b = await body(req);
-        // Sin una herramienta y un modelo utilizables no se lanza nada: la interfaz lleva al usuario a la configuración de IA.
-        const cfgNow = loadAiConfig(appDir);
-        const probs = aiProblems(cfgNow, await aiInfo(cfgNow, true), Array.isArray(b.stages) ? (b.stages as string[]) : undefined);
-        if (probs.length && !b.dryRun) return void send(res, 409, { error: `La configuración de IA necesita atención: ${probs.map((p) => `${p.stage}: ${p.message}`).join("; ")}`, code: "ai-config", problems: probs });
-        const job = start("ai", async (log) => runAi({ appDir, log, ...(Array.isArray(b.stages) ? { stages: b.stages as StageName[] } : {}), ...(b.extra ? { extra: String(b.extra) } : {}), dryRun: !!b.dryRun, force: !!b.force }));
+        const validate = b.validateAfter as Partial<BranchPair> | undefined;
+        const pair = typeof validate?.base === "string" && validate.base.trim() && typeof validate.head === "string" && validate.head.trim()
+          ? { base: validate.base.trim(), head: validate.head.trim() } : undefined;
+        const stages = Array.isArray(b.stages) ? b.stages as StageName[] : undefined;
+        const problems = async () => {
+          const cfg = loadAiConfig(appDir);
+          return aiProblems(cfg, await aiInfo(cfg, true), stages);
+        };
+        const describeProblems = (probs: Awaited<ReturnType<typeof problems>>) =>
+          `La configuración de IA necesita atención: ${probs.map((p) => `${p.stage}: ${p.message}`).join("; ")}`;
+        if (!pair && !b.dryRun) {
+          const found = await problems();
+          if (found.length) return void send(res, 409, { error: describeProblems(found), code: "ai-config", problems: found });
+        }
+        const job = start("ai", async (log) => {
+          if (pair && !b.dryRun) {
+            log("Comprobando que el proveedor y el modelo de IA están disponibles…");
+            const found = await problems();
+            if (found.length) {
+              const issues = describeProblems(found);
+              log(`error: ${issues}`);
+              return { ok: false, issues, problems: found };
+            }
+          }
+          return runAi({ appDir, log, ...(stages && { stages }), ...(b.extra ? { extra: String(b.extra) } : {}), dryRun: !!b.dryRun, force: !!b.force });
+        }, pair,
+          (r) => { if (r.ok && pair && !b.dryRun) startValidation(pair); });
+        if (pair && !b.dryRun) recent.delete("validate");
         return void send(res, 200, { job: job.id });
       }
       if (u.pathname === "/api/capture" && req.method === "POST") {
@@ -236,16 +283,18 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
         const job = start("compare", async (log) => {
           const r = await runCompare({ appDir, base: { label: String(b.base), ref: String(b.base) }, head: { label: String(b.head), ref: String(b.head) }, catalog: b.catalog === "cwd" ? "cwd" : "auto", mode: b.mode === "flow-audit" ? "flow-audit" : "restyle", log });
           return { summary: r.report.summary, dir: r.dir.split(sep).pop(), reasons: failureReasons(r.report) };
-        });
+        }, { base: String(b.base), head: String(b.head) });
         return void send(res, 200, { job: job.id });
       }
       const m = /^\/api\/jobs\/([a-f0-9]+)(\/events)?$/.exec(u.pathname);
       if (m) {
         const job = jobs.get(m[1]!);
         if (!job) return void send(res, 404, { error: "unknown job" });
-        if (!m[2]) return void send(res, 200, { id: job.id, status: job.status, lines: job.lines, result: job.result });
+        if (!m[2]) return void send(res, 200, { ...jobSummary(job), lines: job.lines, result: job.result });
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-        for (const l of job.lines) res.write(`data: ${JSON.stringify(l)}\n\n`);
+        const offset = Number(req.headers["last-event-id"]);
+        const first = Number.isSafeInteger(offset) && offset > 0 ? Math.min(offset, job.lines.length) : 0;
+        for (let i = first; i < job.lines.length; i++) res.write(`id: ${i + 1}\ndata: ${JSON.stringify(job.lines[i])}\n\n`);
         if (job.status !== "running") {
           res.write(`event: end\ndata: ${JSON.stringify(job.status)}\n\n`);
           return void res.end();
@@ -266,6 +315,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
   return {
     server,
     token,
+    task: () => current && jobSummary(current),
     url: `http://127.0.0.1:${p}/?token=${token}`,
     close: () => new Promise((ok) => { server.closeAllConnections?.(); server.close(() => ok()); }),
   };

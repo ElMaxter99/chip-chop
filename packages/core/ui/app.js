@@ -16,16 +16,21 @@
       method: method || "GET", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined, keepalive: !!keepalive
     }).then(function (r) { return r.json().then(function (j) { if (!r.ok) { var er = new Error(j.error || r.status); er.code = j.code; er.problems = j.problems; throw er; } return j; }); });
   }
-  // Runs a background job and streams its log into <pre id=logId>.
-  function job(path, body, logId, onLine) {
-    var pre = logId ? $(logId) : null; if (pre) { pre.hidden = false; pre.textContent = ""; }
-    return api(path, "POST", body).then(function (r) {
-      return new Promise(function (resolve, reject) {
-        var es = new EventSource("/api/jobs/" + r.job + "/events?token=" + token);
-        es.onmessage = function (e) { var line = JSON.parse(e.data); if (pre) { pre.textContent += line + "\n"; pre.scrollTop = pre.scrollHeight; } if (onLine) onLine(line); };
-        es.addEventListener("end", function (e) { es.close(); api("/api/jobs/" + r.job).then(function (j) { resolve({ status: JSON.parse(e.data), result: j.result }); }, reject); });
+  function watchJob(id, onLine) {
+    return new Promise(function (resolve, reject) {
+      var es = new EventSource("/api/jobs/" + id + "/events?token=" + token);
+      es.onmessage = function (e) { if (onLine) onLine(JSON.parse(e.data)); };
+      es.addEventListener("end", function () {
+        es.close();
+        api("/api/jobs/" + id).then(resolve, reject);
       });
+      es.onerror = function () {
+        if (es.readyState === EventSource.CLOSED) reject(new Error("No se pudo recuperar el progreso. Vuelve a abrir el proyecto para consultar la tarea."));
+      };
     });
+  }
+  function job(path, body, onLine) {
+    return api(path, "POST", body).then(function (r) { return watchJob(r.job, onLine); });
   }
 
   // ---------- diálogos y progreso (comunes) ----------
@@ -83,7 +88,7 @@
   // Mismo flujo desde el aviso de arriba y desde la pestaña Actualizar: ventana con el progreso.
   function runUpdate() {
     return window.ChipUpdate.run(function (push) {
-      return job("/api/update/install", {}, null, push).then(function (r) { if (r.status === "done") return r.result; throw new Error(""); });
+      return job("/api/update/install", {}, push).then(function (r) { if (r.status === "done") return r.result; throw new Error(""); });
     }).then(function (r) { return checkUpdate().then(function () { return r; }); });
   }
   function checkUpdate() {
@@ -138,13 +143,67 @@
     validation = null;
     renderValidation();
     var rn = window.ChipRun.start({ host: $("validation-run"), title: "Validar capturas", plain: true, autoOpen: !auto });
-    return job("/api/validate/captures", pair, null, function (line) { rn.push(line); }).then(function (r) {
-      rn.finish(r.status, r.result);
-      if (r.status === "done") {
-        validation = { base: pair.base, head: pair.head, result: r.result };
-        renderValidation();
-      }
+    return job("/api/validate/captures", pair, function (line) { rn.push(line); }).then(function (r) {
+      rn.finish(r.status, r.result, r.finishedAt);
+      completeValidation(r);
     }, function (e) { rn.finish("failed"); throw e; });
+  }
+  var restored = new Map();
+  var taskPanels = {
+    ai: { host: "genRun", button: "gen", title: "Generar con IA" },
+    validate: { host: "validation-run", button: "val", title: "Validar capturas" },
+    compare: { host: "cmpRun", button: "cmp", title: "Comparar ramas" }
+  };
+  function completeValidation(task) {
+    if (task.result && task.pair) {
+      validation = { base: task.pair.base, head: task.pair.head, result: task.result };
+      renderValidation();
+    }
+  }
+  function restoreTask(task, autoOpen) {
+    var panel = task && taskPanels[task.title];
+    if (!panel) return;
+    if (restored.has(task.id)) return restored.get(task.id);
+    var rn = window.ChipRun.start({ host: $(panel.host), title: panel.title, plain: task.title !== "ai", autoOpen: Boolean(autoOpen), startedAt: task.startedAt });
+    var entry = { run: rn, panel: panel, running: task.status === "running" };
+    restored.set(task.id, entry);
+    if (entry.running) $(panel.button).disabled = true;
+    entry.done = watchJob(task.id, rn.push).then(function (completed) {
+      entry.running = false;
+      rn.finish(completed.status, completed.result, completed.finishedAt);
+      $(panel.button).disabled = task.title !== "compare" && !project.hasCatalog;
+      if (task.title === "validate") completeValidation(completed);
+      if (task.title === "compare" && completed.result) showResult(completed.result);
+      if (task.title === "ai" && task.status === "running") {
+        return load().then(function () {
+          var next = project.jobs.find(function (j) { return j.title === "validate" && j.startedAt >= completed.finishedAt; });
+          if (next) restoreTask(next);
+        });
+      }
+    }).catch(function (error) {
+      entry.running = false;
+      rn.push(error.message); rn.finish("failed");
+      $(panel.button).disabled = task.title !== "compare" && !project.hasCatalog;
+    });
+    return entry;
+  }
+  function attachTaskViews() {
+    (project.jobs || []).forEach(function (task) {
+      var entry = restored.get(task.id);
+      if (!entry) return;
+      entry.run.attach($(entry.panel.host));
+      if (entry.running) $(entry.panel.button).disabled = true;
+    });
+  }
+  function initializationStep(p) {
+    if (p.hasCatalog) return step(1, "Configuración inicial", "Catálogo y guías guardados en .chipchop.", badge("Hecho", "ok"), "");
+    var d = p.detection || { framework: "other", name: "Configuración general" };
+    var description = d.evidence ? "<b>" + esc(d.name) + "</b> detectado · " + esc(d.evidence) : "Usaremos la configuración general.";
+    if (d.evidence && d.framework === "other") description += " · Se usará la guía general.";
+    var options = [["angularjs", "AngularJS"], ["angular", "Angular"], ["react", "React"], ["other", "Configuración general"]];
+    var choices = options.map(function (f) { return '<option value="' + f[0] + '"' + (f[0] === d.framework ? " selected" : "") + ">" + f[1] + "</option>"; }).join("");
+    return step(1, "Configuración inicial", description + '<div>Se creará .chipchop con la configuración de partida.</div>', badge("Por confirmar"),
+      '<button class="btn p" id="init">Confirmar configuración</button><details class="init-framework"><summary>Cambiar framework</summary><label class="f">Framework<select id="fw">' + choices + '</select></label></details>');
   }
   function renderProject() {
     var c = $("proyecto"), p = project, k = p.counts || {};
@@ -153,9 +212,7 @@
     var generated = k.states > 1 || k.mocks > 0;
     var disc = ai && ai.stages && ai.stages.discover ? ai.stages.discover.provider + (ai.stages.discover.model ? " · " + ai.stages.discover.model : "") : "tu IA";
     var aiBad = aiInfo && ai && ai.stages ? ChipAi.problems(ai.stages, aiInfo) : [];
-    var s1 = p.hasCatalog
-      ? step(1, "Crear carpeta .chipchop", "Configuración, estados y guías para la IA.", badge("Hecho", "ok"), "")
-      : step(1, "Crear carpeta .chipchop", "Configuración, estados y guías para la IA.", badge("Pendiente"), '<label class="f">Framework<select id="fw"><option>angularjs</option><option>angular</option><option>react</option><option>other</option></select></label><button class="btn p" id="init">Crear</button>');
+    var s1 = initializationStep(p);
     var s2 = step(2, "Generar con IA", esc(disc) + " lee el código y escribe estados, flujos y mocks.", (aiBad.length ? badge("Revisar la IA", "wa") : p.hasCatalog ? (generated ? badge(k.states + " estados · " + k.mocks + " mocks", "ok") : badge("Pendiente")) : badge("Falta el paso 1", "wa")), '<button class="btn p" id="gen"' + (p.hasCatalog ? "" : " disabled") + ">" + (generated ? "Volver a generar" : "Generar con IA") + "</button>");
     var s3 = step(3, "Validar capturas", "Compila las dos ramas y prueba los estados, flujos y mocks en el navegador.", '<span id="valst"></span>', '<button class="btn" id="val"' + (p.hasCatalog ? "" : " disabled") + ">Validar</button>");
     c.innerHTML = '<div><h1>Preparar la app</h1><p class="sub">Elige las ramas del informe, prepara el catálogo y comprueba sus capturas.</p></div>' +
@@ -163,7 +220,13 @@
       '<div id="genPlan" class="small mut" style="margin:4px 0 10px"></div><div id="genRun" hidden></div><div id="validation-run" hidden></div><div id="validation-result" hidden></div><div class="card"><h2>Entorno</h2><div id="env" class="mut">Comprobando…</div></div>';
     bindBranchCombos(c);
     renderValidation();
-    if ($("init")) $("init").onclick = function () { api("/api/init", "POST", { framework: $("fw").value }).then(load); };
+    if ($("init")) $("init").onclick = function () {
+      var button = this;
+      button.textContent = "Creando configuración…";
+      busy(button, function () {
+        return api("/api/init", "POST", { framework: $("fw").value }).then(load).finally(function () { button.textContent = "Confirmar configuración"; });
+      });
+    };
     api("/api/ai/plan").then(function (pl) {
       var host = $("genPlan"); if (!host) return;
       var run = pl.stages.filter(function (x) { return x.willRun; }), skip = pl.stages.filter(function (x) { return !x.willRun; });
@@ -173,23 +236,22 @@
       busy(this, function () {
         var pair = { base: branchPair.base, head: branchPair.head };
         if (!pair.base || !pair.head) return notify("Selecciona las dos ramas antes de generar el catálogo.");
-        return api("/api/ai/info?refresh=1").then(function (info) {
-          aiInfo = info;
-          var probs = ChipAi.problems(ai && ai.stages ? ai.stages : {}, info);
-          if (probs.length) return needAiConfig(probs);
+        return Promise.resolve().then(function () {
           validation = null;
           renderValidation();
           var lines = [], host = $("genRun"), rn = window.ChipRun.start({ host: host, title: "Generar con IA" });
-          return job("/api/ai/run", { extra: "Genera un catálogo compartido para comparar estas dos referencias Git: " + JSON.stringify(pair) + ". Trabaja sobre el árbol de trabajo actual (no puedes ejecutar git). Usa solo estados que se puedan capturar en ambas referencias; no inventes pantallas, flujos de login ni llamadas que no estén en el código." }, null, function (l) { lines.push(l); rn.push(l); }).then(function (r) {
+          return job("/api/ai/run", { validateAfter: pair, extra: "Genera un catálogo compartido para comparar estas dos referencias Git: " + JSON.stringify(pair) + ". Trabaja sobre el árbol de trabajo actual (no puedes ejecutar git). Usa solo estados que se puedan capturar en ambas referencias; no inventes pantallas, flujos de login ni llamadas que no estén en el código." }, function (l) { lines.push(l); rn.push(l); }).then(function (r) {
             rn.finish(r.status === "done" && r.result && !r.result.ok ? "failed" : r.status, r.result);
             return load().then(function () {
               rn.attach($("genRun"));
-              if (r.status === "failed") {
+              if (r.status === "failed" && !r.result) {
                 if (/model|modelo/i.test(lines.join("\n")) && /(not found|invalid|unknown|unsupported|does not exist|not available|no existe|no disponible)/i.test(lines.join("\n"))) return needAiConfig([{ stage: "IA", message: "la herramienta rechazó el modelo elegido" }]);
                 return notify("La generación con IA ha fallado. Revisa el registro de debajo para ver el motivo.", "La generación falló");
               }
+              if (r.result.problems) return needAiConfig(r.result.problems);
               if (!r.result.ok) return dialog({ kind: "er", title: "El catálogo tiene errores", message: "Corrige los errores para poder comprobar las capturas.", detail: r.result.issues });
-              return validatePair(pair, true);
+              var next = project.jobs.find(function (j) { return j.title === "validate" && j.startedAt >= r.finishedAt; });
+              if (next) return restoreTask(next).done;
             });
           }, function (e) { if (e.code === "ai-config") return needAiConfig(e.problems || []); throw e; });
         });
@@ -330,8 +392,8 @@
       $("result").innerHTML = "";
       busy(this, function () {
         var host = $("cmpRun"), rn = window.ChipRun.start({ host: host, title: "Comparar " + base + " con " + head, plain: true });
-        return job("/api/compare", { base: base, head: head, mode: mode, catalog: project.hasCatalog ? "cwd" : "auto" }, null, function (l) { rn.push(l); }).then(function (r) {
-          rn.finish(r.status, r.result);
+        return job("/api/compare", { base: base, head: head, mode: mode, catalog: project.hasCatalog ? "cwd" : "auto" }, function (l) { rn.push(l); }).then(function (r) {
+          rn.finish(r.status, r.result, r.finishedAt);
           if (r.status !== "done") { $("result").innerHTML = '<div class="banner er"><strong>No se pudo comparar.</strong><span class="grow">Abre «Ver detalle» arriba: dice qué falló.</span></div>'; return; }
           lastCompare = r.result; showResult(r.result);
         });
@@ -388,7 +450,7 @@
       var saved = p.branchPair || {};
       if (!branchPair) branchPair = { base: saved.base || refs[0] || "", head: saved.head || refs[1] || refs[0] || "" };
       return api("/api/ai").then(function (c) { ai = c; }, function () {});
-    }).then(function () { return api("/api/ai/info").then(function (i) { aiInfo = i; }, function () {}); }).then(function () { renderProject(); renderCompare(); renderBanner(); });
+    }).then(function () { renderProject(); renderCompare(); renderBanner(); attachTaskViews(); });
   }
-  load().then(checkUpdate).catch(function (e) { document.body.insertAdjacentHTML("beforeend", '<main><div class="banner er"><strong>No se pudo conectar.</strong><span class="grow">' + esc(e.message) + " Abre el enlace que imprime chip-chop ui.</span></div></main>"); });
+  load().then(function () { (project.jobs || []).forEach(function (task) { restoreTask(task); }); return checkUpdate(); }).catch(function (e) { document.body.insertAdjacentHTML("beforeend", '<main><div class="banner er"><strong>No se pudo conectar.</strong><span class="grow">' + esc(e.message) + " Abre el enlace que imprime chip-chop ui.</span></div></main>"); });
 })();

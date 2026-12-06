@@ -1,5 +1,5 @@
 import { cpSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { chipDir, skillsDir } from "./paths.js";
 import { ensureDir, exists, writeText } from "./fsutil.js";
 import type { Framework } from "./types.js";
@@ -16,11 +16,11 @@ const FRAMEWORK_HINT: Record<Framework, string> = {
   other: "Any other web app. Follow the general method in ai/guides/states-and-flows.md.",
 };
 
-function configTemplate(framework: Framework): string {
+function configTemplate(framework: Framework, name: string): string {
   return `# chip-chop configuration. Edit the TODO lines, or let the AI fill them in
 # (\`chip-chop ai run\` or the "Generate" tab in \`chip-chop ui\`).
 # ${FRAMEWORK_HINT[framework]}
-app: My App            # TODO: app name shown in reports
+app: ${JSON.stringify(name)}
 framework: ${framework}
 
 build:
@@ -119,7 +119,7 @@ export function initProject(appDir: string, opts: InitOptions): { created: strin
     created.push(rel);
   };
 
-  put("config.yaml", configTemplate(opts.framework));
+  put("config.yaml", configTemplate(opts.framework, basename(resolve(appDir)) || "My App"));
   put("states.yaml", STATES_TEMPLATE);
   put("flows/home.flow.yaml", FLOW_TEMPLATE);
   put("mocks/.gitkeep", "");

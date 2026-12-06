@@ -90,7 +90,7 @@ Cada proyecto es la carpeta de una app web. La lista muestra su nombre, ruta, es
 
 ### 1. Inicializa el proyecto
 
-En un proyecto *sin inicializar* pulsa **Inicializar** (o ejecuta `chip-chop init` en la carpeta). Crea `.chipchop/` con `config.yaml`, un catálogo inicial y las guías para la IA. No toca el código de tu app ni pisa nada que ya exista. Detecta el framework; puedes forzarlo con `--framework angularjs|angular|react|other`.
+Abre un proyecto sin configurar y confirma el framework propuesto. Chip Chop detecta Angular, AngularJS, React y otras tecnologías web a partir de sus archivos de configuración y dependencias. Para un framework sin guía específica, usa la configuración general. Puedes corregir la propuesta antes de confirmar. Se crea `.chipchop/` con la configuración de partida, el catálogo inicial y las guías para la IA. También puedes usar `chip-chop init` desde la terminal.
 
 Abre `.chipchop/config.yaml` y revisa **cómo se compila y se sirve tu app** (comando de build, directorio de salida o servidor, puerto, viewports). Es lo único que casi siempre hay que tocar a mano.
 
@@ -109,6 +109,8 @@ Después ejecuta `chip-chop validate`: comprueba configuración, estados, flujos
 ### 3. Revisa el estado del proyecto
 
 En **Proyecto** («Preparar la app»), elige la rama base y la rama a comparar. La IA recibe ambas referencias al generar el catálogo compartido de `.chipchop`. Tras generar, chip-chop levanta ambas ramas, prueba el catálogo en Chromium y muestra los pares de capturas comparables, los fallos y una imagen de muestra por rama. Puedes repetir la prueba con **Validar**. La pestaña **Comparar** conserva las referencias elegidas y usa ese mismo catálogo para el informe.
+
+Puedes volver a **Inicio** mientras se genera el catálogo, se validan capturas o se comparan ramas. La tarjeta del proyecto indica el estado de la tarea. Al volver al proyecto puedes ver el registro y el resultado. Mantén Chip Chop abierto para que la tarea siga en marcha.
 
 ![Proyecto en la app local](docs/screenshots/ui-proyecto.png)
 

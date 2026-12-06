@@ -4,7 +4,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell } from "electron";
 import electronUpdater from "electron-updater";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -26,6 +26,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 let win = null;
 let ui = null;
+const projectServers = new Map();
 let core = null;
 let installingChromium = false;
 let runningJobs = 0;
@@ -57,7 +58,7 @@ const saveWindowSoon = () => {
 };
 
 // ───────── Avisos del sistema al terminar un trabajo largo ─────────
-const JOB_NAMES = { capture: "La captura", compare: "La comparación", ai: "La generación con IA" };
+const JOB_NAMES = { validate: "La validación de capturas", capture: "La captura", compare: "La comparación", ai: "La generación con IA" };
 function onJob({ title, state }) {
   if (state === "start") return void runningJobs++;
   runningJobs = Math.max(0, runningJobs - 1);
@@ -145,8 +146,8 @@ function fixPath() {
 
 async function loadCore() {
   const url = (f) => pathToFileURL(path.join(coreDir, "dist", f)).href;
-  const [server, updater, ai, doctor, init, aiInfo] = await Promise.all([import(url("server.js")), import(url("updater.js")), import(url("ai.js")), import(url("doctor.js")), import(url("init.js")), import(url("aiInfo.js"))]);
-  return { startUi: server.startUi, checkForUpdate: updater.checkForUpdate, getChannel: updater.getChannel, setChannel: updater.setChannel, currentVersion: updater.currentVersion, loadAiConfig: ai.loadAiConfig, globalAiPath: ai.globalAiPath, systemChecks: doctor.systemChecks, aiInfo: aiInfo.aiInfo, aiProblems: aiInfo.aiProblems, initProject: init.initProject };
+  const [server, updater, ai, doctor, init, aiInfo, framework] = await Promise.all([import(url("server.js")), import(url("updater.js")), import(url("ai.js")), import(url("doctor.js")), import(url("init.js")), import(url("aiInfo.js")), import(url("framework.js"))]);
+  return { startUi: server.startUi, checkForUpdate: updater.checkForUpdate, getChannel: updater.getChannel, setChannel: updater.setChannel, currentVersion: updater.currentVersion, loadAiConfig: ai.loadAiConfig, globalAiPath: ai.globalAiPath, systemChecks: doctor.systemChecks, aiInfo: aiInfo.aiInfo, aiProblems: aiInfo.aiProblems, initProject: init.initProject, detectFramework: framework.detectFramework };
 }
 
 // ───────── Chromium (Playwright): se descarga la primera vez, desde la pantalla de Inicio ─────────
@@ -187,8 +188,18 @@ function installChromium() {
 async function openProject(appDir, tab) {
   await userPath;
   if (!chromiumInstalled()) throw new Error("Falta el navegador de capturas: espera a que termine la descarga.");
-  if (ui) await ui.close().catch(() => {});
-  ui = await core.startUi(appDir, 0, { installUpdate, onJob });
+  if (!projectServers.has(appDir)) {
+    const entry = {};
+    entry.pending = core.startUi(appDir, 0, { installUpdate, onJob }).then((server) => {
+      entry.server = server;
+      return server;
+    }, (error) => {
+      projectServers.delete(appDir);
+      throw error;
+    });
+    projectServers.set(appDir, entry);
+  }
+  ui = await projectServers.get(appDir).pending;
   const list = projects().filter((p) => p.path !== appDir);
   list.unshift({ path: appDir, lastOpened: Date.now() });
   saveProjects(list);
@@ -205,10 +216,7 @@ async function showUiTab(tab) {
 
 async function goHome() {
   if (!win || win.isDestroyed()) createWindow();
-  if (ui) {
-    await ui.close().catch(() => {});
-    ui = null;
-  }
+  ui = null;
   win.setTitle("Chip Chop");
   await win.loadFile(path.join(here, "home", "index.html"));
 }
@@ -323,20 +331,6 @@ function lastReport(dir) {
   return best && { ...best, generatedAt: best.at, at: undefined };
 }
 
-/** Elige el marco por las dependencias del package.json; si no se reconoce, «other». */
-function guessFramework(dir) {
-  try {
-    const pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
-    const d = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
-    if (d["@angular/core"]) return "angular";
-    if (d.angular) return "angularjs";
-    if (d.react || d.next) return "react";
-  } catch {
-    /* sin package.json legible */
-  }
-  return "other";
-}
-
 function homeState() {
   let ai = { providers: {}, stages: {}, globalPath: core.globalAiPath(), error: "" };
   try {
@@ -359,7 +353,7 @@ function homeState() {
     updateModalHref: pathToFileURL(path.join(coreDir, "ui", "update-modal.js")).href,
     logoHref: pathToFileURL(path.join(here, "build", "icon.png")).href,
     chromium: { installed: chromiumInstalled() },
-    projects: savedProjects.map((p) => ({ path: p.path, name: path.basename(p.path), lastOpened: p.lastOpened || 0, exists: existsSync(p.path), initialized: existsSync(path.join(p.path, ".chipchop")), framework: guessFramework(p.path), lastReport: lastReport(p.path) })),
+    projects: savedProjects.map((p) => ({ path: p.path, name: path.basename(p.path), lastOpened: p.lastOpened || 0, exists: existsSync(p.path), initialized: existsSync(path.join(p.path, ".chipchop")), framework: core.detectFramework(p.path).framework, task: projectServers.get(p.path)?.server?.task(), lastReport: lastReport(p.path) })),
     ai,
   };
 }
@@ -390,7 +384,7 @@ function initProjectIn(dir, framework) {
   if (!projects().some((p) => p.path === dir)) throw new Error("Proyecto desconocido");
   if (!existsSync(dir)) throw new Error("La carpeta ya no existe");
   if (existsSync(path.join(dir, ".chipchop"))) throw new Error("Este proyecto ya está inicializado");
-  const fw = framework === undefined ? guessFramework(dir) : framework;
+  const fw = framework === undefined ? core.detectFramework(dir).framework : framework;
   if (!FRAMEWORKS.includes(fw)) throw new Error("Marco no válido");
   const r = core.initProject(dir, { framework: fw });
   return { created: r.created, skipped: r.skipped, framework: fw };
@@ -409,6 +403,7 @@ function registerIpc() {
     return core.systemChecks();
   });
   ipcMain.handle("home:state", () => homeState());
+  ipcMain.handle("home:tasks", () => projects().map(({ path }) => ({ path, task: projectServers.get(path)?.server?.task() })));
   ipcMain.handle("home:addProject", async () => {
     const r = await dialog.showOpenDialog(win, { title: "Elige la carpeta del proyecto (la app que quieres auditar)", properties: ["openDirectory", "createDirectory"] });
     if (r.canceled) return null;
@@ -463,7 +458,7 @@ app.on("second-instance", (_e, argv, cwd) => {
 });
 app.on("window-all-closed", () => app.quit());
 app.on("before-quit", () => {
-  ui?.close().catch(() => {});
+  for (const { pending } of projectServers.values()) pending.then((server) => server.close()).catch(() => {});
 });
 
 app.whenReady().then(async () => {

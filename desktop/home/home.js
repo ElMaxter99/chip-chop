@@ -7,7 +7,7 @@
   var STAGES = [["discover", "Descubrir", "Rutas y modales → estados"], ["flows", "Flujos", "Recorridos del usuario"], ["mocks", "Mocks", "Respuestas del backend con tipos"], ["repair", "Reparar", "Corrige errores de validación"]];
   var TR = [["needs >= 22", "hace falta 22 o superior"], ["not found on PATH (only needed if a stage uses it)", "no encontrado (solo hace falta si una etapa lo usa)"], ["not found on PATH", "no encontrado"], ["not installed. Run: npx playwright install chromium", "no instalado"]];
   var tr = function (s) { TR.forEach(function (p) { s = s.replace(p[0], p[1]); }); return s; };
-  var updPush = null, S = null, tab = "proyectos", chromiumLog = "", updLog = "", updInfo = null, installingChromium = false, chromiumFailed = false, autoTried = false, msgs = {};
+  var updPush = null, S = null, tab = "proyectos", chromiumLog = "", updLog = "", updInfo = null, installingChromium = false, chromiumFailed = false, autoTried = false;
 
   // ---------- diálogos y progreso (comunes) ----------
   function dialog(o) {
@@ -182,7 +182,6 @@
 
   // ---------- proyectos ----------
   var RESULT = { identical: ["idéntico", "ok"], changes: ["cambios", "wa"], failed: ["fallos", "er"] };
-  var INIT_CREA = "<code>.chipchop/</code> dentro de tu carpeta: <code>config.yaml</code> (cómo compilar y servir la app), <code>states.yaml</code> y <code>flows/</code> (catálogo inicial), <code>mocks/</code>, <code>ai.yaml</code> y las guías para la IA. Es lo mismo que <code>chip-chop init</code>; no toca el código de tu app ni pisa nada que ya exista.";
   function fmtDate(ts) { try { return new Date(ts).toLocaleString("es-ES", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); } catch (e) { return ""; } }
   function reportLine(p) {
     if (!p.exists || !p.initialized) return "";
@@ -195,17 +194,46 @@
     var t = [["Añade la carpeta de tu app", "Debe ser un repositorio git (AngularJS, Angular, React…)."], ["Inicializa y genera el catálogo con IA", "Chip Chop crea <code>.chipchop/</code> y Claude o Copilot leen tu código y escriben la lista de pantallas y estados."], ["Captura y compara dos ramas", "Elige dos ramas (por ejemplo develop y desarrollo-1) y obtén un informe con las diferencias."]];
     return '<div class="empty"><b>Empieza en tres pasos</b><ol class="steps">' + t.map(function (x, i) { return '<li><span class="num" aria-hidden="true">' + (i + 1) + '</span><span><b>' + x[0] + '</b><br><span class="mut small">' + x[1] + "</span></span></li>"; }).join("") + "</ol></div>";
   }
+  var taskPoll;
+  var taskLabels = { ai: "Generación con IA", validate: "Validación de capturas", capture: "Captura", compare: "Comparación", update: "Actualización" };
+  function taskStatus(task) {
+    if (!task) return "";
+    var running = task.status === "running", done = task.status === "done";
+    return (running ? '<span class="spin" aria-hidden="true"></span>' : "") + '<b>' + esc(taskLabels[task.title] || task.title) + '</b> · ' +
+      (running ? "En curso" : done ? "Terminada" : "No se completó") + (running && task.lastLine ? '<div class="mut project-task-detail">' + esc(task.lastLine) + "</div>" : "");
+  }
+  function pollTasks() {
+    clearTimeout(taskPoll);
+    if (!S.projects.some(function (p) { return p.task && p.task.status === "running"; })) return;
+    taskPoll = setTimeout(function () {
+      api.invoke("home:tasks").then(function (entries) {
+        (entries || []).forEach(function (entry) {
+          var i = S.projects.findIndex(function (p) { return p.path === entry.path; });
+          if (i < 0) return;
+          S.projects[i].task = entry.task;
+          var node = document.querySelector('[data-task="' + i + '"]');
+          if (node) {
+            var status = taskStatus(entry.task);
+            if (node.dataset.status !== status) {
+              node.innerHTML = status;
+              node.dataset.status = status;
+            }
+          }
+        });
+      }).finally(pollTasks).catch(function () {});
+    }, 1200);
+  }
   function renderProjects() {
     var blocked = !S.chromium.installed;
     var list = S.projects.map(function (p, i) {
       var n = esc(p.name), canOpen = !(blocked || !p.exists);
       var act = '<button class="btn p" data-open="' + i + '" aria-label="Abrir ' + n + '"' + (canOpen ? "" : " disabled") + ">Abrir</button>" +
         (p.exists && p.initialized && p.lastReport ? '<button class="btn" data-reports="' + i + '" aria-label="Ver informes de ' + n + '"' + (canOpen ? "" : " disabled") + ">Ver informes</button>" : "") +
-        (p.exists && !p.initialized ? '<button class="btn" data-init="' + i + '" aria-describedby="init-' + i + '" aria-label="Inicializar ' + n + '">Inicializar</button>' : "") +
+        (p.exists && !p.initialized ? '<button class="btn" data-init="' + i + '"' + (canOpen ? "" : " disabled") + ' aria-describedby="init-' + i + '" aria-label="Configurar ' + n + '">Configurar</button>' : "") +
         '<button class="btn ghost" data-rm="' + i + '" aria-label="Quitar ' + n + ' de la lista">Quitar de la lista</button>';
-      var help = p.exists && !p.initialized ? '<div class="small mut" id="init-' + i + '"><b>Inicializar</b> crea ' + INIT_CREA + (p.framework !== "other" ? " Marco detectado: <b>" + esc(p.framework) + "</b>." : "") + "</div>" : "";
-      var msg = msgs[p.path] ? '<div class="small" role="status">' + msgs[p.path] + "</div>" : "";
-      return '<div class="proj" role="listitem"><span class="proj-icon" aria-hidden="true"><span class="folder-icon"></span></span><div class="grow"><div class="nm"><span>' + n + "</span>" + (!p.exists ? badge("no encontrada", "er") : p.initialized ? badge("configurado", "ok") : badge("sin inicializar", "wa")) + '</div><div class="pt" title="' + esc(p.path) + '">' + esc(p.path) + '</div><div class="small mut">Abierto ' + ago(p.lastOpened) + "</div>" + reportLine(p) + help + msg + '</div><div class="acts">' + act + "</div></div>";
+      var help = p.exists && !p.initialized ? '<div class="small mut" id="init-' + i + '">Abre el proyecto para confirmar la configuración inicial.</div>' : "";
+      var progress = '<div class="small project-task" data-task="' + i + '" aria-live="polite">' + taskStatus(p.task) + "</div>";
+      return '<div class="proj" role="listitem"><span class="proj-icon" aria-hidden="true"><span class="folder-icon"></span></span><div class="grow"><div class="nm"><span>' + n + "</span>" + (!p.exists ? badge("no encontrada", "er") : p.initialized ? badge("configurado", "ok") : badge("sin inicializar", "wa")) + '</div><div class="pt" title="' + esc(p.path) + '">' + esc(p.path) + '</div><div class="small mut">Abierto ' + ago(p.lastOpened) + "</div>" + reportLine(p) + help + progress + '</div><div class="acts">' + act + "</div></div>";
     }).join("");
     $("proyectos").innerHTML = '<div class="hero"><img src="' + esc(S.logoHref) + '" alt=""><div><h1>Tus proyectos</h1><p class="sub">Cada proyecto es la carpeta de una app web que quieres auditar (AngularJS, Angular, React…). Chip Chop captura todos sus estados en dos versiones de git y los compara.</p></div></div>' +
       '<div class="stack" data-home-warnings>' + warnings() + "</div>" +
@@ -216,9 +244,10 @@
     document.querySelectorAll("[data-reports]").forEach(function (b) { b.onclick = function () { b.disabled = true; api.invoke("home:openReports", S.projects[+b.dataset.reports].path).catch(function (e) { b.disabled = false; fail(e); }); }; });
     document.querySelectorAll("[data-init]").forEach(function (b) { b.onclick = function () {
       var p = S.projects[+b.dataset.init]; b.disabled = true;
-      api.invoke("home:initProject", p.path).then(function (r) { msgs[p.path] = "Listo: se creó <code>.chipchop/</code> (" + r.created.map(esc).join(", ") + "). Siguiente paso: <b>Abrir</b> el proyecto y, en su pestaña IA, generar el catálogo."; return load(); }, function (e) { b.disabled = false; fail(e); });
+      api.invoke("home:openProject", p.path).catch(function (e) { b.disabled = false; fail(e); });
     }; });
     document.querySelectorAll("[data-rm]").forEach(function (b) { b.onclick = function () { api.invoke("home:removeProject", S.projects[+b.dataset.rm].path).then(load); }; });
+    pollTasks();
   }
 
   // ---------- IA ----------

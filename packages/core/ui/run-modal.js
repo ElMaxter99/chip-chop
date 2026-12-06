@@ -23,7 +23,7 @@
   }
 
   function start(o) {
-    var t0 = Date.now(), stages = [], cur = null, steps = 0, last = "preparando…", ended = false, log = "", modal = null, status = null, runs = [];
+    var t0 = o.startedAt || Date.now(), t1 = null, stages = [], cur = null, steps = 0, last = "preparando…", ended = false, log = "", modal = null, status = null, runs = [];
     var host = null;
     var q = function (k) { return host.querySelector('[data-r="' + k + '"]'); };
     function mount(h) {
@@ -38,7 +38,7 @@
       if (modal) modal.paint();
     }
     function paintStrip() {
-      q("t").textContent = ended ? (status === "done" ? "Terminó" : "No se completó") + " · " + clock(Date.now() - t0) : title();
+      q("t").textContent = ended ? o.title + " · " + (status === "done" ? "Terminó" : "No se completó") + " · " + clock(t1 - t0) : title();
       q("s").textContent = ended ? summary() : "último paso: " + last + " · " + clock(Date.now() - t0) + (o.plain ? "" : " · " + steps + " pasos");
     }
     function summary() { if (o.plain) return "Registro completo en «Ver detalle»"; var t = sum(runs.length ? runs : stages.map(function (s) { return { usage: s.usage }; })); return stages.length + " etapa(s) · " + usageText(t); }
@@ -62,7 +62,7 @@
           var modalEl = back.querySelector(".modal"); modalEl.classList.toggle("ok", ended && status === "done"); modalEl.classList.toggle("er", ended && status !== "done");
           back.querySelector(".modal-i").innerHTML = ended ? (status === "done" ? "✓" : "!") : '<span class="spin"></span>';
           m("x").textContent = ended ? "Cerrar" : "Segundo plano";
-          m("s").textContent = (ended ? (status === "done" ? "Terminó en " : "Se detuvo a los ") : "En marcha desde hace ") + clock(Date.now() - t0) + (o.plain ? "" : " · " + steps + " pasos de la IA") + (ended && !o.plain ? " · Total: " + usageText(sum(runs.length ? runs : stages.map(function (s) { return { usage: s.usage }; }))) : "");
+          m("s").textContent = (ended ? (status === "done" ? "Terminó en " : "Se detuvo a los ") : "En marcha desde hace ") + clock((t1 || Date.now()) - t0) + (o.plain ? "" : " · " + steps + " pasos de la IA") + (ended && !o.plain ? " · Total: " + usageText(sum(runs.length ? runs : stages.map(function (s) { return { usage: s.usage }; }))) : "");
           m("p").innerHTML = stages.map(function (s) {
             var on = !ended && cur === s;
             return '<li class="' + (on ? "on" : s.done ? "done" : "") + '"><b>' + esc(LABEL[s.id] || s.id) + "</b> <span class=\"mut\">" + esc(s.who) + "</span>" + (s.ms ? ' <span class="mut">· ' + clock(s.ms) + "</span>" : on ? ' <span class="mut">· en curso</span>' : "") + (s.done ? '<div class="small">' + esc(s.usage ? usageText(s.usage) : s.usageLine || usageText(null)) + "</div>" : "") + "</li>";
@@ -85,10 +85,11 @@
       } else if ((m = /^\s+ai: (.+)$/.exec(line)) && cur) { steps++; last = m[1].slice(0, 70); }
       else if (/^\s+uso: /.test(line) && cur) { cur.usageLine = line.replace(/^\s+uso: /, ""); }
       else if (/^validation found/.test(line)) last = "validando lo generado";
+      else if (!cur && line.trim()) last = line.trim().slice(0, 90);
       paint();
     }
-    function finish(st, result) {
-      ended = true; status = st; clearInterval(tick);
+    function finish(st, result, finishedAt) {
+      ended = true; status = st; t1 = finishedAt || Date.now(); clearInterval(tick);
       if (cur && !cur.done) { cur.done = true; cur.ms = Date.now() - cur.t; }
       runs = (result && result.runs) || [];
       // El consumo exacto de cada etapa llega en el resultado (en el mismo orden en que se ejecutaron).
