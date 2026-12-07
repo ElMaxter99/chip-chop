@@ -80,8 +80,10 @@ Keep `serve.command` for dev servers and server-rendered apps.
 With the legacy `npx --yes http-server . -p {port} -s` recipe, Chip Chop checks for
 `index.html` at the root after the build and can then use a single match inside a
 conventional output directory such as `dist`, `build` or `www`. If the build uses a
-custom directory or produces several entries, set `serve.staticDir` explicitly. For
-an entry with a different filename, set `serve.readyPath` and use that page in the catalog.
+custom directory, Chip Chop can also select a single `index.html` created or updated
+by the build. When it cannot choose, the log lists possible entry pages found in the
+checkout. Set `serve.staticDir` explicitly when there are multiple candidates. For an
+entry with a different filename, set `serve.readyPath` and use that page in the catalog.
 
 AngularJS notes (the reference is `examples/angularjs-demo`, run in CI):
 

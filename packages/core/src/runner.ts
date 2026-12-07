@@ -10,7 +10,7 @@ import { findFirst } from "./catalog.js";
 import { chipDir } from "./paths.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { stopChildTree } from "./process-tree.js";
-import { legacyStaticDir, resolveLegacyRoot, serveStatic } from "./static-server.js";
+import { inspectStaticEntries, legacyStaticDir, resolveLegacyRoot, serveStatic } from "./static-server.js";
 import { resolveCommand, versionOf } from "./tools.js";
 
 export interface Target {
@@ -283,6 +283,8 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
         await runShell(inst.replace(/\bnpm\s+ci\b/, "npm install"), buildCwd, log, signal, env);
       }
     }
+    const findStaticRoot = config.serve.staticDir === undefined && legacyDir === "." && (!config.serve.readyPath || config.serve.readyPath === "/");
+    const beforeBuild = findStaticRoot && config.build?.command ? await inspectStaticEntries(appDir, signal) : undefined;
     if (config.build?.command) {
       phase = "compilar";
       await runShell(config.build.command, buildCwd, log, signal, env);
@@ -299,8 +301,8 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
       if (!/^http:\/\/(?:localhost|127\.0\.0\.1):\{port\}\/?$/.test(config.serve.url)) {
         throw new Error("serve.staticDir necesita serve.url: http://localhost:{port}");
       }
-      if (config.serve.staticDir === undefined && legacyDir === "." && (!config.serve.readyPath || config.serve.readyPath === "/")) {
-        staticDir = await resolveLegacyRoot(appDir);
+      if (findStaticRoot) {
+        staticDir = await resolveLegacyRoot(appDir, beforeBuild, signal);
         if (staticDir !== ".") log(`Se encontró index.html en «${staticDir}» tras compilar ${ref}.`);
       }
       signal?.throwIfAborted();

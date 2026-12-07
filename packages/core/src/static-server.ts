@@ -86,10 +86,41 @@ export function legacyStaticDir(command: string | undefined, url: string): strin
 }
 
 const outputDirectories = ["build", "deploy", "dist", "out", "output", "public", "www"];
-const nestedDirectoriesToSkip = new Set(["assets", "node_modules", "vendor"]);
+const nestedDirectoriesToSkip = new Set(["assets", "bower_components", "node_modules", "vendor"]);
+const diagnosticDirectoriesToSkip = new Set([...nestedDirectoriesToSkip, "coverage", "fixtures", "test", "tests", "__tests__"]);
+
+interface StaticEntries {
+  files: Map<string, string>;
+  complete: boolean;
+}
+
+/** Search a bounded part of the checkout. Never follow symlinks or enter dependency trees. */
+export async function inspectStaticEntries(appDir: string, signal?: AbortSignal): Promise<StaticEntries> {
+  const files = new Map<string, string>();
+  const queue = [{ dir: appDir, depth: 0 }];
+  const limit = 350;
+  for (let i = 0; i < Math.min(queue.length, limit); i++) {
+    signal?.throwIfAborted();
+    const { dir, depth } = queue[i]!;
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); }
+    catch { return { files, complete: false }; }
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      const path = resolve(dir, entry.name);
+      if (entry.isDirectory() && depth < 6 && queue.length <= limit && !diagnosticDirectoriesToSkip.has(entry.name.toLowerCase())) {
+        queue.push({ dir: path, depth: depth + 1 });
+      } else if (entry.isFile() && /^(?:index[\w.-]*|main|default|app)\.html?$/i.test(entry.name)) {
+        const info = await stat(path).catch(() => undefined);
+        if (info) files.set(relative(appDir, path).split(sep).join("/"), `${info.ctimeMs}:${info.mtimeMs}:${info.size}`);
+      }
+    }
+  }
+  return { files, complete: queue.length <= limit };
+}
 
 /** Resolve the old default root only after the build has produced its files. */
-export async function resolveLegacyRoot(appDir: string): Promise<string> {
+export async function resolveLegacyRoot(appDir: string, beforeBuild?: StaticEntries, signal?: AbortSignal): Promise<string> {
   const root = await realpath(appDir);
   const hasIndex = async (directory: string): Promise<boolean> => {
     const file = await realpath(resolve(directory, "index.html")).catch(() => undefined);
@@ -116,8 +147,17 @@ export async function resolveLegacyRoot(appDir: string): Promise<string> {
     }
   }
   if (candidates.length === 1) return candidates[0]!;
+  const afterBuild = await inspectStaticEntries(root, signal);
+  if (!candidates.length && beforeBuild?.complete && afterBuild.complete) {
+    const changed = [...afterBuild.files].filter(([file, info]) => file.split("/").at(-1) === "index.html" && beforeBuild.files.get(file) !== info);
+    if (changed.length === 1) return changed[0]![0].split("/").slice(0, -1).join("/") || ".";
+  }
   const detail = candidates.length
     ? `Hay varias carpetas con index.html: ${candidates.sort().join(", ")}.`
     : "No se encontró index.html en la raíz ni en las carpetas habituales de compilación.";
-  throw new Error(`${detail} En .chipchop/config.yaml configura serve.staticDir con la carpeta de la aplicación y, si usas otra página de entrada, indica su ruta en serve.readyPath y en los estados que la abren.`);
+  const files = [...afterBuild.files.keys()].sort();
+  const evidence = files.length
+    ? `\nPáginas candidatas dentro de la rama: ${files.slice(0, 10).join(", ")}${files.length > 10 ? ` (+${files.length - 10} más)` : ""}.`
+    : "\nLa búsqueda acotada tampoco encontró páginas de entrada. Revisa qué carpeta o archivo deja el comando de compilación dentro de la rama.";
+  throw new Error(`${detail}${evidence}\nEn Proyecto → Configuración de ejecución, comprueba el comando de compilación y el servidor. Para una salida estática, selecciona su carpeta (serve.staticDir) y, si la página tiene otro nombre, indica su URL en la ruta de comprobación (serve.readyPath) y en los estados que la abren.`);
 }

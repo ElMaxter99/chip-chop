@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { parse, stringify } from "yaml";
 import { makeRepo } from "./demoRepo.js";
 import { prepareTarget } from "./runner.js";
-import { resolveLegacyRoot } from "./static-server.js";
+import { inspectStaticEntries, resolveLegacyRoot } from "./static-server.js";
 import type { Config } from "./types.js";
 
 test("the legacy http-server configuration serves both branches without running npx", async () => {
@@ -39,19 +39,22 @@ test("the legacy http-server configuration serves both branches without running 
   }
 });
 
-test("the legacy root finds index.html built into a nested directory on both branches", async () => {
+test("the legacy root finds conventional and custom build output on different branches", async () => {
   const app = makeRepo();
   const file = join(app, ".chipchop", "config.yaml");
   const config = parse(readFileSync(file, "utf8")) as Config;
   config.serve = { command: "npx --yes http-server . -p {port} -s", url: "http://localhost:{port}" };
-  config.build = { command: `node -e "const fs = require('node:fs'); fs.mkdirSync('dist/client/browser', {recursive:true}); fs.renameSync('index.html', 'dist/client/browser/index.html'); fs.copyFileSync('style.css', 'dist/client/browser/style.css');"` };
+  const outputs = [["develop", "dist/client/browser"], ["restyle", "entrega/frontend/browser"]] as const;
+  config.branchOverrides = Object.fromEntries(outputs.map(([ref, directory]) => [ref, {
+    build: { command: `node -e "const fs = require('node:fs'); fs.mkdirSync('${directory}', {recursive:true}); fs.renameSync('index.html', '${directory}/index.html'); fs.copyFileSync('style.css', '${directory}/style.css');"` },
+  }]));
   writeFileSync(file, stringify(config));
   try {
-    for (const ref of ["develop", "restyle"]) {
+    for (const [ref, directory] of outputs) {
       const logs: string[] = [];
       const target = await prepareTarget({ hostAppDir: app, target: { ref, label: ref }, catalog: "cwd", install: false, keepWorktree: false, log: (line) => logs.push(line) });
       try {
-        assert.ok(logs.some((line) => line.includes(`Se encontró index.html en «dist/client/browser» tras compilar ${ref}`)));
+        assert.ok(logs.some((line) => line.includes(`Se encontró index.html en «${directory}» tras compilar ${ref}`)));
         const url = target.baseUrl.replace("localhost", "127.0.0.1");
         assert.match(await (await fetch(url)).text(), /<!doctype html>/i);
         assert.equal((await fetch(url + "/style.css")).status, 200);
@@ -72,12 +75,25 @@ test("the legacy root names ambiguous outputs and ignores dependency indexes", a
       mkdirSync(join(app, dir), { recursive: true });
       writeFileSync(join(app, dir, "index.html"), "<!doctype html>");
     }
-    await assert.rejects(resolveLegacyRoot(app), /No se encontró index.html.*serve.staticDir/);
+    writeFileSync(join(app, "src", "indexDev.html"), "<!doctype html>");
+    await assert.rejects(resolveLegacyRoot(app), (error: Error) => {
+      assert.match(error.message, /No se encontró index.html/);
+      assert.match(error.message, /src\/index\.html, src\/indexDev\.html/);
+      assert.match(error.message, /serve\.staticDir/);
+      assert.doesNotMatch(error.message, /node_modules/);
+      return true;
+    });
+    const before = await inspectStaticEntries(app);
+    for (const dir of ["entrega/a", "entrega/b"]) {
+      mkdirSync(join(app, dir), { recursive: true });
+      writeFileSync(join(app, dir, "index.html"), "<!doctype html>");
+    }
+    await assert.rejects(resolveLegacyRoot(app, before), /entrega\/a\/index\.html, entrega\/b\/index\.html/);
     for (const dir of ["dist/browser", "www"]) {
       mkdirSync(join(app, dir), { recursive: true });
       writeFileSync(join(app, dir, "index.html"), "<!doctype html>");
     }
-    await assert.rejects(resolveLegacyRoot(app), /dist\/browser, www.*serve.staticDir/);
+    await assert.rejects(resolveLegacyRoot(app), /dist\/browser, www.*serve\.staticDir/s);
   } finally {
     rmSync(app, { recursive: true, force: true });
   }
