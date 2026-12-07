@@ -17,7 +17,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const coreDir = process.env.CHIPCHOP_CORE || (app.isPackaged ? path.join(process.resourcesPath, "core") : path.join(here, "..", "packages", "core"));
 const requireCore = createRequire(path.join(coreDir, "package.json"));
 const statePath = () => path.join(app.getPath("userData"), "state.json");
-const HOME_GO = "chipchop-home:";
+const HOME_GO = "chipchop-home://go";
 
 const SMOKE = process.env.CHIPCHOP_SMOKE === "1";
 if (SMOKE) app.setPath("userData", mkdtempSync(path.join(tmpdir(), "cc-smoke-data-"))); // la prueba automática no toca el estado real
@@ -225,7 +225,7 @@ function createWindow() {
   const rb = restoredBounds();
   win = new BrowserWindow({ width: rb.width, height: rb.height, ...(rb.x !== undefined ? { x: rb.x, y: rb.y } : {}), minWidth: 900, minHeight: 600, autoHideMenuBar: process.platform !== "darwin", backgroundColor: "#F1DFB8", title: "Chip Chop", icon: path.join(here, "build", "icon.png"), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(here, "preload.cjs") } });
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(HOME_GO)) {
+    if (url === HOME_GO || url === HOME_GO + "/") {
       goHome();
       return { action: "deny" };
     }
@@ -239,11 +239,6 @@ function createWindow() {
       e.preventDefault();
       shell.openExternal(url);
     }
-  });
-  // En la interfaz de un proyecto se añade un botón para volver al Inicio.
-  win.webContents.on("did-finish-load", () => {
-    if (!ui || !win.webContents.getURL().startsWith(new URL(ui.url).origin)) return;
-    win.webContents.executeJavaScript(`(function(){var t=document.querySelector('.top-in');if(!t||document.getElementById('cc-home'))return;var b=document.createElement('button');b.id='cc-home';b.className='ver';b.textContent='‹ Inicio';b.onclick=function(){window.open('${HOME_GO}//go')};t.prepend(b)})()`).catch(() => {});
   });
   if (rb.maximized) win.maximize();
   for (const ev of ["resize", "move", "maximize", "unmaximize"]) win.on(ev, saveWindowSoon);
@@ -352,7 +347,7 @@ function homeState() {
     cssHref: pathToFileURL(path.join(coreDir, "ui", "style.css")).href,
     aiEditorHref: pathToFileURL(path.join(coreDir, "ui", "ai-editor.js")).href,
     updateModalHref: pathToFileURL(path.join(coreDir, "ui", "update-modal.js")).href,
-    logoHref: pathToFileURL(path.join(here, "build", "icon.png")).href,
+    logoHref: pathToFileURL(path.join(coreDir, "ui", "favicon.svg")).href,
     chromium: { installed: chromiumInstalled() },
     projects: savedProjects.map((p) => ({ path: p.path, name: path.basename(p.path), lastOpened: p.lastOpened || 0, exists: existsSync(p.path), initialized: existsSync(path.join(p.path, ".chipchop")), framework: core.detectFramework(p.path).framework, task: projectServers.get(p.path)?.server?.task(), lastReport: lastReport(p.path) })),
     ai,
@@ -526,6 +521,14 @@ app.whenReady().then(async () => {
       await win.loadFile(path.join(here, "home", "index.html"));
       const dom = await run(`new Promise((ok)=>{var n=0;(function w(){var t=document.getElementById("proyectos");if(t&&t.querySelector(".proj")||n++>100)return ok({tabs:document.querySelectorAll('[role=tab]').length,sel:document.querySelectorAll('[role=tab][aria-selected=true]').length,rep:/3 estados/.test(t.textContent)&&/cambios/.test(t.textContent),btn:!!t.querySelector("[data-reports]"),init:!!t.querySelector("[data-init]")});setTimeout(w,50)})()})`);
       must(dom.tabs === 3 && dom.sel === 1 && dom.rep && dom.btn && !dom.init, `DOM de Inicio ${JSON.stringify(dom)}`);
+      must(await run(`(() => {
+        const brand = document.getElementById("cc-home");
+        document.getElementById("tab-ajustes").click();
+        brand.querySelector("img").click();
+        return brand === document.querySelector(".top-in").firstElementChild &&
+          brand.querySelector("img").src.endsWith("/favicon.svg") &&
+          document.getElementById("tab-proyectos").getAttribute("aria-selected") === "true";
+      })()`), "la marca de Inicio debe abrir Proyectos");
       // 4) ai.yaml global roto: la pantalla de IA lo dice (y git se sigue comprobando)
       const home = mkdtempSync(path.join(tmpdir(), "cc-smoke-home-"));
       const prev = process.env.CHIPCHOP_HOME;
@@ -549,10 +552,22 @@ app.whenReady().then(async () => {
       const st2 = `${st.version} ${st.projects.length}`;
       await ui?.close();
       ui = await core.startUi(proj, 0, { installUpdate });
+      const smokeServer = ui;
       await win.loadURL(ui.url);
       must(await showUiTab("informes"), "no se pudo abrir la pestaña Informes del proyecto");
       const uiTitle = await win.webContents.executeJavaScript("document.title");
       const api = await win.webContents.executeJavaScript('fetch("/api/project").then(r=>r.json()).then(j=>"ok")').catch((e) => `ERR ${e}`);
+      must(await run(`(() => {
+        const brand = document.querySelector(".top-in").firstElementChild;
+        return brand.id === "cc-home" && brand.querySelector("img").src.endsWith("/favicon.svg") &&
+          brand.querySelector(".brand").textContent === "chip-chop";
+      })()`), "la cabecera de proyecto debe empezar por el logo y el nombre");
+      await win.webContents.executeJavaScript('document.querySelector("#cc-home .brand").click()', true).catch(() => {});
+      for (let attempt = 0; attempt < 100 && !win.webContents.getURL().startsWith("file:"); attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      must(win.webContents.getURL().startsWith("file:"), "la marca del proyecto debe volver a Inicio");
+      await smokeServer.close();
       console.log(`SMOKE_OK home=${title} state=${st2} init=${init.created.length} report=${lr.result} aiError=${broken.ai.error ? "ok" : "no"} ui=${uiTitle} project=${api} app=${app.getVersion()}`);
       app.exit(0);
     }

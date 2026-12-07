@@ -65,6 +65,7 @@
       window.__boot?.("Preparando Inicio…", "Estamos aplicando el diseño y mostrando tus proyectos.");
       return Promise.all([loadCss(state.cssHref), loadEditor(state.aiEditorHref)]).then(function () {
         S = state;
+        $("brandLogo").src = state.logoHref;
         S.checks = systemChecks || state.checks || [];
         if (state.ai.info) aiInfo = state.ai.info; // las capturas de documentación aportan datos detectados
         if (aiInfo && !S.ai.error) applyAiInfo(aiInfo);
@@ -123,6 +124,7 @@
   }
 
   var TABS = ["proyectos", "ia", "ajustes"];
+  $("cc-home").onclick = function () { if (S && S.setupDone) show("proyectos"); };
   function show(t, focus) {
     tab = t;
     document.querySelectorAll("#tabs [role=tab]").forEach(function (b) { var on = b.dataset.tab === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); });

@@ -9,6 +9,9 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Bricolage Gro
 .top{background:var(--ink);clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 32px) 100%,0 100%);padding-bottom:14px}
 .top-in{max-width:960px;margin:0 auto;padding:12px 24px 0;display:flex;align-items:center;gap:16px}
 .brand{flex:none;font-size:22px;font-weight:800;color:var(--sf);letter-spacing:-.01em}
+.brand-home{flex:none;display:inline-flex;align-items:center;gap:12px;padding:0;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.brand-home img{flex:none;box-sizing:content-box;padding:4px;background:var(--sf);border:2px solid var(--sf);border-radius:10px}
+.brand-home:focus-visible{outline:2px solid var(--sf);outline-offset:4px}
 .folder-icon{position:relative;display:inline-block;flex:none;width:1em;height:.69em;margin-top:.17em;border-radius:.12em;background:currentColor}
 .folder-icon::before{content:"";position:absolute;inset:-.17em auto auto 0;width:.48em;height:.25em;border-radius:.11em .13em 0 0;background:currentColor}
 .active-project{display:flex;align-items:center;gap:8px;min-width:0;padding:5px 10px;border:1px solid #ffffff45;border-radius:6px;color:var(--sf);font-size:15px;font-weight:800}
@@ -193,7 +196,6 @@ pre.log::-webkit-scrollbar-track{border-left:0;background:#E7D3A0;border-radius:
 .md-it.md-custom{border-style:dashed;border-color:var(--ink)}
 .md-none{padding:8px 10px}.md-foot{padding:0 2px}
 
-.top-in>img{flex:none;box-sizing:content-box;padding:4px;background:var(--sf);border:2px solid var(--sf);border-radius:10px}
 .combo{min-width:240px}.combo .md-menu{min-width:300px}
 
 /* Project workspaces */

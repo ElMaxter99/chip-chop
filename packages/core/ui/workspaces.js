@@ -165,6 +165,6 @@
         });
       }
     });
-    return { refresh: refresh };
+    return { refresh: refresh, home: function () { selected = ""; return refresh(); } };
   };
 })();

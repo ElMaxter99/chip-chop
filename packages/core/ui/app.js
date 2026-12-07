@@ -97,6 +97,10 @@
     if (tab === "espacios") workspacePanel.refresh();
   }
   document.querySelectorAll("[data-tab]").forEach(function (b) { b.addEventListener("click", function () { show(b.dataset.tab); }); });
+  $("cc-home").onclick = function () {
+    if (window.chipchop && typeof window.chipchop.invoke === "function") window.open("chipchop-home://go");
+    else { workspacePanel.home(); show("espacios"); }
+  };
 
   // ---------- banner ----------
   function renderBanner() {
