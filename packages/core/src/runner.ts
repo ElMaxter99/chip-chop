@@ -10,7 +10,7 @@ import { findFirst } from "./catalog.js";
 import { chipDir } from "./paths.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { stopChildTree } from "./process-tree.js";
-import { legacyStaticDir, serveStatic } from "./static-server.js";
+import { legacyStaticDir, resolveLegacyRoot, serveStatic } from "./static-server.js";
 
 export interface Target {
   label: string;
@@ -240,11 +240,17 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
     signal?.throwIfAborted();
     const baseUrl = config.serve.url.replace(/\{port\}/g, String(port)).replace(/\/+$/, "");
     const readyUrl = baseUrl + (config.serve.readyPath ?? "/");
-    const staticDir = config.serve.staticDir ?? legacyStaticDir(config.serve.command, config.serve.url);
+    const legacyDir = legacyStaticDir(config.serve.command, config.serve.url);
+    let staticDir = config.serve.staticDir ?? legacyDir;
     if (staticDir !== undefined) {
       if (!/^http:\/\/(?:localhost|127\.0\.0\.1):\{port\}\/?$/.test(config.serve.url)) {
         throw new Error("serve.staticDir necesita serve.url: http://localhost:{port}");
       }
+      if (config.serve.staticDir === undefined && legacyDir === "." && (!config.serve.readyPath || config.serve.readyPath === "/")) {
+        staticDir = await resolveLegacyRoot(appDir);
+        if (staticDir !== ".") log(`Se encontró index.html en «${staticDir}» tras compilar ${ref}.`);
+      }
+      signal?.throwIfAborted();
       log(`Sirviendo «${staticDir}» con el servidor local de Chip Chop`);
       stopStatic = await serveStatic(appDir, staticDir, port);
       await waitForUrl(readyUrl, Math.min(config.serve.timeoutMs ?? 120000, 5000), () => undefined, true, signal);

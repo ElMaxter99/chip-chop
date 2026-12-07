@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 
@@ -83,4 +83,41 @@ export async function serveStatic(appDir: string, staticDir: string, port: numbe
 export function legacyStaticDir(command: string | undefined, url: string): string | undefined {
   if (!/^http:\/\/(?:localhost|127\.0\.0\.1):\{port\}\/?$/.test(url)) return;
   return /^npx\s+--yes\s+http-server\s+([\w./-]+)\s+-p\s+\{port\}\s+-s$/.exec(command?.trim() ?? "")?.[1];
+}
+
+const outputDirectories = ["build", "deploy", "dist", "out", "output", "public", "www"];
+const nestedDirectoriesToSkip = new Set(["assets", "node_modules", "vendor"]);
+
+/** Resolve the old default root only after the build has produced its files. */
+export async function resolveLegacyRoot(appDir: string): Promise<string> {
+  const root = await realpath(appDir);
+  const hasIndex = async (directory: string): Promise<boolean> => {
+    const file = await realpath(resolve(directory, "index.html")).catch(() => undefined);
+    return !!file && inside(directory, file) && (await stat(file).catch(() => undefined))?.isFile() === true;
+  };
+  if (await hasIndex(root)) return ".";
+
+  const candidates: string[] = [];
+  async function findIndex(directory: string, depth: number): Promise<void> {
+    if (await hasIndex(directory)) {
+      candidates.push(relative(root, directory).split(sep).join("/"));
+      return;
+    }
+    if (depth === 0) return;
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      if (entry.isDirectory() && !entry.name.startsWith(".") && !nestedDirectoriesToSkip.has(entry.name)) {
+        await findIndex(resolve(directory, entry.name), depth - 1);
+      }
+    }
+  }
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (entry.isDirectory() && outputDirectories.includes(entry.name)) {
+      await findIndex(resolve(root, entry.name), 2);
+    }
+  }
+  if (candidates.length === 1) return candidates[0]!;
+  const detail = candidates.length
+    ? `Hay varias carpetas con index.html: ${candidates.sort().join(", ")}.`
+    : "No se encontró index.html en la raíz ni en las carpetas habituales de compilación.";
+  throw new Error(`${detail} En .chipchop/config.yaml configura serve.staticDir con la carpeta de la aplicación y, si usas otra página de entrada, indica su ruta en serve.readyPath y en los estados que la abren.`);
 }

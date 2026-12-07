@@ -68,6 +68,11 @@ the Node version the build needs (`build.nodeVersion`), and the external image h
 For static build output, set `serve.staticDir` to the directory that contains `index.html`
 and use `serve.url: http://localhost:{port}`. Chip Chop serves these files on loopback.
 Keep `serve.command` for dev servers and server-rendered apps.
+With the legacy `npx --yes http-server . -p {port} -s` recipe, Chip Chop checks for
+`index.html` at the root after the build and can then use a single match inside a
+conventional output directory such as `dist`, `build` or `www`. If the build uses a
+custom directory or produces several entries, set `serve.staticDir` explicitly. For
+an entry with a different filename, set `serve.readyPath` and use that page in the catalog.
 
 AngularJS notes (the reference is `examples/angularjs-demo`, run in CI):
 
