@@ -172,7 +172,7 @@ export async function execInvocation(inv: Invocation, cwd: string, log: (l: stri
 }
 
 const SCOPE = "Read only the files named here; never read node_modules, bower_components, vendor, dist, build or minified files, and do not explore the rest of the repo. Do not re-read a file you already read. Do not run shell commands.";
-const KEEP_RUNTIME = "Preserve any existing build.nodeVersion and branchOverrides in .chipchop/config.yaml. Those settings are maintained by the user.";
+const KEEP_RUNTIME = "Preserve build.nodeVersion and branchOverrides in .chipchop/config.yaml. When executionMode is auto, preserve executionMode, build and serve exactly: Chip Chop detects these independently for each branch.";
 
 /** Con el escáner de código ya hecho, la IA solo completa lo que el código estático no ve. */
 const SCANNED_PROMPTS: Record<StageName, string> = {

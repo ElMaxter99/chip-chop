@@ -47,6 +47,7 @@ function help(): string {
     "Common options:",
     "  --dir <path>          app folder (default: current directory)",
     "  --ref <git-ref>       capture: ref to build   --label <name>  run name (default: the ref)",
+    "  --ai-runtime         allow the configured AI provider to identify an ambiguous app entry point",
     "  --base <ref> --head <ref>   compare: the two refs   --mode restyle|flow-audit",
     "  --authorize           explicitly allow project commands or AI provider execution",
     "  --allow-incompatible  compare despite differences in capture conditions (reported)",
@@ -69,7 +70,7 @@ interface Parsed {
 function parse(argv: string[]): Parsed {
   const pos: string[] = [];
   const o: Record<string, string | boolean> = {};
-  const flags = new Set(["force", "reuse", "no-install", "keep-worktree", "headed", "dry-run", "no-open", "check", "help", "authorize", "allow-incompatible"]);
+  const flags = new Set(["force", "reuse", "no-install", "keep-worktree", "headed", "dry-run", "no-open", "check", "help", "authorize", "allow-incompatible", "ai-runtime"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a.startsWith("--")) {
@@ -148,7 +149,7 @@ async function main(): Promise<number> {
     }
     case "capture": {
       const ref = str("ref");
-      if (!str("base-url")) await authorize(!!o.authorize, "Install dependencies and run the project's build and serve commands");
+      if (!str("base-url")) await authorize(!!o.authorize, "Install dependencies and run the project's build and serve commands" + (o["ai-runtime"] ? "; the configured AI may receive build evidence" : ""));
       const run = await interruptible((signal) => runCapture({
         appDir,
         signal,
@@ -156,6 +157,7 @@ async function main(): Promise<number> {
         catalog: (str("catalog") as "auto" | "cwd" | "ref") ?? "auto",
         install: !o["no-install"],
         keepWorktree: !!o["keep-worktree"],
+        allowAiRuntime: !!o["ai-runtime"],
         ...(str("only") ? { only: str("only")!.split(",") } : {}),
         ...(str("viewport") ? { viewport: str("viewport")! } : {}),
         headed: !!o.headed,
@@ -173,7 +175,7 @@ async function main(): Promise<number> {
         return 2;
       }
       const mode = (str("mode") ?? "restyle") as Mode;
-      await authorize(!!o.authorize, `Install dependencies and run project commands for ${base} and ${head} if captures are needed`);
+      await authorize(!!o.authorize, `Install dependencies and run project commands for ${base} and ${head} if captures are needed` + (o["ai-runtime"] ? "; the configured AI may receive build evidence" : ""));
       const { report, dir } = await interruptible((signal) => runCompare({
         appDir,
         signal,
@@ -185,6 +187,7 @@ async function main(): Promise<number> {
         catalog: (str("catalog") as "auto" | "cwd" | "ref") ?? "auto",
         install: !o["no-install"],
         keepWorktree: !!o["keep-worktree"],
+        allowAiRuntime: !!o["ai-runtime"],
         ...(str("only") ? { only: str("only")!.split(",") } : {}),
         ...(str("viewport") ? { viewport: str("viewport")! } : {}),
         log,

@@ -46,6 +46,15 @@ Build overrides inherit individual fields and a server override supplies its own
 
 ![Execution settings for a specific Git branch](screenshots/ui-ejecucion.png)
 
+For a new project, select the two refs and use **Preparar y validar**. One approval lets Chip Chop create
+the catalog, install dependencies, and validate both branches. An existing catalog can be reused with
+**Validar**. Automatic execution inspects the checkout for each ref separately and uses its declared npm
+scripts or local Gulp task. If the build leaves several plausible entry pages, the configured AI provider
+may receive the names of those pages and bounded excerpts of the build configuration. The provider can
+pick an existing page, and Chip Chop checks that the server responds before starting Chromium.
+With the CLI, `--ai-runtime` opts into that consultation. Projects with custom launchers can keep an
+explicit build or server recipe in **Configuración de ejecución**.
+
 (The plain `chip-chop-<version>.tgz` is also attached: `npm install -g ./chip-chop-<version>.tgz` and `npx playwright install chromium`.)
 
 `doctor` checks Node (22+), git, Chromium and whether the `claude` / `copilot` / `codex` CLIs can be found (on your `PATH`, in the system `PATH` or in the usual install folders such as `~/.local/bin`, npm's global folder or winget's links).

@@ -60,7 +60,7 @@
       { label: "Autorizar y continuar", value: true, primary: true }
     ] });
   }
-  var buildNotice = "Chip Chop puede instalar dependencias y ejecutar los comandos de compilación y arranque de .chipchop/config.yaml en copias temporales. Autorízalo solo si confías en el código de las dos ramas.";
+  var buildNotice = "Chip Chop detectará cómo arrancar cada rama e instalará dependencias y ejecutará los comandos del proyecto en copias temporales. Si hay varias páginas candidatas, podrá enviar al proveedor de IA los nombres de las páginas y los scripts de compilación. Autoriza si confías en el código de ambas ramas.";
   // Traduce los errores técnicos más típicos a algo que se entienda.
   function friendly(m) {
     m = String(m || "").replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
@@ -169,7 +169,7 @@
       validation = null;
       renderValidation();
       var rn = window.ChipRun.start({ host: $("validation-run"), title: "Validar capturas", plain: true });
-      return job("/api/validate/captures", Object.assign({ authorizeExecution: true }, pair), rn.push, rn).then(function (r) {
+      return job("/api/validate/captures", Object.assign({ authorizeExecution: true, allowAiRuntime: true }, pair), rn.push, rn).then(function (r) {
         rn.finish(r.status, r.result, r.finishedAt);
         completeValidation(r);
       }, function (e) { rn.finish("failed"); throw e; });
@@ -271,7 +271,9 @@
         var useStatic = draft ? draft.useStatic : serve.staticDir !== undefined;
         var ownBuild = draft ? draft.ownBuild : !ref || !!override.build;
         var ownServe = draft ? draft.ownServe : !ref || !!override.serve;
+        var automatic = draft ? draft.automatic : config.executionMode === "auto";
         fields.innerHTML = '<form class="runtime-form">' +
+          (ref ? "" : '<label class="runtime-option"><input type="checkbox" name="automatic"' + (automatic ? " checked" : "") + '> Detectar compilación y servidor por rama</label>') +
           '<div class="runtime-part"><h3>Node y compilación</h3>' +
           (ref ? '<label class="runtime-option"><input type="checkbox" name="ownBuild"' + (ownBuild ? " checked" : "") + '> Personalizar Node y compilación</label>' : '') +
           '<fieldset data-runtime-build class="runtime-grid"><legend class="sr-only">Node y compilación</legend>' +
@@ -279,7 +281,7 @@
           textField("cwd", "Carpeta de compilación", build.cwd, ".") +
           textField("install", "Comando de instalación", build.install, "Opcional, p. ej. npm ci") +
           textField("buildCommand", "Comando de compilación", build.command, "Opcional, p. ej. npm run build") + '</fieldset></div>' +
-          '<div class="runtime-part"><h3>Servidor de capturas</h3>' +
+          '<div class="runtime-part" data-runtime-server><h3>Servidor de capturas</h3>' +
           (ref ? '<label class="runtime-option"><input type="checkbox" name="ownServe"' + (ownServe ? " checked" : "") + '> Personalizar el servidor</label>' : '') +
           '<fieldset data-runtime-serve class="runtime-grid"><legend class="sr-only">Servidor de capturas</legend><label class="f"><span id="runtimeServeLabel">Modo de servidor</span><select name="serveMode" aria-labelledby="runtimeServeLabel"><option value="command">Comando de arranque</option><option value="static"' + (useStatic ? " selected" : "") + '>Carpeta estática</option></select></label>' +
           textField("url", "URL de la aplicación", serve.url || "http://localhost:{port}", "http://localhost:{port}") +
@@ -300,11 +302,15 @@
           controls.staticDir.closest("label").hidden = !staticMode;
           controls.staticDir.disabled = !staticMode;
           controls.staticDir.required = staticMode;
+          var hideAdvanced = !ref && controls.automatic.checked;
+          ["cwd","install","buildCommand"].forEach(function (name) { controls[name].closest("label").hidden = hideAdvanced; });
+          form.querySelector("[data-runtime-server]").hidden = hideAdvanced;
+          form.querySelector("[data-runtime-serve]").disabled = !serveEnabled || hideAdvanced;
           controls.url.required = true;
         }
         function draftFromForm() {
           return {
-            ownBuild: !ref || controls.ownBuild.checked, ownServe: !ref || controls.ownServe.checked, useStatic: controls.serveMode.value === "static",
+            automatic: !ref && controls.automatic.checked, ownBuild: !ref || controls.ownBuild.checked, ownServe: !ref || controls.ownServe.checked, useStatic: controls.serveMode.value === "static",
             build: { nodeVersion: controls.nodeVersion.value.trim(), cwd: controls.cwd.value.trim(), install: controls.install.value.trim(), command: controls.buildCommand.value.trim() },
             serve: { timeoutMs: serve.timeoutMs, url: controls.url.value.trim(), command: controls.serveCommand.value.trim(), staticDir: controls.staticDir.value.trim(), readyPath: controls.readyPath.value.trim() }
           };
@@ -327,7 +333,7 @@
             if (!Object.keys(nextBuild).length) nextBuild = null;
           }
           button.disabled = true; scope.disabled = true; status.textContent = "Guardando…";
-          api("/api/project/runtime", "PUT", { ref: ref || undefined, build: nextBuild, serve: value.ownServe ? nextServe : null })
+          api("/api/project/runtime", "PUT", { ref: ref || undefined, executionMode: ref ? undefined : (value.automatic ? "auto" : "manual"), build: nextBuild, serve: value.ownServe ? nextServe : null })
             .then(function (saved) {
               config = saved; drafts.delete(ref); populateRefs(); draw();
               fields.querySelector("[data-runtime-status]").textContent = "Configuración guardada.";
@@ -368,7 +374,7 @@
     var summary = generationSummary();
     var s1 = initializationStep(p);
     var s2 = step(2, "Generar con IA", '<span id="generation-description">' + esc(summary.label) + '</span> lee el código y escribe estados, flujos y mocks.', '<span id="generation-status">' + summary.status + '</span>', '<button class="btn p" id="gen"' + (p.hasCatalog ? "" : " disabled") + ">" + (summary.generated ? "Volver a generar" : "Generar con IA") + "</button>" + (summary.generated && !k.mocks ? '<button class="btn" id="review-mocks">Revisar mocks</button>' : ""));
-    var s3 = step(3, "Validar capturas", "Compila las dos ramas y prueba los estados, flujos y mocks en el navegador.", '<span id="valst"></span>', '<button class="btn" id="val"' + (p.hasCatalog ? "" : " disabled") + ">Validar</button>");
+    var s3 = step(3, "Validar capturas", "Detecta cómo arrancar cada rama y comprueba las capturas en el navegador.", '<span id="valst"></span>', '<button class="btn" id="val">' + (p.hasCatalog ? "Validar" : "Preparar y validar") + "</button>");
     c.innerHTML = '<div><h1>Preparar la app</h1><p class="sub">Elige las ramas del informe, prepara el catálogo y comprueba sus capturas.</p></div>' +
       '<div class="card"><h2>Ramas del informe</h2><div class="row">' + branchCombo("project-base", "base", "Rama base") + branchCombo("project-head", "head", "Rama a comparar") + '</div></div>' + s1 + (p.hasCatalog ? '<div id="runtimeSlot"></div>' : '') + s2 + s3 +
       '<div id="genPlan" class="small mut" style="margin:4px 0 10px" aria-live="polite">Preparando el plan de generación…</div><div id="genRun" hidden></div><div id="validation-run" hidden></div><div id="validation-result" hidden></div><div class="card"><h2>Entorno</h2><div id="env">' + loading("Comprobando el entorno…", "Buscamos los programas que usa el proyecto.") + '</div></div>';
@@ -391,8 +397,8 @@
           if (!approved) return;
           validation = null;
           renderValidation();
-          var lines = [], host = $("genRun"), rn = window.ChipRun.start({ host: host, title: onlyMocks ? "Revisar mocks" : "Generar con IA" });
-          return job("/api/ai/run", { authorizeExecution: true, ...(onlyMocks ? { stages: ["mocks"], force: true } : {}), validateAfter: pair, extra: (onlyMocks ? "Revisa las llamadas de login y de datos que están respaldadas por el código, incluidos los clientes con URL dinámica. " : "") + "Genera un catálogo compartido para comparar estas dos referencias Git: " + JSON.stringify(pair) + ". Trabaja sobre el árbol de trabajo actual (no puedes ejecutar git). Usa solo estados que se puedan capturar en ambas referencias; no inventes pantallas, flujos de login ni llamadas que no estén en el código." }, function (l) { lines.push(l); rn.push(l); }, rn).then(function (r) {
+          var lines = [], host = $("genRun"), rn = window.ChipRun.start({ host: host, title: onlyMocks ? "Revisar mocks" : !p.hasCatalog ? "Preparar y validar" : "Generar con IA" });
+          return job("/api/ai/run", { authorizeExecution: true, allowAiRuntime: true, initialize: !p.hasCatalog, ...(onlyMocks ? { stages: ["mocks"], force: true } : {}), validateAfter: pair, extra: (onlyMocks ? "Revisa las llamadas de login y de datos que están respaldadas por el código, incluidos los clientes con URL dinámica. " : "") + "Genera un catálogo compartido para comparar estas dos referencias Git: " + JSON.stringify(pair) + ". Trabaja sobre el árbol de trabajo actual (no puedes ejecutar git). Usa solo estados que se puedan capturar en ambas referencias; no inventes pantallas, flujos de login ni llamadas que no estén en el código." }, function (l) { lines.push(l); rn.push(l); }, rn).then(function (r) {
             rn.finish(r.status, r.result, r.finishedAt);
             return load().then(function () {
               rn.attach($("genRun"));
@@ -414,6 +420,7 @@
     $("gen").onclick = function () { generate(this, false); };
     if ($("review-mocks")) $("review-mocks").onclick = function () { generate(this, true); };
     $("val").onclick = function () {
+      if (!p.hasCatalog) return generate(this, false);
       busy(this, function () { return validatePair({ base: branchPair.base, head: branchPair.head }); });
     };
     renderEnvironment($("env"));
@@ -629,7 +636,7 @@
         return authorizeExecution(buildNotice, { base: base, head: head }).then(function (approved) {
           if (!approved) return;
           var host = $("cmpRun"), rn = window.ChipRun.start({ host: host, title: "Comparar " + base + " con " + head, plain: true });
-          return job("/api/compare", { base: base, head: head, mode: mode, catalog: project.hasCatalog ? "cwd" : "auto", authorizeExecution: true, allowIncompatible: allowIncompatible }, rn.push, rn).then(function (r) {
+          return job("/api/compare", { base: base, head: head, mode: mode, catalog: project.hasCatalog ? "cwd" : "auto", authorizeExecution: true, allowAiRuntime: true, allowIncompatible: allowIncompatible }, rn.push, rn).then(function (r) {
             rn.finish(r.status, r.result, r.finishedAt);
             if (r.status === "cancelled") return;
             if (r.status !== "done") { $("result").innerHTML = '<div class="banner er"><strong>No se pudo comparar.</strong><span class="grow">Abre «Ver detalle» arriba: dice qué falló.</span></div>'; return; }

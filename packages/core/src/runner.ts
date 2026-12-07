@@ -10,8 +10,9 @@ import { findFirst } from "./catalog.js";
 import { chipDir } from "./paths.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { stopChildTree } from "./process-tree.js";
-import { inspectStaticEntries, legacyStaticDir, resolveLegacyRoot, serveStatic } from "./static-server.js";
+import { inspectStaticEntries, legacyStaticDir, resolveLegacyRoot, serveStatic, StaticEntryError } from "./static-server.js";
 import { resolveCommand, versionOf } from "./tools.js";
+import { angularJsEntry, chooseRuntimeEntry, entryLocation, projectRuntime } from "./runtime.js";
 
 export interface Target {
   label: string;
@@ -25,6 +26,7 @@ export interface PrepareOptions {
   catalog: "auto" | "cwd" | "ref";
   install: boolean;
   keepWorktree: boolean;
+  allowAiRuntime?: boolean;
   signal?: AbortSignal;
   log: (line: string) => void;
 }
@@ -258,8 +260,12 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
     const workspaceOverrides = useRef ? readConfigOnly(hostAppDir)?.branchOverrides : undefined;
     const override = workspaceOverrides && Object.hasOwn(workspaceOverrides, ref) ? workspaceOverrides[ref]
       : shared.branchOverrides && Object.hasOwn(shared.branchOverrides, ref) ? shared.branchOverrides[ref] : undefined;
-    const config = override ? { ...shared, build: { ...shared.build, ...override.build }, serve: override.serve ?? shared.serve } : shared;
+    const effective = override ? { ...shared, build: { ...shared.build, ...override.build }, serve: override.serve ?? shared.serve } : shared;
+    phase = "detectar cómo ejecutar la rama";
+    const runtime = projectRuntime(appDir, effective, override);
+    const config = runtime.config;
     log(`catalog taken from ${catalogSource === "ref" ? "the ref" : "the working directory"}`);
+    if (runtime.autoRoot || config.executionMode === "auto") log(`Configuración de ${ref}: ${config.build?.command || "sin compilación"} · ${config.serve.command || "servidor estático"}.`);
 
     const buildCwd = join(appDir, config.build?.cwd ?? ".");
     const legacyDir = legacyStaticDir(config.serve.command, config.serve.url);
@@ -283,7 +289,7 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
         await runShell(inst.replace(/\bnpm\s+ci\b/, "npm install"), buildCwd, log, signal, env);
       }
     }
-    const findStaticRoot = config.serve.staticDir === undefined && legacyDir === "." && (!config.serve.readyPath || config.serve.readyPath === "/");
+    const findStaticRoot = runtime.autoRoot || (config.serve.staticDir === undefined && legacyDir === "." && (!config.serve.readyPath || config.serve.readyPath === "/"));
     const beforeBuild = findStaticRoot && config.build?.command ? await inspectStaticEntries(appDir, signal) : undefined;
     if (config.build?.command) {
       phase = "compilar";
@@ -297,24 +303,43 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
     const baseUrl = config.serve.url.replace(/\{port\}/g, String(port)).replace(/\/+$/, "");
     const readyUrl = baseUrl + (config.serve.readyPath ?? "/");
     let staticDir = config.serve.staticDir ?? legacyDir;
+    let entryFile: string | undefined, fallbackCommand: string | undefined;
+    if (findStaticRoot) {
+      try {
+        staticDir = await resolveLegacyRoot(appDir, beforeBuild, signal, runtime.autoRoot && !!config.build?.command);
+        if (staticDir !== ".") log(`Se encontró index.html en «${staticDir}» tras compilar ${ref}.`);
+      } catch (e) {
+        if (!(e instanceof StaticEntryError)) throw e;
+        const generated = e.changed.length === 1 && e.entries.includes(e.changed[0]!) ? e.changed[0] : undefined;
+        const shell = runtime.autoRoot && config.framework === "angularjs" ? angularJsEntry(appDir, e.entries) : undefined;
+        const pick = generated ?? shell ?? (opts.allowAiRuntime && runtime.autoRoot
+          ? await chooseRuntimeEntry(hostAppDir, appDir, buildCwd, e.entries, log, signal) : undefined);
+        if (pick) {
+          const entry = entryLocation(pick);
+          staticDir = entry.directory;
+          entryFile = entry.file;
+          log(`Página de inicio de ${ref}: ${pick}.`);
+        } else if (runtime.fallback) {
+          log("La compilación no dejó una página estática inequívoca. Se probará el servidor de desarrollo definido en package.json.");
+          staticDir = undefined;
+          fallbackCommand = runtime.fallback;
+        } else throw e;
+      }
+    }
+    signal?.throwIfAborted();
     if (staticDir !== undefined) {
       if (!/^http:\/\/(?:localhost|127\.0\.0\.1):\{port\}\/?$/.test(config.serve.url)) {
         throw new Error("serve.staticDir necesita serve.url: http://localhost:{port}");
       }
-      if (findStaticRoot) {
-        staticDir = await resolveLegacyRoot(appDir, beforeBuild, signal);
-        if (staticDir !== ".") log(`Se encontró index.html en «${staticDir}» tras compilar ${ref}.`);
-      }
-      signal?.throwIfAborted();
       log(`Sirviendo «${staticDir}» con el servidor local de Chip Chop`);
-      stopStatic = await serveStatic(appDir, staticDir, port);
+      stopStatic = await serveStatic(appDir, staticDir, port, entryFile, runtime.historyFallback);
       await waitForUrl(readyUrl, Math.min(config.serve.timeoutMs ?? 120000, 5000), () => undefined, true, signal);
     } else {
-      const serveCmd = config.serve.command?.replace(/\{port\}/g, String(port));
+      const serveCmd = (fallbackCommand ?? config.serve.command)?.replace(/\{port\}/g, String(port));
       if (!serveCmd) throw new Error("Falta configurar serve.command o serve.staticDir.");
       log(`serving: ${serveCmd}`);
       const child = server = spawn(serveCmd, {
-        cwd: appDir,
+        cwd: config.executionMode === "auto" || fallbackCommand ? buildCwd : appDir,
         shell: true,
         detached: process.platform !== "win32",
         stdio: ["ignore", "pipe", "pipe"],

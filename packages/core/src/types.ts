@@ -22,6 +22,7 @@ export interface Viewport {
 export interface Config {
   app: string;
   framework: Framework;
+  executionMode?: "auto" | "manual";
   build?: { install?: string; command?: string; cwd?: string; nodeVersion?: string };
   serve: ({ command: string; staticDir?: never } | { staticDir: string; command?: never }) & { url: string; readyPath?: string; timeoutMs?: number };
   branchOverrides?: Record<string, { build?: Config["build"]; serve?: Config["serve"] }>;

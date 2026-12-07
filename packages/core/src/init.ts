@@ -22,14 +22,10 @@ function configTemplate(framework: Framework, name: string): string {
 # ${FRAMEWORK_HINT[framework]}
 app: ${JSON.stringify(name)}
 framework: ${framework}
-
-build:
-  install: npm ci      # TODO: how to install dependencies (leave empty if already installed)
-  command: npm run build   # TODO: how to build the app
-  # nodeVersion: "14"  # legacy builds: needs nvm available on this machine
+executionMode: auto   # Inspects each branch independently. Use build.nodeVersion only when needed.
 
 serve:
-  staticDir: dist      # TODO: directory with the built app and index.html
+  staticDir: .
   url: http://localhost:{port}
   readyPath: /
   timeoutMs: 120000
@@ -80,28 +76,9 @@ steps:
   - capture: home
 `;
 
-const AI_TEMPLATE = `# Which AI CLI runs each stage, and with which model.
-# Model names are free text: they are passed to the CLI untouched.
-providers:
-  claude:
-    type: claude
-    command: claude
-  copilot:
-    type: copilot
-    command: copilot
-  codex:
-    type: codex
-    command: codex
-
-stages:
-  discover: { provider: claude, model: sonnet }   # routes and overlays -> states.yaml
-  flows:    { provider: claude, model: haiku }    # journeys -> flows/
-  mocks:    { provider: claude, model: sonnet }   # typed API responses -> mocks/
-  repair:   { provider: claude, model: sonnet }   # fixes validation errors
-
-settings:
-  maxRepairs: 3
-  # promptsDir: .chipchop/ai/prompts
+const AI_TEMPLATE = `# This project inherits the global AI settings.
+# Use the IA tab to select different providers or models for this project.
+{}
 `;
 
 export function initProject(appDir: string, opts: InitOptions): { created: string[]; skipped: string[] } {

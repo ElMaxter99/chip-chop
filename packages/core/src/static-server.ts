@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { readdir, realpath, stat } from "node:fs/promises";
+import { open, readdir, realpath, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 
@@ -18,7 +18,7 @@ function inside(root: string, file: string): boolean {
   return sub !== ".." && !sub.startsWith(".." + sep) && !isAbsolute(sub);
 }
 
-export async function serveStatic(appDir: string, staticDir: string, port: number): Promise<() => Promise<void>> {
+export async function serveStatic(appDir: string, staticDir: string, port: number, entryFile = "index.html", historyFallback = false): Promise<() => Promise<void>> {
   const app = await realpath(appDir);
   const root = await realpath(resolve(app, staticDir)).catch(() => undefined);
   if (!root || !inside(app, root) || !(await stat(root)).isDirectory()) {
@@ -40,7 +40,14 @@ export async function serveStatic(appDir: string, staticDir: string, port: numbe
         res.writeHead(404).end();
         return;
       }
-      let file = await realpath(resolve(root, "." + pathname));
+      let file = await realpath(resolve(root, "." + pathname)).catch(() => undefined);
+      if (!file && historyFallback && !extname(pathname) && req.headers.accept?.includes("text/html")) {
+        file = await realpath(resolve(root, entryFile)).catch(() => undefined);
+      }
+      if (!file) {
+        res.writeHead(404).end();
+        return;
+      }
       if (!inside(root, file)) {
         res.writeHead(404).end();
         return;
@@ -52,7 +59,7 @@ export async function serveStatic(appDir: string, staticDir: string, port: numbe
           res.writeHead(308, { Location: location.pathname + location.search }).end();
           return;
         }
-        file = await realpath(resolve(file, "index.html"));
+        file = await realpath(resolve(file, pathname === "/" ? entryFile : "index.html"));
       }
       const fileStat = await stat(file);
       if (!inside(root, file) || relative(root, file).split(sep).some((part) => part.startsWith(".")) || !fileStat.isFile()) {
@@ -89,6 +96,12 @@ const outputDirectories = ["build", "deploy", "dist", "out", "output", "public",
 const nestedDirectoriesToSkip = new Set(["assets", "bower_components", "node_modules", "vendor"]);
 const diagnosticDirectoriesToSkip = new Set([...nestedDirectoriesToSkip, "coverage", "fixtures", "test", "tests", "__tests__"]);
 
+export class StaticEntryError extends Error {
+  constructor(message: string, readonly entries: string[], readonly changed: string[]) {
+    super(message);
+  }
+}
+
 interface StaticEntries {
   files: Map<string, string>;
   complete: boolean;
@@ -99,6 +112,7 @@ export async function inspectStaticEntries(appDir: string, signal?: AbortSignal)
   const files = new Map<string, string>();
   const queue = [{ dir: appDir, depth: 0 }];
   const limit = 350;
+  let htmlBudget = 100;
   for (let i = 0; i < Math.min(queue.length, limit); i++) {
     signal?.throwIfAborted();
     const { dir, depth } = queue[i]!;
@@ -110,7 +124,10 @@ export async function inspectStaticEntries(appDir: string, signal?: AbortSignal)
       const path = resolve(dir, entry.name);
       if (entry.isDirectory() && depth < 6 && queue.length <= limit && !diagnosticDirectoriesToSkip.has(entry.name.toLowerCase())) {
         queue.push({ dir: path, depth: depth + 1 });
-      } else if (entry.isFile() && /^(?:index[\w.-]*|main|default|app)\.html?$/i.test(entry.name)) {
+      } else if (entry.isFile() && /\.html?$/i.test(entry.name)) {
+        if (!/^(?:index[\w.-]*|main|default|app)\.html?$/i.test(entry.name)) {
+          if (htmlBudget-- <= 0 || !await isHtmlDocument(path)) continue;
+        }
         const info = await stat(path).catch(() => undefined);
         if (info) files.set(relative(appDir, path).split(sep).join("/"), `${info.ctimeMs}:${info.mtimeMs}:${info.size}`);
       }
@@ -119,14 +136,28 @@ export async function inspectStaticEntries(appDir: string, signal?: AbortSignal)
   return { files, complete: queue.length <= limit };
 }
 
+async function isHtmlDocument(path: string): Promise<boolean> {
+  const file = await open(path, "r").catch(() => undefined);
+  if (!file) return false;
+  try {
+    const prefix = Buffer.alloc(4096);
+    const { bytesRead } = await file.read(prefix, 0, prefix.length, 0);
+    return /<!doctype\s+html\b|<html(?:\s|>)/i.test(prefix.toString("utf8", 0, bytesRead));
+  } catch {
+    return false;
+  } finally {
+    await file.close();
+  }
+}
 /** Resolve the old default root only after the build has produced its files. */
-export async function resolveLegacyRoot(appDir: string, beforeBuild?: StaticEntries, signal?: AbortSignal): Promise<string> {
+export async function resolveLegacyRoot(appDir: string, beforeBuild?: StaticEntries, signal?: AbortSignal, preferBuildOutput = false): Promise<string> {
   const root = await realpath(appDir);
   const hasIndex = async (directory: string): Promise<boolean> => {
     const file = await realpath(resolve(directory, "index.html")).catch(() => undefined);
     return !!file && inside(directory, file) && (await stat(file).catch(() => undefined))?.isFile() === true;
   };
-  if (await hasIndex(root)) return ".";
+  const rootIndex = await hasIndex(root);
+  if (rootIndex && !preferBuildOutput) return ".";
 
   const candidates: string[] = [];
   async function findIndex(directory: string, depth: number): Promise<void> {
@@ -148,16 +179,19 @@ export async function resolveLegacyRoot(appDir: string, beforeBuild?: StaticEntr
   }
   if (candidates.length === 1) return candidates[0]!;
   const afterBuild = await inspectStaticEntries(root, signal);
-  if (!candidates.length && beforeBuild?.complete && afterBuild.complete) {
-    const changed = [...afterBuild.files].filter(([file, info]) => file.split("/").at(-1) === "index.html" && beforeBuild.files.get(file) !== info);
-    if (changed.length === 1) return changed[0]![0].split("/").slice(0, -1).join("/") || ".";
-  }
+  const changed = beforeBuild?.complete && afterBuild.complete
+    ? [...afterBuild.files].filter(([file, info]) => beforeBuild.files.get(file) !== info).map(([file]) => file)
+    : [];
+  const indexes = changed.filter((file) => file.split("/").at(-1) === "index.html");
+  if (!candidates.length && indexes.length === 1) return indexes[0]!.split("/").slice(0, -1).join("/") || ".";
+  if (rootIndex && !candidates.length && changed.length === 0) return ".";
   const detail = candidates.length
     ? `Hay varias carpetas con index.html: ${candidates.sort().join(", ")}.`
-    : "No se encontró index.html en la raíz ni en las carpetas habituales de compilación.";
+    : rootIndex ? "La raíz contiene index.html, pero la compilación dejó otras páginas posibles."
+      : "No se encontró index.html en la raíz ni en las carpetas habituales de compilación.";
   const files = [...afterBuild.files.keys()].sort();
   const evidence = files.length
     ? `\nPáginas candidatas dentro de la rama: ${files.slice(0, 10).join(", ")}${files.length > 10 ? ` (+${files.length - 10} más)` : ""}.`
     : "\nLa búsqueda acotada tampoco encontró páginas de entrada. Revisa qué carpeta o archivo deja el comando de compilación dentro de la rama.";
-  throw new Error(`${detail}${evidence}\nEn Proyecto → Configuración de ejecución, comprueba el comando de compilación y el servidor. Para una salida estática, selecciona su carpeta (serve.staticDir) y, si la página tiene otro nombre, indica su URL en la ruta de comprobación (serve.readyPath) y en los estados que la abren.`);
+  throw new StaticEntryError(`${detail}${evidence}\nEn Proyecto → Configuración de ejecución, comprueba el comando de compilación y el servidor. Para una salida estática, selecciona su carpeta (serve.staticDir) y, si la página tiene otro nombre, indica su URL en la ruta de comprobación (serve.readyPath) y en los estados que la abren.`, files, changed);
 }

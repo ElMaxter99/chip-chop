@@ -17,6 +17,7 @@ export interface CaptureJob {
   catalog?: "auto" | "cwd" | "ref";
   install?: boolean;
   keepWorktree?: boolean;
+  allowAiRuntime?: boolean;
   only?: string[];
   viewport?: string;
   headed?: boolean;
@@ -54,6 +55,7 @@ export async function runCapture(job: CaptureJob): Promise<RunInfo> {
       catalog: job.catalog ?? "auto",
       install: job.install ?? true,
       keepWorktree: job.keepWorktree ?? false,
+      ...(job.allowAiRuntime && { allowAiRuntime: true }),
       ...(job.signal && { signal: job.signal }),
       log,
     });
@@ -94,7 +96,7 @@ interface BranchValidation {
   error?: string;
 }
 
-export async function validateCaptures(appDir: string, refs: [string, string], log: (line: string) => void, signal?: AbortSignal) {
+export async function validateCaptures(appDir: string, refs: [string, string], log: (line: string) => void, signal?: AbortSignal, allowAiRuntime = false) {
   const issues = validateCatalogDir(appDir);
   const text = issues.length ? formatIssues(issues) : "";
   if (text) log(text);
@@ -111,7 +113,7 @@ export async function validateCaptures(appDir: string, refs: [string, string], l
       log(`== comprobando capturas de ${ref}`);
       const outDir = join(dir, String(index));
       try {
-        const run = await runCapture({ appDir, outDir, target: { label: ref, ref }, catalog: "cwd", log, ...(signal && { signal }) });
+        const run = await runCapture({ appDir, outDir, target: { label: ref, ref }, catalog: "cwd", log, allowAiRuntime, ...(signal && { signal }) });
         const captures = run.results.filter((result) => result.ok);
         const failures = run.results.filter((result) => !result.ok);
         const missingMocks = run.unmocked.slice(0, 10)

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -254,6 +254,51 @@ test("first project visit proposes Vue and waits for confirmation before writing
   } finally {
     await browser.close();
     await ui.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("choosing two branches and authorizing once prepares a new catalog and validates both branches", async () => {
+  const dir = makeRepo();
+  const previous = process.env.CHIPCHOP_HOME;
+  const settings = join(dir, "test-settings");
+  process.env.CHIPCHOP_HOME = settings;
+  mkdirSync(settings);
+  rmSync(join(dir, ".chipchop"), { recursive: true, force: true });
+  const executable = join(dir, "ai-fixture.mjs");
+  const states = stringify({ states: [
+    { id: "home", title: "Home", kind: "page", route: "/" },
+    { id: "login", title: "Login", kind: "page", route: "/#/login" },
+  ] });
+  writeFileSync(executable, `import { writeFileSync } from "node:fs"; writeFileSync(".chipchop/states.yaml", ${JSON.stringify(states)});`);
+  writeFileSync(join(settings, "ai.yaml"), stringify({
+    providers: { fixture: { type: "custom", command: process.execPath, args: [executable], promptVia: "stdin" } },
+    stages: Object.fromEntries(["discover", "flows", "mocks", "repair"].map((stage) => [stage, { provider: "fixture" }])),
+  }));
+  const ui = await startUi(dir);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+    await page.goto(ui.url);
+    await page.locator("#project-head").waitFor({ state: "attached" });
+    const combo = page.locator('[data-for="project-head"]');
+    await combo.locator(".md-trigger").click();
+    await combo.locator(".md-search").fill("restyle");
+    await combo.getByRole("option", { name: "restyle", exact: true }).click();
+    const prepare = page.getByRole("button", { name: "Preparar y validar" });
+    await prepare.click();
+    await page.getByRole("button", { name: "Volver", exact: true }).click();
+    assert.equal(existsSync(join(dir, ".chipchop", "config.yaml")), false);
+    await prepare.click();
+    await page.getByRole("button", { name: "Autorizar y continuar" }).click();
+    await page.locator("#validation-result").getByText(/pares de capturas comparables/).waitFor({ timeout: 90000 });
+    assert.equal(await page.locator("#validation-result img").count(), 2);
+    assert.equal(await page.getByRole("alertdialog", { name: "Autorizar ejecución" }).count(), 0);
+  } finally {
+    await browser.close();
+    await ui.close();
+    if (previous === undefined) delete process.env.CHIPCHOP_HOME;
+    else process.env.CHIPCHOP_HOME = previous;
     rmSync(dir, { recursive: true, force: true });
   }
 });

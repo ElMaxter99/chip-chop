@@ -15,6 +15,7 @@ import { initProject } from "./init.js";
 import { detectFramework } from "./framework.js";
 import { runCapture, runCompare, validateCaptures } from "./pipeline.js";
 import { listRefs, readConfigOnly } from "./runner.js";
+import { automaticRuntime } from "./runtime.js";
 import { chipDir, globalDir, uiDir } from "./paths.js";
 import type { StageName } from "./types.js";
 import { formatIssues, validateAgainst, validateCatalogDir } from "./validate.js";
@@ -121,10 +122,10 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
       });
     return job;
   };
-  const startValidation = (pair: BranchPair) => start("validate", (log, signal) => validateCaptures(appDir, [pair.base, pair.head], log, signal), pair);
+  const startValidation = (pair: BranchPair, allowAiRuntime = false) => start("validate", (log, signal) => validateCaptures(appDir, [pair.base, pair.head], log, signal, allowAiRuntime), pair);
   const executionRecipe = () => {
     const config = readConfigOnly(appDir);
-    return JSON.stringify([config?.build, config?.serve, config?.branchOverrides]);
+    return JSON.stringify([config?.executionMode, config?.build, config?.serve, config?.branchOverrides]);
   };
   const authorized = (input: Record<string, unknown>, res: ServerResponse) => {
     if (input.authorizeExecution === true) return true;
@@ -205,7 +206,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
         if (yaml?.errors.length) return void send(res, 400, { error: "Corrige el YAML de configuración antes de editarlo." });
         const config = (yaml ? yaml.toJS() : JSON.parse(contents)) as Config;
         if (change) {
-          const { ref, build, serve } = change;
+          const { ref, build, serve, executionMode } = change;
           if (ref !== undefined && (typeof ref !== "string" || !ref.trim() || ref.trim() !== ref)) {
             return void send(res, 400, { error: "Selecciona una referencia Git válida." });
           }
@@ -219,6 +220,11 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
             else if (Object.hasOwn(config.branchOverrides, ref)) yaml?.setIn(["branchOverrides", ref], override);
             else yaml?.deleteIn(["branchOverrides", ref]);
           } else {
+            if (executionMode !== undefined) {
+              if (executionMode !== "auto" && executionMode !== "manual") return void send(res, 400, { error: "Modo de ejecución no válido." });
+              config.executionMode = executionMode;
+              yaml?.set("executionMode", executionMode);
+            }
             config.build = build as NonNullable<Config["build"]>;
             config.serve = serve as Config["serve"];
             yaml?.set("build", config.build);
@@ -234,7 +240,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
             rmSync(pending, { force: true });
           }
         }
-        return void send(res, 200, { build: config.build ?? {}, serve: config.serve, branchOverrides: config.branchOverrides ?? {} });
+        return void send(res, 200, { executionMode: automaticRuntime(config) ? "auto" : "manual", build: config.build ?? {}, serve: config.serve, branchOverrides: config.branchOverrides ?? {} });
       }
       if (u.pathname === "/api/reports" && req.method === "GET") {
         const list = (exists(reportsRoot) ? readdirSync(reportsRoot) : [])
@@ -267,7 +273,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
         if (typeof base !== "string" || !base.trim() || typeof head !== "string" || !head.trim()) {
           return void send(res, 400, { error: "Selecciona las dos ramas que quieres comprobar." });
         }
-        const job = startValidation({ base: base.trim(), head: head.trim() });
+        const job = startValidation({ base: base.trim(), head: head.trim() }, request.allowAiRuntime === true);
         return void send(res, 200, { job: job.id });
       }
       if (u.pathname === "/api/update" && req.method === "GET") {
@@ -317,8 +323,15 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
           const found = await problems();
           if (found.length) return void send(res, 409, { error: describeProblems(found), code: "ai-config", problems: found });
         }
-        const approvedRecipe = pair ? executionRecipe() : undefined;
+        const initialize = !!pair && !b.dryRun && b.initialize === true && !hasCatalog(appDir);
+        const originalRecipe = pair && !initialize ? executionRecipe() : undefined;
         const job = start("ai", async (log, signal) => {
+          if (initialize) {
+            const detected = detectFramework(appDir);
+            log(`Preparando el catálogo de ${detected.name}…`);
+            initProject(appDir, { framework: detected.framework });
+          }
+          const approvedRecipe = initialize ? executionRecipe() : originalRecipe;
           if (pair && !b.dryRun) {
             log("Comprobando que el proveedor y el modelo de IA están disponibles…");
             const found = await problems(signal);
@@ -335,7 +348,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
           }
           return result;
         }, pair,
-          (r) => { if (r.ok && pair && !b.dryRun && !("validationNeedsApproval" in r)) startValidation(pair); });
+          (r) => { if (r.ok && pair && !b.dryRun && !("validationNeedsApproval" in r)) startValidation(pair, b.allowAiRuntime === true); });
         if (pair && !b.dryRun) recent.delete("validate");
         return void send(res, 200, { job: job.id });
       }
@@ -343,14 +356,14 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
         const b = await body(req);
         if (!authorized(b, res)) return;
         const ref = String(b.ref);
-        const job = start("capture", (log, signal) => runCapture({ appDir, target: { label: String(b.label ?? ref), ref }, log, signal }));
+        const job = start("capture", (log, signal) => runCapture({ appDir, target: { label: String(b.label ?? ref), ref }, log, signal, allowAiRuntime: b.allowAiRuntime === true }));
         return void send(res, 200, { job: job.id });
       }
       if (u.pathname === "/api/compare" && req.method === "POST") {
         const b = await body(req);
         if (!authorized(b, res)) return;
         const job = start("compare", async (log, signal) => {
-          const r = await runCompare({ appDir, base: { label: String(b.base), ref: String(b.base) }, head: { label: String(b.head), ref: String(b.head) }, catalog: b.catalog === "cwd" ? "cwd" : "auto", mode: b.mode === "flow-audit" ? "flow-audit" : "restyle", allowIncompatible: b.allowIncompatible === true, log, signal });
+          const r = await runCompare({ appDir, base: { label: String(b.base), ref: String(b.base) }, head: { label: String(b.head), ref: String(b.head) }, catalog: b.catalog === "cwd" ? "cwd" : "auto", mode: b.mode === "flow-audit" ? "flow-audit" : "restyle", allowIncompatible: b.allowIncompatible === true, allowAiRuntime: b.allowAiRuntime === true, log, signal });
           return { summary: r.report.summary, dir: r.dir.split(sep).pop(), reasons: failureReasons(r.report), compatibilityWarnings: r.report.compatibilityWarnings };
         }, { base: String(b.base), head: String(b.head) });
         return void send(res, 200, { job: job.id });
