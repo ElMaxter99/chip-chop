@@ -8,6 +8,7 @@ import type { Config } from "./types.js";
 import { readStructured } from "./fsutil.js";
 import { findFirst } from "./catalog.js";
 import { chipDir } from "./paths.js";
+import { legacyStaticDir, serveStatic } from "./static-server.js";
 
 export interface Target {
   label: string;
@@ -134,20 +135,25 @@ function killTree(child: ChildProcess): Promise<void> {
   });
 }
 
-async function waitForUrl(url: string, timeoutMs: number, child?: ChildProcess): Promise<void> {
+async function waitForUrl(url: string, timeoutMs: number, failure: () => string | undefined, successOnly = false): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  let exited: number | null | undefined;
-  child?.once("exit", (code) => (exited = code));
   while (Date.now() < deadline) {
-    if (exited !== undefined) throw new Error(`server exited early (code ${String(exited)}) before ${url} answered`);
+    const error = failure();
+    if (error) throw new Error(error);
     // On Windows "localhost" can resolve to ::1 while the dev server listens on IPv4 only (or the reverse).
     for (const candidate of new Set([url, url.replace("//localhost", "//127.0.0.1")])) {
+      let status: number;
       try {
         const res = await fetch(candidate, { signal: AbortSignal.timeout(3000) });
-        if (res.status < 500) return;
+        status = res.status;
+        await res.body?.cancel();
       } catch {
-        /* not up yet */
+        continue;
       }
+      if (successOnly && (status < 200 || status >= 300)) {
+        throw new Error(`La ruta de comprobación ${url} devolvió HTTP ${status}. Revisa la carpeta del build y serve.readyPath.`);
+      }
+      if (status < 500) return;
     }
     await new Promise((r) => setTimeout(r, 400));
   }
@@ -187,7 +193,9 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
   const appDir = join(worktree, rel);
 
   let server: ChildProcess | undefined;
+  let stopStatic: (() => Promise<void>) | undefined;
   const cleanup = async (): Promise<void> => {
+    if (stopStatic) await stopStatic();
     if (server) await killTree(server);
     if (!opts.keepWorktree) {
       try {
@@ -224,19 +232,38 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
     }
 
     const port = await freePort();
-    const serveCmd = config.serve.command.replace(/\{port\}/g, String(port));
     const baseUrl = config.serve.url.replace(/\{port\}/g, String(port)).replace(/\/+$/, "");
-    log(`serving: ${serveCmd}`);
-    server = spawn(serveCmd, {
-      cwd: appDir,
-      shell: true,
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, PORT: String(port) },
-    });
-    server.stdout?.on("data", () => {});
-    server.stderr?.on("data", () => {});
-    await waitForUrl(baseUrl + (config.serve.readyPath ?? "/"), config.serve.timeoutMs ?? 120000, server);
+    const readyUrl = baseUrl + (config.serve.readyPath ?? "/");
+    const staticDir = config.serve.staticDir ?? legacyStaticDir(config.serve.command, config.serve.url);
+    if (staticDir !== undefined) {
+      if (!/^http:\/\/(?:localhost|127\.0\.0\.1):\{port\}\/?$/.test(config.serve.url)) {
+        throw new Error("serve.staticDir necesita serve.url: http://localhost:{port}");
+      }
+      log(`Sirviendo «${staticDir}» con el servidor local de Chip Chop`);
+      stopStatic = await serveStatic(appDir, staticDir, port);
+      await waitForUrl(readyUrl, Math.min(config.serve.timeoutMs ?? 120000, 5000), () => undefined, true);
+    } else {
+      const serveCmd = config.serve.command?.replace(/\{port\}/g, String(port));
+      if (!serveCmd) throw new Error("Falta configurar serve.command o serve.staticDir.");
+      log(`serving: ${serveCmd}`);
+      const child = server = spawn(serveCmd, {
+        cwd: appDir,
+        shell: true,
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, PORT: String(port) },
+      });
+      let stderr = "";
+      let error: Error | undefined;
+      child.stdout?.resume();
+      child.stderr?.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4000); });
+      child.on("error", (e) => { error = e; });
+      await waitForUrl(readyUrl, config.serve.timeoutMs ?? 120000, () => {
+        const code = child.exitCode ?? child.signalCode;
+        if (error) return `No se pudo ejecutar «${serveCmd}»: ${error.message}`;
+        if (code !== null) return `El servidor se cerró antes de responder (código ${code}). Comando: ${serveCmd}${stderr.trim() ? `\n${stderr.trim()}` : ""}`;
+      });
+    }
     log(`ready at ${baseUrl}`);
 
     return { label: target.label, ref, commit, baseUrl, catalogSource, catalog, cleanup };

@@ -41,7 +41,7 @@
       q("t").textContent = ended ? o.title + " · " + (status === "done" ? "Terminó" : "No se completó") + " · " + clock(t1 - t0) : title();
       q("s").textContent = ended ? summary() : "último paso: " + last + " · " + clock(Date.now() - t0) + (o.plain ? "" : " · " + steps + " pasos");
     }
-    function summary() { if (o.plain) return "Registro completo en «Ver detalle»"; var t = sum(runs.length ? runs : stages.map(function (s) { return { usage: s.usage }; })); return stages.length + " etapa(s) · " + usageText(t); }
+    function summary() { if (o.plain) return "Registro completo en «Ver detalle»"; var executed = stages.filter(function (s) { return !s.skipped; }); var t = sum(runs.length ? runs : executed); return executed.length + " etapa(s) · " + usageText(t); }
     var tick = setInterval(function () { if (ended) return clearInterval(tick); paint(); }, 1000);
 
     function openModal() {
@@ -65,7 +65,7 @@
           m("s").textContent = (ended ? (status === "done" ? "Terminó en " : "Se detuvo a los ") : "En marcha desde hace ") + clock((t1 || Date.now()) - t0) + (o.plain ? "" : " · " + steps + " pasos de la IA") + (ended && !o.plain ? " · Total: " + usageText(sum(runs.length ? runs : stages.map(function (s) { return { usage: s.usage }; }))) : "");
           m("p").innerHTML = stages.map(function (s) {
             var on = !ended && cur === s;
-            return '<li class="' + (on ? "on" : s.done ? "done" : "") + '"><b>' + esc(LABEL[s.id] || s.id) + "</b> <span class=\"mut\">" + esc(s.who) + "</span>" + (s.ms ? ' <span class="mut">· ' + clock(s.ms) + "</span>" : on ? ' <span class="mut">· en curso</span>' : "") + (s.done ? '<div class="small">' + esc(s.usage ? usageText(s.usage) : s.usageLine || usageText(null)) + "</div>" : "") + "</li>";
+            return '<li class="' + (on ? "on" : s.done ? "done" : "") + '"><b>' + esc(LABEL[s.id] || s.id) + "</b> <span class=\"mut\">" + esc(s.who) + "</span>" + (s.ms ? ' <span class="mut">· ' + clock(s.ms) + "</span>" : on ? ' <span class="mut">· en curso</span>' : "") + (s.done && !s.skipped ? '<div class="small">' + esc(s.usage ? usageText(s.usage) : s.usageLine || usageText(null)) + "</div>" : "") + "</li>";
           }).join("");
           var pre = m("l"), stick = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30; pre.textContent = log; if (stick) pre.scrollTop = pre.scrollHeight;
         },
@@ -81,7 +81,11 @@
       if (o.plain) { var tl = line.trim(); if (tl) last = tl.slice(0, 70); paint(); return; }
       if ((m = /^== (\w+): (.+)$/.exec(line))) {
         if (cur && !cur.done) { cur.done = true; cur.ms = Date.now() - cur.t; }
-        cur = { id: m[1], who: m[2], t: Date.now(), done: false, usage: null, ms: 0 }; stages.push(cur); last = "arranca " + (LABEL[cur.id] || cur.id);
+        var skipped = m[2].startsWith("omitida");
+        var stage = { id: m[1], who: m[2], t: Date.now(), done: skipped, skipped: skipped, usage: null, ms: 0 };
+        stages.push(stage);
+        cur = skipped ? null : stage;
+        last = skipped ? (LABEL[stage.id] || stage.id) + " · " + stage.who : "arranca " + (LABEL[stage.id] || stage.id);
       } else if ((m = /^\s+ai: (.+)$/.exec(line)) && cur) { steps++; last = m[1].slice(0, 70); }
       else if (/^\s+uso: /.test(line) && cur) { cur.usageLine = line.replace(/^\s+uso: /, ""); }
       else if (/^validation found/.test(line)) last = "validando lo generado";
@@ -93,7 +97,13 @@
       if (cur && !cur.done) { cur.done = true; cur.ms = Date.now() - cur.t; }
       runs = (result && result.runs) || [];
       // El consumo exacto de cada etapa llega en el resultado (en el mismo orden en que se ejecutaron).
-      runs.forEach(function (r, i) { if (stages[i]) stages[i].usage = r.usage; });
+      var executed = stages.filter(function (s) { return !s.skipped; });
+      runs.forEach(function (r, i) {
+        if (executed[i] && executed[i].id === r.stage) {
+          executed[i].usage = r.usage;
+          executed[i].ms = r.ms;
+        }
+      });
       if (host.isConnected) mount(host); else paint();
     }
     return { push: push, finish: finish, open: openModal, attach: function (h) { if (h) mount(h); } };

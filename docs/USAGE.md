@@ -65,6 +65,10 @@ tab *Run* to start it). Review what the AI wrote: states, flows and mocks are pl
 Things to check by hand in `.chipchop/config.yaml` for an old AngularJS app: the build and serve commands,
 the Node version the build needs (`build.nodeVersion`), and the external image hosts.
 
+For static build output, set `serve.staticDir` to the directory that contains `index.html`
+and use `serve.url: http://localhost:{port}`. Chip Chop serves these files on loopback.
+Keep `serve.command` for dev servers and server-rendered apps.
+
 AngularJS notes (the reference is `examples/angularjs-demo`, run in CI):
 
 - Hash routes are written `/#!/login` (or `/#/login` without the `!` prefix). Going from one hash route to another

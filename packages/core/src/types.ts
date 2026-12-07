@@ -21,7 +21,7 @@ export interface Config {
   app: string;
   framework: Framework;
   build?: { install?: string; command?: string; cwd?: string; nodeVersion?: string };
-  serve: { command: string; url: string; readyPath?: string; timeoutMs?: number };
+  serve: ({ command: string; staticDir?: never } | { staticDir: string; command?: never }) & { url: string; readyPath?: string; timeoutMs?: number };
   viewports?: Viewport[];
   determinism?: {
     fixedTime?: string;

@@ -131,6 +131,15 @@ test("first project visit proposes Vue and waits for confirmation before writing
     await page.getByRole("button", { name: "Confirmar configuración" }).click();
     await page.getByText("Catálogo y guías guardados en .chipchop.").waitFor();
     assert.equal(existsSync(join(dir, ".chipchop", "config.yaml")), true);
+    await page.evaluate(`(() => {
+      const run = window.ChipRun.start({ host: document.getElementById("genRun"), title: "Generar con IA" });
+      run.push("== mocks: omitida — no se detectaron llamadas de red");
+      run.push("== repair: copilot / gpt-6-luna");
+      run.finish("done", { runs: [{ stage: "repair", ms: 1000, usage: { aiCredits: 0.27, premiumRequests: 1 } }] });
+    })()`);
+    const stages = page.locator(".runstages li");
+    assert.doesNotMatch(await stages.nth(0).innerText(), /credits|premium/i);
+    assert.match(await stages.nth(1).innerText(), /0,27 AI credits.*1 premium request/);
   } finally {
     await browser.close();
     await ui.close();

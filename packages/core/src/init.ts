@@ -29,7 +29,7 @@ build:
   # nodeVersion: "14"  # legacy builds: needs nvm available on this machine
 
 serve:
-  command: npx --yes http-server dist -p {port} -s   # TODO: serve the build output
+  staticDir: dist      # TODO: directory with the built app and index.html
   url: http://localhost:{port}
   readyPath: /
   timeoutMs: 120000

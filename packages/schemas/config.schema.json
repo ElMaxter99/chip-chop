@@ -30,10 +30,12 @@
     },
     "serve": {
       "type": "object",
-      "required": ["command", "url"],
+      "required": ["url"],
+      "oneOf": [{ "required": ["command"] }, { "required": ["staticDir"] }],
       "additionalProperties": false,
       "properties": {
         "command": { "type": "string", "description": "Command that serves the built app. May use {port}." },
+        "staticDir": { "type": "string", "minLength": 1, "description": "Directory inside the checkout to serve on loopback without a separate process. Use http://localhost:{port} as the URL." },
         "url": { "type": "string", "format": "uri", "description": "Base URL once running, e.g. http://localhost:4200. May use {port}." },
         "readyPath": { "type": "string", "default": "/" },
         "timeoutMs": { "type": "integer", "minimum": 1000, "default": 120000 }
