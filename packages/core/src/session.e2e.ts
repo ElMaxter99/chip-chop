@@ -85,3 +85,38 @@ test("capture scopes cookies, isolates storage and records blocked API calls", a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("cancelling while Chromium waits preserves the first capture and marks the manifest", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chipchop-cancel-"));
+  const controller = new AbortController();
+  const server = createServer((request, response) => {
+    if (request.url === "/pending") {
+      controller.abort();
+      return;
+    }
+    response.setHeader("Content-Type", "text/html");
+    response.end("<h1>Captured before cancellation</h1>");
+  });
+  try {
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const config = resolveConfig({ app: "cancel", framework: "other", serve: { command: "", url: baseUrl }, ready: { networkIdleMs: 20, settleMs: 0 } });
+    const run = await capture({
+      target: {
+        label: "cancel", baseUrl, catalogSource: "cwd", cleanup: async () => {},
+        catalog: { appDir: dir, config, flows: [], mocks: [], states: [
+          { id: "first", title: "First", kind: "page", route: "/" },
+          { id: "second", title: "Second", kind: "page", route: "/pending" },
+        ] },
+      },
+      outDir: dir, assetsDir: dir, signal: controller.signal, log() {},
+    });
+    assert.equal(run.cancelled, true);
+    assert.deepEqual(run.results, [{ id: "first", viewport: "desktop", ok: true }]);
+    assert.match(readFileSync(join(dir, "run.json"), "utf8"), /"cancelled": true/);
+    assert.match(readFileSync(join(dir, "first.desktop.aria.yml"), "utf8"), /Captured before cancellation/);
+  } finally {
+    await new Promise<void>((done) => { server.close(() => done()); server.closeAllConnections(); });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

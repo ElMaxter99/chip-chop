@@ -6,6 +6,7 @@
 #     ui-compare:
 #       uses: <owner>/chip-chop/.github/workflows/compare.yml@main
 #       with:
+#         authorize-execution: true
 #         base: develop
 #         head: ${{ github.head_ref }}
 #
@@ -15,6 +16,10 @@ name: Compare refs
 on:
   workflow_call:
     inputs:
+      authorize-execution:
+        description: Authorize installing dependencies and running the audited project commands
+        required: true
+        type: boolean
       base:
         description: Baseline git ref (branch, tag or SHA)
         required: true
@@ -39,6 +44,7 @@ permissions:
 
 jobs:
   compare:
+    if: inputs.authorize-execution
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,8 +56,10 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Capture and compare
         working-directory: ${{ inputs.app-dir }}
-        run: |
-          npx chip-chop compare "${{ inputs.base }}" "${{ inputs.head }}"
+        env:
+          BASE_REF: ${{ inputs.base }}
+          HEAD_REF: ${{ inputs.head }}
+        run: npx chip-chop compare --base "$BASE_REF" --head "$HEAD_REF" --authorize
       - uses: actions/upload-artifact@v4
         if: always()
         with:

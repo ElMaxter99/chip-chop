@@ -200,7 +200,7 @@
     if (!task) return "";
     var running = task.status === "running", done = task.status === "done";
     return (running ? '<span class="spin" aria-hidden="true"></span>' : "") + '<b>' + esc(taskLabels[task.title] || task.title) + '</b> · ' +
-      (running ? "En curso" : done ? "Terminada" : "No se completó") + (running && task.lastLine ? '<div class="mut project-task-detail">' + esc(task.lastLine) + "</div>" : "");
+      (running ? (task.cancelling ? "Cancelando…" : "En curso") : done ? "Terminada" : task.status === "cancelled" ? "Cancelada" : "No se completó") + (running && task.lastLine ? '<div class="mut project-task-detail">' + esc(task.lastLine) + "</div>" : "");
   }
   function pollTasks() {
     clearTimeout(taskPoll);

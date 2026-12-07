@@ -63,7 +63,7 @@ function onJob({ title, state }) {
   if (state === "start") return void runningJobs++;
   runningJobs = Math.max(0, runningJobs - 1);
   const name = JOB_NAMES[title];
-  if (!name || !Notification.isSupported() || (win && !win.isDestroyed() && win.isFocused())) return;
+  if (state === "cancelled" || !name || !Notification.isSupported() || (win && !win.isDestroyed() && win.isFocused())) return;
   const n = new Notification({ title: state === "done" ? `${name} ha terminado` : `${name} ha fallado`, body: state === "done" ? "Vuelve a Chip Chop para ver el resultado." : "Abre Chip Chop para ver el error.", silent: false });
   n.on("click", () => {
     if (!win || win.isDestroyed()) return;
@@ -249,9 +249,10 @@ function createWindow() {
   for (const ev of ["resize", "move", "maximize", "unmaximize"]) win.on(ev, saveWindowSoon);
   win.on("close", (e) => {
     saveWindowState();
-    if (runningJobs > 0 && process.env.CHIPCHOP_SMOKE !== "1") {
-      const r = dialog.showMessageBoxSync(win, { type: "warning", buttons: ["Seguir esperando", "Cerrar y cancelar"], defaultId: 0, cancelId: 0, title: "Hay un trabajo en marcha", message: "Hay una captura, comparación o generación en curso.", detail: "Si cierras ahora se cancelará y tendrás que repetirla." });
+    if (!quitting && !quitApproved && runningJobs > 0 && process.env.CHIPCHOP_SMOKE !== "1") {
+      const r = dialog.showMessageBoxSync(win, { type: "warning", buttons: ["Seguir esperando", "Cerrar y cancelar"], defaultId: 0, cancelId: 0, title: "Hay un trabajo en marcha", message: "Hay una captura, comparación o generación en curso.", detail: "Si cierras ahora se cancelará y se conservarán las capturas parciales." });
       if (r === 0) e.preventDefault();
+      else quitApproved = true;
     }
   });
   win.on("closed", () => (win = null));
@@ -457,8 +458,20 @@ app.on("second-instance", (_e, argv, cwd) => {
   }
 });
 app.on("window-all-closed", () => app.quit());
-app.on("before-quit", () => {
-  for (const { pending } of projectServers.values()) pending.then((server) => server.close()).catch(() => {});
+let quitting = false;
+let quitApproved = false;
+app.on("before-quit", (event) => {
+  if (quitting || !projectServers.size) return;
+  event.preventDefault();
+  if (runningJobs > 0 && !quitApproved) {
+    const choice = dialog.showMessageBoxSync(...(win ? [win] : []), {
+      type: "warning", buttons: ["Seguir trabajando", "Cancelar tareas y salir"], defaultId: 0, cancelId: 0,
+      title: "Hay tareas en curso", message: "Si sales, se cancelarán las tareas y se conservarán las capturas parciales.",
+    });
+    if (choice === 0) return;
+  }
+  quitting = true;
+  Promise.allSettled([...projectServers.values()].map(({ pending }) => pending.then((server) => server.close()))).then(() => app.quit());
 });
 
 app.whenReady().then(async () => {

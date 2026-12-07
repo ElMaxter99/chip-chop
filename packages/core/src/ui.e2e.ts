@@ -55,9 +55,16 @@ while (!existsSync("ai-release")) await setTimeout(50);
     await page.locator("#project-head").waitFor({ state: "attached" });
     assert.equal(await page.locator("#project-base").inputValue(), "develop");
     assert.equal(await page.locator("#project-head").inputValue(), "restyle");
+    const denied = await page.request.post(new URL(`/api/compare?token=${ui.token}`, ui.url).href, {
+      data: { base: "develop", head: "restyle" },
+    });
+    assert.equal(denied.status(), 403);
+    await page.locator("#gen").click();
+    await page.getByRole("button", { name: "Volver", exact: true }).click();
+    assert.equal((await (await page.request.get(new URL(`/api/project?token=${ui.token}`, ui.url).href)).json()).jobs.length, 0);
     const [started] = await Promise.all([
       page.waitForResponse((response) => new URL(response.url()).pathname === "/api/ai/run"),
-      page.locator("#gen").click(),
+      page.locator("#gen").click().then(() => page.getByRole("button", { name: "Autorizar y continuar" }).click()),
     ]);
     assert.equal(started.status(), 200);
     await page.context().close();
@@ -82,7 +89,7 @@ while (!existsSync("ai-release")) await setTimeout(50);
     }
     const [comparing] = await Promise.all([
       page.waitForResponse((response) => new URL(response.url()).pathname === "/api/compare"),
-      page.locator("#cmp").click(),
+      page.locator("#cmp").click().then(() => page.getByRole("button", { name: "Autorizar y continuar" }).click()),
     ]);
     assert.equal(comparing.status(), 200);
     await page.reload();
@@ -97,6 +104,14 @@ while (!existsSync("ai-release")) await setTimeout(50);
     await page.getByRole("button", { name: "Informes" }).click();
     await page.getByText("develop → restyle").waitFor();
     if (process.env.CHIPCHOP_SHOTS) await page.screenshot({ path: `${process.env.CHIPCHOP_SHOTS}/informes.png` });
+
+    await page.getByRole("button", { name: "Proyecto", exact: true }).click();
+    await page.locator("#val").click();
+    await page.getByRole("button", { name: "Autorizar y continuar" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Cancelar tarea" }).click();
+    await page.locator("#validation-run").getByText(/Cancelada/).waitFor();
+    await page.locator(".runmodal [data-m=x]").click();
+    await page.locator("#validation-result").getByText("Validación cancelada", { exact: true }).waitFor();
 
     await page.getByRole("button", { name: "IA" }).click();
     await page.getByRole("heading", { name: "Modelos por etapa" }).waitFor();

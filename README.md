@@ -110,7 +110,7 @@ Después ejecuta `chip-chop validate`: comprueba configuración, estados, flujos
 
 En **Proyecto** («Preparar la app»), elige la rama base y la rama a comparar. La IA recibe ambas referencias al generar el catálogo compartido de `.chipchop`. Tras generar, chip-chop levanta ambas ramas, prueba el catálogo en Chromium y muestra los pares de capturas comparables, los fallos y una imagen de muestra por rama. Puedes repetir la prueba con **Validar**. La pestaña **Comparar** conserva las referencias elegidas y usa ese mismo catálogo para el informe.
 
-Puedes volver a **Inicio** mientras se genera el catálogo, se validan capturas o se comparan ramas. La tarjeta del proyecto indica el estado de la tarea. Al volver al proyecto puedes ver el registro y el resultado. Mantén Chip Chop abierto para que la tarea siga en marcha.
+Puedes volver a **Inicio** mientras se genera el catálogo, se validan capturas o se comparan ramas. La tarjeta del proyecto indica el estado de la tarea. Al volver al proyecto puedes ver el registro y el resultado. Mantén Chip Chop abierto para que la tarea siga en marcha. **Cancelar tarea** detiene el trabajo y conserva en `.chipchop/runs/` las capturas que ya se guardaron. La app pide autorización antes de ejecutar el proveedor de IA o los comandos del proyecto. Si la IA cambia la configuración de compilación o arranque, revisa y vuelve a autorizar esos comandos en **Validar capturas**. Si esperas llamadas de login o de datos y el catálogo tiene cero mocks, usa **Revisar mocks**.
 
 ![Proyecto en la app local](docs/screenshots/ui-proyecto.png)
 
@@ -123,7 +123,7 @@ Pestaña **Comparar**: elige **Base** y **Cabeza** y el modo (`restyle` o `audit
 Equivale a:
 
 ```bash
-chip-chop compare --base develop --head restyle-nuevo --mode restyle
+chip-chop compare --base develop --head restyle-nuevo --mode restyle --authorize
 ```
 
 Si ya capturaste, `--reuse` salta la captura. `capture` captura una sola rama (`--ref`, `--label`, `--only a,b`, `--viewport mobile`).

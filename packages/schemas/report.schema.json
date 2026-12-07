@@ -16,6 +16,7 @@
       "description": "restyle: only pixels may change. flow-audit: states may also be added, removed or moved."
     },
     "generatedAt": { "type": "string", "format": "date-time" },
+    "compatibilityWarnings": { "type": "array", "items": { "type": "string" } },
     "summary": {
       "type": "object",
       "required": ["identical", "visualOnly", "structural", "added", "removed", "failed"],
@@ -116,7 +117,8 @@
             "ariaChanged": { "type": "boolean" },
             "requestsAdded": { "type": "array", "items": { "type": "string" } },
             "requestsRemoved": { "type": "array", "items": { "type": "string" } },
-            "newConsoleErrors": { "type": "array", "items": { "type": "string" } }
+            "newConsoleErrors": { "type": "array", "items": { "type": "string" } },
+            "compatibilityUnverified": { "type": "boolean" }
           }
         },
         "error": { "type": "string" }

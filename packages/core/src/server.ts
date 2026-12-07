@@ -14,7 +14,7 @@ import { exists, writeText } from "./fsutil.js";
 import { initProject } from "./init.js";
 import { detectFramework } from "./framework.js";
 import { runCapture, runCompare, validateCaptures } from "./pipeline.js";
-import { listRefs } from "./runner.js";
+import { listRefs, readConfigOnly } from "./runner.js";
 import { chipDir, globalDir, uiDir } from "./paths.js";
 import type { StageName } from "./types.js";
 import { formatIssues, validateCatalogDir } from "./validate.js";
@@ -26,7 +26,9 @@ interface BranchPair { base: string; head: string }
 interface Job {
   id: string;
   title: string;
-  status: "running" | "done" | "failed";
+  status: "running" | "done" | "failed" | "cancelled";
+  controller?: AbortController;
+  settled?: Promise<void>;
   startedAt: number;
   finishedAt?: number;
   pair?: BranchPair;
@@ -39,7 +41,8 @@ function jobSummary(job: Job) {
   const { id, title, status, startedAt, finishedAt, pair } = job;
   const unsuccessful = status === "done" && (title === "ai" || title === "validate")
     && (job.result as { ok?: boolean } | undefined)?.ok === false;
-  return { id, title, status: unsuccessful ? "failed" as const : status, startedAt, finishedAt, pair, lastLine: job.lines.at(-1) };
+  return { id, title, status: unsuccessful ? "failed" as const : status, cancelling: status === "running" && !!job.controller?.signal.aborted,
+    canCancel: status === "running" && !!job.controller, startedAt, finishedAt, pair, lastLine: job.lines.at(-1) };
 }
 
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".json": "application/json", ".md": "text/markdown; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
@@ -56,7 +59,7 @@ export interface UiServer {
 export interface UiOptions {
   installUpdate?: (log: (l: string) => void) => Promise<unknown>;
   /** Avisa de que un trabajo en segundo plano (capture, compare, ai, update) empieza o termina. */
-  onJob?: (e: { title: string; state: "start" | "done" | "failed" }) => void;
+  onJob?: (e: { title: string; state: "start" | "done" | "failed" | "cancelled" }) => void;
 }
 
 export async function startUi(appDir: string, port = 0, options: UiOptions = {}): Promise<UiServer> {
@@ -86,25 +89,29 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
     job.lines.push(line);
     for (const l of job.listeners) l.write(`id: ${job.lines.length}\ndata: ${JSON.stringify(line)}\n\n`);
   };
-  const start = <T>(title: string, fn: (log: (l: string) => void) => Promise<T>, pair?: BranchPair, next?: (result: T) => void): Job => {
+  const start = <T>(title: string, fn: (log: (l: string) => void, signal: AbortSignal) => Promise<T>, pair?: BranchPair, next?: (result: T) => void): Job => {
     if (current?.status === "running") throw new Error(`another job is still running (${current.title})`);
-    const job: Job = { id: randomBytes(4).toString("hex"), title, status: "running", startedAt: Date.now(), ...(pair && { pair }), lines: [], listeners: new Set() };
+    const controller = new AbortController();
+    const { signal } = controller;
+    const job: Job = { id: randomBytes(4).toString("hex"), title, status: "running", startedAt: Date.now(),
+      ...(title !== "update" && { controller }), ...(pair && { pair }), lines: [], listeners: new Set() };
     jobs.set(job.id, job);
     recent.set(title, job);
     current = job;
     options.onJob?.({ title, state: "start" });
-    Promise.resolve().then(() => fn((l) => emit(job, l)))
+    job.settled = Promise.resolve().then(() => fn((l) => emit(job, l), signal))
       .then((r) => {
         job.result = r;
-        job.status = "done";
+        job.status = signal.aborted ? "cancelled" : "done";
       })
       .catch((e: Error) => {
-        emit(job, `error: ${e.message}`);
-        job.status = "failed";
+        job.status = signal.aborted ? "cancelled" : "failed";
+        if (!signal.aborted) emit(job, `error: ${e.message}`);
       })
       .finally(() => {
         job.finishedAt = Date.now();
-        options.onJob?.({ title, state: job.status === "done" ? "done" : "failed" });
+        if (job.status === "cancelled") emit(job, "Trabajo cancelado. Se conservaron los resultados guardados hasta ese momento.");
+        options.onJob?.({ title, state: jobSummary(job).status as "done" | "failed" | "cancelled" });
         for (const l of job.listeners) {
           l.write(`event: end\ndata: ${JSON.stringify(job.status)}\n\n`);
           l.end();
@@ -114,7 +121,16 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
       });
     return job;
   };
-  const startValidation = (pair: BranchPair) => start("validate", (log) => validateCaptures(appDir, [pair.base, pair.head], log), pair);
+  const startValidation = (pair: BranchPair) => start("validate", (log, signal) => validateCaptures(appDir, [pair.base, pair.head], log, signal), pair);
+  const executionRecipe = () => {
+    const config = readConfigOnly(appDir);
+    return JSON.stringify([config?.build, config?.serve]);
+  };
+  const authorized = (input: Record<string, unknown>, res: ServerResponse) => {
+    if (input.authorizeExecution === true) return true;
+    send(res, 403, { code: "execution-authorization", error: "Autoriza la ejecución de los comandos del proyecto para continuar." });
+    return false;
+  };
 
   const reportsRoot = join(chipDir(appDir), "reports");
   const server = createServer(async (req, res) => {
@@ -204,7 +220,9 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
         return void send(res, 200, { issues, text: formatIssues(issues) });
       }
       if (u.pathname === "/api/validate/captures" && req.method === "POST") {
-        const { base, head } = await body(req);
+        const request = await body(req);
+        if (!authorized(request, res)) return;
+        const { base, head } = request;
         if (typeof base !== "string" || !base.trim() || typeof head !== "string" || !head.trim()) {
           return void send(res, 400, { error: "Selecciona las dos ramas que quieres comprobar." });
         }
@@ -237,18 +255,20 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
       if (u.pathname === "/api/ai/usage" && req.method === "GET") return void send(res, 200, summarizeUsage(appDir));
       if (u.pathname === "/api/ai/test" && req.method === "POST") {
         const b = await body(req);
+        if (!authorized(b, res)) return;
         return void send(res, 200, await testProvider(appDir, String(b.provider), b.model ? String(b.model) : undefined));
       }
       if (u.pathname === "/api/ai/plan" && req.method === "GET") return void send(res, 200, planAi(appDir, undefined, u.searchParams.get("force") === "1"));
       if (u.pathname === "/api/ai/run" && req.method === "POST") {
         const b = await body(req);
+        if (!b.dryRun && !authorized(b, res)) return;
         const validate = b.validateAfter as Partial<BranchPair> | undefined;
         const pair = typeof validate?.base === "string" && validate.base.trim() && typeof validate.head === "string" && validate.head.trim()
           ? { base: validate.base.trim(), head: validate.head.trim() } : undefined;
         const stages = Array.isArray(b.stages) ? b.stages as StageName[] : undefined;
-        const problems = async () => {
+        const problems = async (signal?: AbortSignal) => {
           const cfg = loadAiConfig(appDir);
-          return aiProblems(cfg, await aiInfo(cfg, true), stages);
+          return aiProblems(cfg, await aiInfo(cfg, true, signal), stages);
         };
         const describeProblems = (probs: Awaited<ReturnType<typeof problems>>) =>
           `La configuración de IA necesita atención: ${probs.map((p) => `${p.stage}: ${p.message}`).join("; ")}`;
@@ -256,40 +276,57 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
           const found = await problems();
           if (found.length) return void send(res, 409, { error: describeProblems(found), code: "ai-config", problems: found });
         }
-        const job = start("ai", async (log) => {
+        const approvedRecipe = pair ? executionRecipe() : undefined;
+        const job = start("ai", async (log, signal) => {
           if (pair && !b.dryRun) {
             log("Comprobando que el proveedor y el modelo de IA están disponibles…");
-            const found = await problems();
+            const found = await problems(signal);
             if (found.length) {
               const issues = describeProblems(found);
               log(`error: ${issues}`);
               return { ok: false, issues, problems: found };
             }
           }
-          return runAi({ appDir, log, ...(stages && { stages }), ...(b.extra ? { extra: String(b.extra) } : {}), dryRun: !!b.dryRun, force: !!b.force });
+          const result = await runAi({ appDir, log, signal, ...(stages && { stages }), ...(b.extra ? { extra: String(b.extra) } : {}), dryRun: !!b.dryRun, force: !!b.force });
+          if (result.ok && approvedRecipe && executionRecipe() !== approvedRecipe) {
+            log("Cambió la configuración de los comandos. Revisa los cambios y autoriza la tarea desde «Validar capturas».");
+            return { ...result, validationNeedsApproval: true };
+          }
+          return result;
         }, pair,
-          (r) => { if (r.ok && pair && !b.dryRun) startValidation(pair); });
+          (r) => { if (r.ok && pair && !b.dryRun && !("validationNeedsApproval" in r)) startValidation(pair); });
         if (pair && !b.dryRun) recent.delete("validate");
         return void send(res, 200, { job: job.id });
       }
       if (u.pathname === "/api/capture" && req.method === "POST") {
         const b = await body(req);
+        if (!authorized(b, res)) return;
         const ref = String(b.ref);
-        const job = start("capture", (log) => runCapture({ appDir, target: { label: String(b.label ?? ref), ref }, log }));
+        const job = start("capture", (log, signal) => runCapture({ appDir, target: { label: String(b.label ?? ref), ref }, log, signal }));
         return void send(res, 200, { job: job.id });
       }
       if (u.pathname === "/api/compare" && req.method === "POST") {
         const b = await body(req);
-        const job = start("compare", async (log) => {
-          const r = await runCompare({ appDir, base: { label: String(b.base), ref: String(b.base) }, head: { label: String(b.head), ref: String(b.head) }, catalog: b.catalog === "cwd" ? "cwd" : "auto", mode: b.mode === "flow-audit" ? "flow-audit" : "restyle", log });
-          return { summary: r.report.summary, dir: r.dir.split(sep).pop(), reasons: failureReasons(r.report) };
+        if (!authorized(b, res)) return;
+        const job = start("compare", async (log, signal) => {
+          const r = await runCompare({ appDir, base: { label: String(b.base), ref: String(b.base) }, head: { label: String(b.head), ref: String(b.head) }, catalog: b.catalog === "cwd" ? "cwd" : "auto", mode: b.mode === "flow-audit" ? "flow-audit" : "restyle", allowIncompatible: b.allowIncompatible === true, log, signal });
+          return { summary: r.report.summary, dir: r.dir.split(sep).pop(), reasons: failureReasons(r.report), compatibilityWarnings: r.report.compatibilityWarnings };
         }, { base: String(b.base), head: String(b.head) });
         return void send(res, 200, { job: job.id });
       }
-      const m = /^\/api\/jobs\/([a-f0-9]+)(\/events)?$/.exec(u.pathname);
+      const m = /^\/api\/jobs\/([a-f0-9]+)(\/events|\/cancel)?$/.exec(u.pathname);
       if (m) {
         const job = jobs.get(m[1]!);
         if (!job) return void send(res, 404, { error: "unknown job" });
+        if (m[2] === "/cancel" && req.method === "POST") {
+          if (job.status !== "running" || !job.controller) return void send(res, 409, { error: "Este trabajo ya no se puede cancelar." });
+          if (!job.controller.signal.aborted) {
+            emit(job, "Cancelando…");
+            job.controller.abort();
+          }
+          return void send(res, 200, jobSummary(job));
+        }
+        if (req.method !== "GET" || m[2] === "/cancel") return void send(res, 405, { error: "method not allowed" });
         if (!m[2]) return void send(res, 200, { ...jobSummary(job), lines: job.lines, result: job.result });
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
         const offset = Number(req.headers["last-event-id"]);
@@ -317,6 +354,10 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
     token,
     task: () => current && jobSummary(current),
     url: `http://127.0.0.1:${p}/?token=${token}`,
-    close: () => new Promise((ok) => { server.closeAllConnections?.(); server.close(() => ok()); }),
+    close: async () => {
+      current?.controller?.abort();
+      await current?.settled;
+      await new Promise<void>((ok) => { server.closeAllConnections?.(); server.close(() => ok()); });
+    },
   };
 }

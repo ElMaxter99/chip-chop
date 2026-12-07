@@ -55,8 +55,8 @@ This creates `.chipchop/` with a config, a starter state and flow, `ai.yaml` and
 (`.chipchop/ai/`). Then let your AI CLI read the source and write the rest:
 
 ```bash
-chip-chop ai test claude --model haiku   # confirms the CLI answers
-chip-chop ai run                         # discover -> flows -> mocks, then validate and repair
+chip-chop ai test claude --model haiku --authorize   # confirms the CLI answers
+chip-chop ai run --authorize             # discover -> flows -> mocks, then validate and repair
 ```
 
 Or do the same from the browser with `chip-chop ui` (tab *AI* to choose provider and model per stage,
@@ -83,6 +83,10 @@ AngularJS notes (the reference is `examples/angularjs-demo`, run in CI):
   `<a>` without `href` has no button/link role either: use `selector` or `text`.
 - Animations are frozen from the first paint (not only before the screenshot), so `ngAnimate` modals finish at once.
 
+`--authorize` is the explicit opt-in for unattended runs that invoke a provider or may install, build or serve project code. Interactive runs ask for approval. A checkout makes a separate copy for capture. Project scripts still run with the app user's permissions.
+
+The comparison checks the recorded browser, system, capture settings, inventory and mock responses, including fixture files. For an intentional difference, use **Permitir capturas incompatibles** or `--allow-incompatible`. The report lists the differences. Captures without compatibility metadata should be regenerated. Cancelled captures stay in `.chipchop/runs/` with a cancelled manifest and cannot be reused for a comparison.
+
 ## The local app
 
 `chip-chop ui` opens the app in your browser (it only listens on 127.0.0.1 and needs the link it prints).
@@ -93,8 +97,8 @@ model per stage, with a *Probar* button), **Comparar** (pick two branches, live 
 ## 3. Compare
 
 ```bash
-chip-chop compare --base develop --head my-branch              # restyle: only pixels may change
-chip-chop compare --base develop --head my-branch --mode flow-audit   # new flows are expected
+chip-chop compare --base develop --head my-branch --authorize  # restyle: only pixels may change
+chip-chop compare --base develop --head my-branch --mode flow-audit --authorize   # new flows are expected
 ```
 
 Each ref is checked out into a temporary git worktree, built, served and captured; nothing in your

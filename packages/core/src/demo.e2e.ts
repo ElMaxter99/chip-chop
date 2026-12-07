@@ -36,6 +36,7 @@ test("feature: new modal is reported as added", { timeout: 300000 }, async () =>
     base: { label: "develop", ref: "develop" },
     head: { label: "feature", ref: "feature" },
     mode: "flow-audit",
+    allowIncompatible: true,
     install: false,
   });
   console.log(JSON.stringify(report.summary), JSON.stringify(report.flowGraph));

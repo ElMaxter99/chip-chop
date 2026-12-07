@@ -45,9 +45,10 @@ export async function doctor(appDir: string): Promise<Check[]> {
     if (seen.has(cmd)) continue;
     seen.add(cmd);
     const found = await resolveCommand(cmd);
-    const v = found ? await versionOf(found.path) : undefined;
+    const canProbe = p.type !== "custom" && cmd === p.type;
+    const v = found && canProbe ? await versionOf(found.path) : undefined;
     const where = found ? ` (${found.path}${found.via === "path" ? "" : found.via === "system" ? " · system PATH" : found.via === "shell" ? " · login shell" : ""})` : "";
-    checks.push({ name: `ai: ${name} (${cmd})`, ok: !!v, detail: v ? `${v}${where}` : found ? `found at ${found.path} but it did not answer --version` : "not found on PATH (only needed if a stage uses it)", required: false });
+    checks.push({ name: `ai: ${name} (${cmd})`, ok: canProbe ? !!v : !!found, detail: found && !canProbe ? `found at ${found.path}; authorize a test to run it` : v ? `${v}${where}` : found ? `found at ${found.path} but it did not answer --version` : "not found on PATH (only needed if a stage uses it)", required: false });
   }
   return checks;
 }

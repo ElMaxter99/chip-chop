@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { loadAiConfig, planAi, runAi, testProvider } from "./ai.js";
 import { hasCatalog, loadCatalog } from "./catalog.js";
 import { failureReasons, rerender, reportDir, type Mode } from "./compare.js";
@@ -47,6 +48,8 @@ function help(): string {
     "  --dir <path>          app folder (default: current directory)",
     "  --ref <git-ref>       capture: ref to build   --label <name>  run name (default: the ref)",
     "  --base <ref> --head <ref>   compare: the two refs   --mode restyle|flow-audit",
+    "  --authorize           explicitly allow project commands or AI provider execution",
+    "  --allow-incompatible  compare despite differences in capture conditions (reported)",
     "  --reuse               compare: reuse existing captures instead of recapturing",
     "  --catalog auto|cwd|ref   where .chipchop/ comes from for each ref (default auto)",
     "  --only a,b            capture only these state ids   --viewport <name>",
@@ -66,7 +69,7 @@ interface Parsed {
 function parse(argv: string[]): Parsed {
   const pos: string[] = [];
   const o: Record<string, string | boolean> = {};
-  const flags = new Set(["force", "reuse", "no-install", "keep-worktree", "headed", "dry-run", "no-open", "check", "help"]);
+  const flags = new Set(["force", "reuse", "no-install", "keep-worktree", "headed", "dry-run", "no-open", "check", "help", "authorize", "allow-incompatible"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a.startsWith("--")) {
@@ -82,6 +85,33 @@ function openBrowser(url: string): void {
   const [cmd, args] =
     process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
   execFile(cmd as string, args as string[], () => {});
+}
+
+async function authorize(explicit: boolean, action: string): Promise<void> {
+  if (explicit) return;
+  if (!process.stdin.isTTY) throw new Error(`${action} requires authorization. Pass --authorize after reviewing the project configuration.`);
+  const terminal = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    const answer = await terminal.question(`${action}. Authorize? [y/N] `);
+    if (!/^(y|yes)$/i.test(answer.trim())) throw new Error("Execution was not authorized.");
+  } finally {
+    terminal.close();
+  }
+}
+
+async function interruptible<T>(action: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const interrupt = () => controller.abort();
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", interrupt);
+  try {
+    const result = await action(controller.signal);
+    controller.signal.throwIfAborted();
+    return result;
+  } finally {
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", interrupt);
+  }
 }
 
 async function main(): Promise<number> {
@@ -118,8 +148,10 @@ async function main(): Promise<number> {
     }
     case "capture": {
       const ref = str("ref");
-      const run = await runCapture({
+      if (!str("base-url")) await authorize(!!o.authorize, "Install dependencies and run the project's build and serve commands");
+      const run = await interruptible((signal) => runCapture({
         appDir,
+        signal,
         target: { label: str("label") ?? ref ?? "working-tree", ...(ref ? { ref } : {}), ...(str("base-url") ? { url: str("base-url")! } : {}) },
         catalog: (str("catalog") as "auto" | "cwd" | "ref") ?? "auto",
         install: !o["no-install"],
@@ -128,7 +160,7 @@ async function main(): Promise<number> {
         ...(str("viewport") ? { viewport: str("viewport")! } : {}),
         headed: !!o.headed,
         log,
-      });
+      }));
       const failed = run.results.filter((r) => !r.ok).length;
       console.log(`captured ${run.results.length - failed}/${run.results.length}`);
       return failed ? 1 : 0;
@@ -141,8 +173,11 @@ async function main(): Promise<number> {
         return 2;
       }
       const mode = (str("mode") ?? "restyle") as Mode;
-      const { report, dir } = await runCompare({
+      await authorize(!!o.authorize, `Install dependencies and run project commands for ${base} and ${head} if captures are needed`);
+      const { report, dir } = await interruptible((signal) => runCompare({
         appDir,
+        signal,
+        allowIncompatible: !!o["allow-incompatible"],
         base: { label: base, ref: base },
         head: { label: head, ref: head },
         mode,
@@ -153,7 +188,7 @@ async function main(): Promise<number> {
         ...(str("only") ? { only: str("only")!.split(",") } : {}),
         ...(str("viewport") ? { viewport: str("viewport")! } : {}),
         log,
-      });
+      }));
       const s = report.summary;
       console.log(`\nidentical ${s.identical} · visual-only ${s.visualOnly} · structural ${s.structural} · added ${s.added} · removed ${s.removed} · failed ${s.failed}`);
       console.log(`open: ${join(dir, "report.html")}`);
@@ -187,6 +222,7 @@ async function main(): Promise<number> {
           console.error("usage: chip-chop ai test <provider> [--model <name>]");
           return 2;
         }
+        await authorize(!!o.authorize, `Run the configured AI provider ${name} to send a test request`);
         const r = await testProvider(appDir, name, str("model"));
         console.log(r.ok ? `OK: ${name} answered` : `FAILED: ${r.output}`);
         return r.ok ? 0 : 1;
@@ -205,7 +241,8 @@ async function main(): Promise<number> {
       }
       if (sub === "run") {
         const stages = pos.slice(2) as StageName[];
-        const r = await runAi({ appDir, log, dryRun: !!o["dry-run"], force: !!o.force, ...(stages.length ? { stages } : {}), ...(str("extra") ? { extra: str("extra")! } : {}) });
+        if (!o["dry-run"]) await authorize(!!o.authorize, "Run the configured AI providers and modify the project catalog");
+        const r = await interruptible((signal) => runAi({ appDir, log, signal, dryRun: !!o["dry-run"], force: !!o.force, ...(stages.length ? { stages } : {}), ...(str("extra") ? { extra: str("extra")! } : {}) }));
         for (const w of r.warnings) console.log(`warning: ${w}`);
         console.log(r.ok ? "OK: catalog validates." : `Not done:\n${r.issues}`);
         return r.ok ? 0 : 1;
@@ -257,7 +294,12 @@ main().then(
     process.exitCode = code;
   },
   (e: Error) => {
-    console.error(`chip-chop: ${e.message}`);
-    process.exitCode = 1;
+    if (e.name === "AbortError") {
+      console.error("Cancelled. Captures already saved are preserved.");
+      process.exitCode = 130;
+    } else {
+      console.error(`chip-chop: ${e.message}`);
+      process.exitCode = 1;
+    }
   },
 );

@@ -36,6 +36,7 @@ function card(s: StateResult): string {
   if (s.structural) {
     const st = s.structural;
     const items: string[] = [];
+    if (st.compatibilityUnverified) items.push("Equivalence could not be verified because the capture conditions differed");
     if (st.ariaChanged) items.push("Accessibility tree changed");
     for (const r of st.requestsAdded ?? []) items.push(`New request: <code>${esc(r)}</code>`);
     for (const r of st.requestsRemoved ?? []) items.push(`Request no longer made: <code>${esc(r)}</code>`);
@@ -104,6 +105,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--bd
 <div class="filters">${counts.map(([k, l, n]) => `<button data-f="${k}" class="${k === "all" ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
 </header>
 <main>
+${report.compatibilityWarnings?.length ? `<h2>Compatibility warnings</h2><ul>${report.compatibilityWarnings.map((warning) => `<li>${esc(warning)}</li>`).join("")}</ul>` : ""}
 ${(fg.addedStates?.length || fg.removedStates?.length || fg.addedTransitions?.length || fg.removedTransitions?.length) ? `<h2>Flow changes</h2><ul>
 ${(fg.addedStates ?? []).map((n) => `<li>New state <code>${esc(n)}</code></li>`).join("")}
 ${(fg.removedStates ?? []).map((n) => `<li>State gone <code>${esc(n)}</code></li>`).join("")}
@@ -150,6 +152,8 @@ export function renderMarkdown(report: Report, graphs: { headGraph?: Graph }): s
   return `# ${report.app}: ${report.base.name} → ${report.head.name}
 
 Mode: **${report.mode}** · ${report.generatedAt}
+
+${list("Compatibility warnings", report.compatibilityWarnings ?? [])}
 
 | Identical | Visual only | Structural | Added | Removed | Failed |
 |---|---|---|---|---|---|

@@ -20,7 +20,7 @@ const VIEWPORTS = ["desktop", "mobile"];
 
 let dir = "";
 const compare = (base: { label: string; ref: string }, head: { label: string; ref: string }, mode: "restyle" | "flow-audit") =>
-  runCompare({ appDir: dir, base, head, mode, install: false, reuse: true });
+  runCompare({ appDir: dir, base, head, mode, allowIncompatible: mode === "flow-audit", install: false, reuse: true });
 
 const byId = (report: Report, id: string) => report.states.filter((s) => s.id === id);
 

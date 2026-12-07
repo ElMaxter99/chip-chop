@@ -8,6 +8,8 @@ import type { Config } from "./types.js";
 import { readStructured } from "./fsutil.js";
 import { findFirst } from "./catalog.js";
 import { chipDir } from "./paths.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { stopChildTree } from "./process-tree.js";
 import { legacyStaticDir, serveStatic } from "./static-server.js";
 
 export interface Target {
@@ -22,6 +24,7 @@ export interface PrepareOptions {
   catalog: "auto" | "cwd" | "ref";
   install: boolean;
   keepWorktree: boolean;
+  signal?: AbortSignal;
   log: (line: string) => void;
 }
 
@@ -103,48 +106,43 @@ function withNode(command: string, nodeVersion: string | undefined, log: (l: str
   return `bash -c ${shq(script)}`;
 }
 
-export function runShell(command: string, cwd: string, log: (l: string) => void): Promise<void> {
+export function runShell(command: string, cwd: string, log: (l: string) => void, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     log(`$ ${command}`);
-    const child = spawn(command, { cwd, shell: true, stdio: ["ignore", "pipe", "pipe"], env: process.env });
+    signal?.throwIfAborted();
+    const child = spawn(command, { cwd, shell: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env: process.env });
     const pipe = (chunk: Buffer): void => {
       for (const line of chunk.toString().split(/\r?\n/)) if (line.trim()) log(`  ${line}`);
     };
+    let killing: Promise<void> | undefined;
+    const abort = () => { killing = stopChildTree(child); };
+    signal?.addEventListener("abort", abort, { once: true });
     child.stdout.on("data", pipe);
     child.stderr.on("data", pipe);
-    child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`command failed (${code}): ${command}`))));
+    child.once("error", reject);
+    child.once("close", async (code) => {
+      signal?.removeEventListener("abort", abort);
+      await killing;
+      if (signal?.aborted) reject(signal.reason);
+      else if (code === 0) resolve();
+      else reject(new Error(`command failed (${code}): ${command}`));
+    });
   });
 }
 
-function killTree(child: ChildProcess): Promise<void> {
-  return new Promise((resolve) => {
-    if (child.pid === undefined) return resolve();
-    try {
-      if (process.platform === "win32") {
-        const k = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-        k.on("close", () => resolve());
-        k.on("error", () => resolve());
-      } else {
-        process.kill(-child.pid, "SIGTERM");
-        resolve();
-      }
-    } catch {
-      resolve(); // already gone
-    }
-  });
-}
-
-async function waitForUrl(url: string, timeoutMs: number, failure: () => string | undefined, successOnly = false): Promise<void> {
+async function waitForUrl(url: string, timeoutMs: number, failure: () => string | undefined, successOnly = false, signal?: AbortSignal): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    signal?.throwIfAborted();
     const error = failure();
     if (error) throw new Error(error);
     // On Windows "localhost" can resolve to ::1 while the dev server listens on IPv4 only (or the reverse).
     for (const candidate of new Set([url, url.replace("//localhost", "//127.0.0.1")])) {
       let status: number;
       try {
-        const res = await fetch(candidate, { signal: AbortSignal.timeout(3000) });
+        const timeout = AbortSignal.timeout(3000);
+        const res = await fetch(candidate, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
         status = res.status;
         await res.body?.cancel();
       } catch {
@@ -155,7 +153,7 @@ async function waitForUrl(url: string, timeoutMs: number, failure: () => string 
       }
       if (status < 500) return;
     }
-    await new Promise((r) => setTimeout(r, 400));
+    await delay(400, undefined, { signal });
   }
   throw new Error(`timed out after ${timeoutMs} ms waiting for ${url}`);
 }
@@ -166,7 +164,8 @@ function readConfigOnly(appDir: string): ResolvedConfig | undefined {
 }
 
 export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarget> {
-  const { hostAppDir, target, log } = opts;
+  const { hostAppDir, target, log, signal } = opts;
+  signal?.throwIfAborted();
 
   // An app that is already running: nothing to build or serve.
   if (target.url) {
@@ -186,9 +185,9 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
   const gitRoot = realpathSync.native(git(hostAppDir, ["rev-parse", "--show-toplevel"]));
   const rel = relative(gitRoot, realpathSync.native(hostAppDir));
   const revision = git(hostAppDir, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]);
-  const commit = git(hostAppDir, ["rev-parse", "--short", revision]);
+  const commit = revision;
   const worktree = mkdtempSync(join(tmpdir(), "chip-chop-wt-"));
-  log(`checking out ${ref} (${commit})`);
+  log(`checking out ${ref} (${commit.slice(0, 7)})`);
   git(gitRoot, ["worktree", "add", "--detach", "--force", worktree, revision]);
   const appDir = join(worktree, rel);
 
@@ -196,7 +195,7 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
   let stopStatic: (() => Promise<void>) | undefined;
   const cleanup = async (): Promise<void> => {
     if (stopStatic) await stopStatic();
-    if (server) await killTree(server);
+    if (server) await stopChildTree(server);
     if (!opts.keepWorktree) {
       try {
         git(gitRoot, ["worktree", "remove", "--force", worktree]);
@@ -208,6 +207,7 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
     }
   };
 
+  let phase = "leer el catálogo";
   try {
     const useRef = opts.catalog === "ref" || (opts.catalog === "auto" && hasCatalog(appDir));
     const catalogSource: "cwd" | "ref" = useRef ? "ref" : "cwd";
@@ -217,21 +217,27 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
 
     const buildCwd = join(appDir, config.build?.cwd ?? ".");
     if (opts.install && config.build?.install) {
+      phase = "instalar las dependencias";
       const inst = config.build.install;
       try {
-        await runShell(withNode(inst, config.build.nodeVersion, log), buildCwd, log);
+        await runShell(withNode(inst, config.build.nodeVersion, log), buildCwd, log, signal);
       } catch (e) {
+        signal?.throwIfAborted();
         // `npm ci` exige un package-lock.json al día con package.json; si la rama no lo cumple, `npm install` sí funciona.
         if (!/\bnpm\s+ci\b/.test(inst)) throw e;
         log("npm ci ha fallado (suele ser un package-lock.json ausente o desincronizado en esta rama); reintento con npm install");
-        await runShell(withNode(inst.replace(/\bnpm\s+ci\b/, "npm install"), config.build.nodeVersion, log), buildCwd, log);
+        await runShell(withNode(inst.replace(/\bnpm\s+ci\b/, "npm install"), config.build.nodeVersion, log), buildCwd, log, signal);
       }
     }
     if (config.build?.command) {
-      await runShell(withNode(config.build.command, config.build.nodeVersion, log), buildCwd, log);
+      phase = "compilar";
+      await runShell(withNode(config.build.command, config.build.nodeVersion, log), buildCwd, log, signal);
     }
 
+    phase = "arrancar el servidor";
+    signal?.throwIfAborted();
     const port = await freePort();
+    signal?.throwIfAborted();
     const baseUrl = config.serve.url.replace(/\{port\}/g, String(port)).replace(/\/+$/, "");
     const readyUrl = baseUrl + (config.serve.readyPath ?? "/");
     const staticDir = config.serve.staticDir ?? legacyStaticDir(config.serve.command, config.serve.url);
@@ -241,7 +247,7 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
       }
       log(`Sirviendo «${staticDir}» con el servidor local de Chip Chop`);
       stopStatic = await serveStatic(appDir, staticDir, port);
-      await waitForUrl(readyUrl, Math.min(config.serve.timeoutMs ?? 120000, 5000), () => undefined, true);
+      await waitForUrl(readyUrl, Math.min(config.serve.timeoutMs ?? 120000, 5000), () => undefined, true, signal);
     } else {
       const serveCmd = config.serve.command?.replace(/\{port\}/g, String(port));
       if (!serveCmd) throw new Error("Falta configurar serve.command o serve.staticDir.");
@@ -262,14 +268,16 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
         const code = child.exitCode ?? child.signalCode;
         if (error) return `No se pudo ejecutar «${serveCmd}»: ${error.message}`;
         if (code !== null) return `El servidor se cerró antes de responder (código ${code}). Comando: ${serveCmd}${stderr.trim() ? `\n${stderr.trim()}` : ""}`;
-      });
+      }, false, signal);
     }
+    signal?.throwIfAborted();
     log(`ready at ${baseUrl}`);
 
     return { label: target.label, ref, commit, baseUrl, catalogSource, catalog, cleanup };
   } catch (e) {
     await cleanup();
-    throw e;
+    signal?.throwIfAborted();
+    throw new Error(`${ref}: fallo al ${phase}. ${e instanceof Error ? e.message : String(e)}`, { cause: e });
   }
 }
 

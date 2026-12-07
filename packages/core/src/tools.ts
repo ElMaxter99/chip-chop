@@ -114,10 +114,10 @@ export const needsShell = (path: string): boolean => win && [".cmd", ".bat"].inc
 export const quoteForCmd = (s: string): string => (/^[\w./:\\=+,@-]+$/.test(s) ? s : `"${s.replace(/"/g, '""').replace(/%/g, "%%")}"`);
 
 /** Ejecuta `path --version` (con shell si es un .cmd) y devuelve la primera línea. */
-export function versionOf(path: string, args: string[] = ["--version"]): Promise<string | undefined> {
+export function versionOf(path: string, args: string[] = ["--version"], signal?: AbortSignal): Promise<string | undefined> {
   return new Promise((resolve) => {
     const cb = (err: Error | null, stdout: string | Buffer): void => resolve(err ? undefined : stdout.toString().trim().split("\n")[0]);
-    if (needsShell(path)) execFile(quoteForCmd(path), args.map(quoteForCmd), { timeout: 20000, shell: true, windowsHide: true }, cb);
-    else execFile(path, args, { timeout: 20000, windowsHide: true }, cb);
+    if (needsShell(path)) execFile(quoteForCmd(path), args.map(quoteForCmd), { timeout: 20000, shell: true, windowsHide: true, signal }, cb);
+    else execFile(path, args, { timeout: 20000, windowsHide: true, signal }, cb);
   });
 }

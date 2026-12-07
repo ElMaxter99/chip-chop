@@ -31,7 +31,7 @@ mkdirSync(out, { recursive: true });
 // 1) Una comparación real: develop frente a la rama que añade un modal «Compartir».
 const app = makeRepo();
 console.log("comparando develop con feature…");
-const { dir: reportDir } = await runCompare({ appDir: app, base: { label: "develop", ref: "develop" }, head: { label: "feature", ref: "feature" }, mode: "flow-audit", install: false });
+const { dir: reportDir } = await runCompare({ appDir: app, base: { label: "develop", ref: "develop" }, head: { label: "feature", ref: "feature" }, mode: "flow-audit", allowIncompatible: true, install: false });
 
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME, args: ["--no-sandbox"] } : { args: process.platform === "linux" ? ["--no-sandbox"] : [] });
 const shot = async (page, name, opts = {}) => {

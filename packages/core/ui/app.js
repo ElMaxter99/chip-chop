@@ -16,7 +16,8 @@
       method: method || "GET", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined, keepalive: !!keepalive
     }).then(function (r) { return r.json().then(function (j) { if (!r.ok) { var er = new Error(j.error || r.status); er.code = j.code; er.problems = j.problems; throw er; } return j; }); });
   }
-  function watchJob(id, onLine) {
+  function watchJob(id, onLine, run, cancelling) {
+    if (run) run.setCancel(function () { return api("/api/jobs/" + id + "/cancel", "POST"); }, cancelling);
     return new Promise(function (resolve, reject) {
       var es = new EventSource("/api/jobs/" + id + "/events?token=" + token);
       es.onmessage = function (e) { if (onLine) onLine(JSON.parse(e.data)); };
@@ -29,8 +30,8 @@
       };
     });
   }
-  function job(path, body, onLine) {
-    return api(path, "POST", body).then(function (r) { return watchJob(r.job, onLine); });
+  function job(path, body, onLine, run) {
+    return api(path, "POST", body).then(function (r) { return watchJob(r.job, onLine, run); });
   }
 
   // ---------- diálogos y progreso (comunes) ----------
@@ -52,6 +53,14 @@
       first.focus();
     });
   }
+  function authorizeExecution(message, pair) {
+    var detail = pair ? "Ramas seleccionadas: " + pair.base + " y " + pair.head + "." : "";
+    return dialog({ title: "Autorizar ejecución", message: message, detail: detail, buttons: [
+      { label: "Volver", value: false },
+      { label: "Autorizar y continuar", value: true, primary: true }
+    ] });
+  }
+  var buildNotice = "Chip Chop puede instalar dependencias y ejecutar los comandos de compilación y arranque de .chipchop/config.yaml en copias temporales. Autorízalo solo si confías en el código de las dos ramas.";
   // Traduce los errores técnicos más típicos a algo que se entienda.
   function friendly(m) {
     m = String(m || "").replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
@@ -122,7 +131,9 @@
     var r = validation && validation.base === branchPair.base && validation.head === branchPair.head ? validation.result : null;
     var status = badge("Sin comprobar");
     if (r) {
-      if (r.ok) status = badge("Capturas verificadas", "ok");
+      if (r.cancelled) status = badge("Cancelada", "wa");
+      else if (r.ok) status = r.branches.some(function (branch) { return branch.unmocked > 0; })
+        ? badge("Capturas con peticiones sin mock", "wa") : badge("Capturas verificadas", "ok");
       else if (!r.branches.length) status = badge("Catálogo con errores", "er");
       else if (r.pairs) status = badge("Hay capturas fallidas", "wa");
       else status = badge("Sin pares de capturas", "er");
@@ -135,18 +146,22 @@
         return '<div class="card"><b>' + esc(b.ref) + '</b><p>' + b.captured + ' capturas · ' + b.failed + ' estados fallidos' +
           (b.unmocked ? ' · ' + b.unmocked + ' peticiones sin mock' : '') + '</p>' +
           (b.error ? '<p class="small">' + esc(b.error) + '</p>' : '') +
+          (b.missingMocks && b.missingMocks.length ? '<details><summary>Peticiones bloqueadas sin mock</summary><ul>' + b.missingMocks.map(function (request) { return '<li><code>' + esc(request) + '</code></li>'; }).join("") + '</ul></details>' : '') +
           (b.preview ? '<img style="max-width:100%;max-height:240px" alt="' + esc(b.preview.id + " · " + b.preview.viewport) + '" src="data:image/png;base64,' + esc(b.preview.png) + '">' : '') + '</div>';
-      }).join("") + (r.text ? '<pre class="log">' + esc(r.text) + '</pre>' : '') : "";
+      }).join("") + (r.cancelled ? '<div class="banner wa"><b>Validación cancelada</b><span>Capturas parciales guardadas en <code>' + esc(r.partialDir) + '</code></span></div>' : "") + (r.text ? '<pre class="log">' + esc(r.text) + '</pre>' : '') : "";
   }
-  function validatePair(pair, auto) {
+  function validatePair(pair) {
     if (!pair.base || !pair.head) return notify("Selecciona las dos ramas que quieres comprobar.");
-    validation = null;
-    renderValidation();
-    var rn = window.ChipRun.start({ host: $("validation-run"), title: "Validar capturas", plain: true, autoOpen: !auto });
-    return job("/api/validate/captures", pair, function (line) { rn.push(line); }).then(function (r) {
-      rn.finish(r.status, r.result, r.finishedAt);
-      completeValidation(r);
-    }, function (e) { rn.finish("failed"); throw e; });
+    return authorizeExecution(buildNotice, pair).then(function (approved) {
+      if (!approved) return;
+      validation = null;
+      renderValidation();
+      var rn = window.ChipRun.start({ host: $("validation-run"), title: "Validar capturas", plain: true });
+      return job("/api/validate/captures", Object.assign({ authorizeExecution: true }, pair), rn.push, rn).then(function (r) {
+        rn.finish(r.status, r.result, r.finishedAt);
+        completeValidation(r);
+      }, function (e) { rn.finish("failed"); throw e; });
+    });
   }
   var restored = new Map();
   var taskPanels = {
@@ -168,7 +183,7 @@
     var entry = { run: rn, panel: panel, running: task.status === "running" };
     restored.set(task.id, entry);
     if (entry.running) $(panel.button).disabled = true;
-    entry.done = watchJob(task.id, rn.push).then(function (completed) {
+    entry.done = watchJob(task.id, rn.push, task.canCancel ? rn : null, task.cancelling).then(function (completed) {
       entry.running = false;
       rn.finish(completed.status, completed.result, completed.finishedAt);
       $(panel.button).disabled = task.title !== "compare" && !project.hasCatalog;
@@ -213,7 +228,7 @@
     var disc = ai && ai.stages && ai.stages.discover ? ai.stages.discover.provider + (ai.stages.discover.model ? " · " + ai.stages.discover.model : "") : "tu IA";
     var aiBad = aiInfo && ai && ai.stages ? ChipAi.problems(ai.stages, aiInfo) : [];
     var s1 = initializationStep(p);
-    var s2 = step(2, "Generar con IA", esc(disc) + " lee el código y escribe estados, flujos y mocks.", (aiBad.length ? badge("Revisar la IA", "wa") : p.hasCatalog ? (generated ? badge(k.states + " estados · " + k.mocks + " mocks", "ok") : badge("Pendiente")) : badge("Falta el paso 1", "wa")), '<button class="btn p" id="gen"' + (p.hasCatalog ? "" : " disabled") + ">" + (generated ? "Volver a generar" : "Generar con IA") + "</button>");
+    var s2 = step(2, "Generar con IA", esc(disc) + " lee el código y escribe estados, flujos y mocks.", (aiBad.length ? badge("Revisar la IA", "wa") : p.hasCatalog ? (generated ? badge(k.states + " estados · " + k.mocks + " mocks", "ok") : badge("Pendiente")) : badge("Falta el paso 1", "wa")), '<button class="btn p" id="gen"' + (p.hasCatalog ? "" : " disabled") + ">" + (generated ? "Volver a generar" : "Generar con IA") + "</button>" + (generated && !k.mocks ? '<button class="btn" id="review-mocks">Revisar mocks</button>' : ""));
     var s3 = step(3, "Validar capturas", "Compila las dos ramas y prueba los estados, flujos y mocks en el navegador.", '<span id="valst"></span>', '<button class="btn" id="val"' + (p.hasCatalog ? "" : " disabled") + ">Validar</button>");
     c.innerHTML = '<div><h1>Preparar la app</h1><p class="sub">Elige las ramas del informe, prepara el catálogo y comprueba sus capturas.</p></div>' +
       '<div class="card"><h2>Ramas del informe</h2><div class="row">' + branchCombo("project-base", "base", "Rama base") + branchCombo("project-head", "head", "Rama a comparar") + '</div></div>' + s1 + s2 + s3 +
@@ -232,22 +247,25 @@
       var run = pl.stages.filter(function (x) { return x.willRun; }), skip = pl.stages.filter(function (x) { return !x.willRun; });
       host.innerHTML = "Qué hará: el código analiza <b>" + pl.scan.routes + " ruta(s), " + pl.scan.modals + " modal(es) y " + pl.scan.endpoints + " llamada(s) de red</b> sin gastar IA" + (pl.scan.unresolved ? " (" + pl.scan.unresolved + " sin resolver)" : "") + ". La IA " + (run.length ? "ejecutará " + run.map(function (x) { return esc(x.stage) + (x.model ? " (" + esc(x.model) + ")" : ""); }).join(", ") : "no tiene nada que hacer") + (skip.length ? "; omite " + skip.map(function (x) { return esc(x.stage); }).join(", ") : "") + ". Como máximo " + pl.maxInvocations + " llamada(s)" + (pl.limits.maxRunAiCredits ? " y " + pl.limits.maxRunAiCredits + " AI credits" : "") + "." + pl.warnings.map(function (w) { return '<br><span style="color:var(--er)">⚠ ' + esc(w) + "</span>"; }).join("");
     }, function () {});
-    $("gen").onclick = function () {
-      busy(this, function () {
+    function generate(button, onlyMocks) {
+      busy(button, function () {
         var pair = { base: branchPair.base, head: branchPair.head };
         if (!pair.base || !pair.head) return notify("Selecciona las dos ramas antes de generar el catálogo.");
-        return Promise.resolve().then(function () {
+        return authorizeExecution("Chip Chop ejecutará el proveedor de IA configurado y podrá modificar el catálogo. Si los comandos del proyecto siguen siendo los mismos, validará automáticamente las capturas. " + buildNotice, pair).then(function (approved) {
+          if (!approved) return;
           validation = null;
           renderValidation();
-          var lines = [], host = $("genRun"), rn = window.ChipRun.start({ host: host, title: "Generar con IA" });
-          return job("/api/ai/run", { validateAfter: pair, extra: "Genera un catálogo compartido para comparar estas dos referencias Git: " + JSON.stringify(pair) + ". Trabaja sobre el árbol de trabajo actual (no puedes ejecutar git). Usa solo estados que se puedan capturar en ambas referencias; no inventes pantallas, flujos de login ni llamadas que no estén en el código." }, function (l) { lines.push(l); rn.push(l); }).then(function (r) {
-            rn.finish(r.status === "done" && r.result && !r.result.ok ? "failed" : r.status, r.result);
+          var lines = [], host = $("genRun"), rn = window.ChipRun.start({ host: host, title: onlyMocks ? "Revisar mocks" : "Generar con IA" });
+          return job("/api/ai/run", { authorizeExecution: true, ...(onlyMocks ? { stages: ["mocks"], force: true } : {}), validateAfter: pair, extra: (onlyMocks ? "Revisa las llamadas de login y de datos que están respaldadas por el código, incluidos los clientes con URL dinámica. " : "") + "Genera un catálogo compartido para comparar estas dos referencias Git: " + JSON.stringify(pair) + ". Trabaja sobre el árbol de trabajo actual (no puedes ejecutar git). Usa solo estados que se puedan capturar en ambas referencias; no inventes pantallas, flujos de login ni llamadas que no estén en el código." }, function (l) { lines.push(l); rn.push(l); }, rn).then(function (r) {
+            rn.finish(r.status, r.result, r.finishedAt);
             return load().then(function () {
               rn.attach($("genRun"));
+              if (r.status === "cancelled") return;
               if (r.status === "failed" && !r.result) {
                 if (/model|modelo/i.test(lines.join("\n")) && /(not found|invalid|unknown|unsupported|does not exist|not available|no existe|no disponible)/i.test(lines.join("\n"))) return needAiConfig([{ stage: "IA", message: "la herramienta rechazó el modelo elegido" }]);
                 return notify("La generación con IA ha fallado. Revisa el registro de debajo para ver el motivo.", "La generación falló");
               }
+              if (r.result.validationNeedsApproval) return dialog({ title: "Revisa los comandos del proyecto", message: "La IA cambió la configuración de compilación o arranque. Revisa .chipchop/config.yaml y pulsa Validar capturas para autorizar los nuevos comandos." });
               if (r.result.problems) return needAiConfig(r.result.problems);
               if (!r.result.ok) return dialog({ kind: "er", title: "El catálogo tiene errores", message: "Corrige los errores para poder comprobar las capturas.", detail: r.result.issues });
               var next = project.jobs.find(function (j) { return j.title === "validate" && j.startedAt >= r.finishedAt; });
@@ -256,9 +274,11 @@
           }, function (e) { if (e.code === "ai-config") return needAiConfig(e.problems || []); throw e; });
         });
       });
-    };
+    }
+    $("gen").onclick = function () { generate(this, false); };
+    if ($("review-mocks")) $("review-mocks").onclick = function () { generate(this, true); };
     $("val").onclick = function () {
-      busy(this, function () { return validatePair({ base: branchPair.base, head: branchPair.head }, false); });
+      busy(this, function () { return validatePair({ base: branchPair.base, head: branchPair.head }); });
     };
     api("/api/doctor").then(function (cs) {
       $("env").innerHTML = cs.map(function (x) { return '<div class="kv"><span>' + esc(x.name) + '</span><span>' + esc(tr(x.detail)) + " " + (x.ok ? badge("OK", "ok") : badge(x.required ? "Falta" : "No encontrado", x.required ? "er" : "wa")) + "</span></div>"; }).join("");
@@ -282,7 +302,7 @@
     function key(e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }
     document.addEventListener("keydown", key, true);
     back.querySelector("#tclose").onclick = close; back.querySelector("#tclose").focus();
-    return api("/api/ai/test", "POST", { provider: v.provider, model: v.model }).then(function (t) {
+    return api("/api/ai/test", "POST", { provider: v.provider, model: v.model, authorizeExecution: true }).then(function (t) {
       if (closed) return t;
       clearInterval(tick);
       head.className = "modal " + (t.ok ? "ok" : "er"); icon.innerHTML = t.ok ? "✓" : "!"; back.querySelector("h2").textContent = t.ok ? "«" + title + "» funciona" : "«" + title + "» no funciona";
@@ -323,7 +343,9 @@
       root.querySelectorAll("[data-test]").forEach(function (b) {
         b.onclick = function () {
           var s = b.dataset.test, row = root.querySelector('.ai-stage[data-stage="' + s + '"]'), res = root.querySelector('[data-res="' + s + '"]');
-          runTest(row.dataset.title || s, ChipAi.read(row)).then(function (t) { if (t) res.innerHTML = t.ok ? badge("Funciona", "ok") : badge("Falla", "er"); });
+          authorizeExecution("Chip Chop ejecutará el proveedor configurado para enviar una petición de prueba.").then(function (approved) {
+            if (approved) return runTest(row.dataset.title || s, ChipAi.read(row));
+          }).then(function (t) { if (t) res.innerHTML = t.ok ? badge("Funciona", "ok") : badge("Falla", "er"); });
         };
       });
     });
@@ -381,7 +403,7 @@
     $("comparar").innerHTML = '<div><h1>Comparar dos ramas</h1><p class="sub">Se compila cada rama aparte; tu carpeta de trabajo no se toca.</p></div>' +
       '<div class="card"><div class="row" style="align-items:flex-end">' + branchCombo("base", "base", "Base") + branchCombo("head", "head", "Cabeza") + '' +
       '<div class="f"><span>Modo</span><div class="seg" role="radiogroup" aria-label="Modo"><label><input type="radio" name="mode" value="restyle" checked><span>Restyle</span></label><label><input type="radio" name="mode" value="flow-audit"><span>Auditar flujos</span></label></div></div><span class="grow"></span><button class="btn p" id="cmp">Comparar</button></div>' +
-      '<p class="small mut" style="margin:12px 0 0">Restyle: solo pueden cambiar los píxeles. Auditar flujos: se esperan pantallas nuevas.</p><div id="compare-validation" style="margin-top:8px"></div></div>' +
+      '<p class="small mut" style="margin:12px 0 0">Restyle: solo pueden cambiar los píxeles. Auditar flujos: se esperan pantallas nuevas.</p><label class="small"><input type="checkbox" id="allow-incompatible"> Permitir capturas incompatibles. El informe incluirá las diferencias en las condiciones de captura.</label><div id="compare-validation" style="margin-top:8px"></div></div>' +
       '<div id="cmpRun" hidden></div><div id="result"></div>';
     bindBranchCombos($("comparar"));
     renderValidation();
@@ -390,20 +412,27 @@
       var base = $("base").value, head = $("head").value, mode = document.querySelector('input[name="mode"]:checked').value;
       if (!base || !head) return notify("Selecciona las dos ramas que quieres comparar.");
       $("result").innerHTML = "";
+      var allowIncompatible = $("allow-incompatible").checked;
       busy(this, function () {
-        var host = $("cmpRun"), rn = window.ChipRun.start({ host: host, title: "Comparar " + base + " con " + head, plain: true });
-        return job("/api/compare", { base: base, head: head, mode: mode, catalog: project.hasCatalog ? "cwd" : "auto" }, function (l) { rn.push(l); }).then(function (r) {
-          rn.finish(r.status, r.result, r.finishedAt);
-          if (r.status !== "done") { $("result").innerHTML = '<div class="banner er"><strong>No se pudo comparar.</strong><span class="grow">Abre «Ver detalle» arriba: dice qué falló.</span></div>'; return; }
-          lastCompare = r.result; showResult(r.result);
+        return authorizeExecution(buildNotice, { base: base, head: head }).then(function (approved) {
+          if (!approved) return;
+          var host = $("cmpRun"), rn = window.ChipRun.start({ host: host, title: "Comparar " + base + " con " + head, plain: true });
+          return job("/api/compare", { base: base, head: head, mode: mode, catalog: project.hasCatalog ? "cwd" : "auto", authorizeExecution: true, allowIncompatible: allowIncompatible }, rn.push, rn).then(function (r) {
+            rn.finish(r.status, r.result, r.finishedAt);
+            if (r.status === "cancelled") return;
+            if (r.status !== "done") { $("result").innerHTML = '<div class="banner er"><strong>No se pudo comparar.</strong><span class="grow">Abre «Ver detalle» arriba: dice qué falló.</span></div>'; return; }
+            lastCompare = r.result; showResult(r.result);
+          }, function (error) { rn.finish("failed"); throw error; });
         });
       });
     };
   }
   function showResult(r) {
     var chips = CH.map(function (c) { return '<div class="chip"><b>' + (r.summary[c[0]] || 0) + "</b>" + badge(c[1], c[2]) + "</div>"; }).join("");
-    var ok = !r.reasons.length;
-    $("result").innerHTML = '<div class="chips">' + chips + '</div><div class="banner ' + (ok ? "" : "wa") + '" style="margin-top:20px"><strong>' + (ok ? "Pasa." : "No pasa:") + '</strong><span class="grow">' + (ok ? "Sin cambios que bloqueen en este modo." : esc(r.reasons.join(" · "))) + '</span><button class="btn p" id="open">Abrir informe</button></div>';
+    var warnings = r.compatibilityWarnings || [];
+    var status = r.reasons.length ? "No pasa" : warnings.length ? "Comparación con advertencias" : "Pasa.";
+    var detail = r.reasons.length ? r.reasons.join(" · ") : warnings.length ? "Revisa las condiciones antes de interpretar el informe." : "Sin cambios que bloqueen en este modo.";
+    $("result").innerHTML = (warnings.length ? '<div class="banner wa"><b>Capturas incompatibles</b><span>' + warnings.map(esc).join(" ") + '</span></div>' : "") + '<div class="chips">' + chips + '</div><div class="banner ' + (status === "Pasa." ? "" : "wa") + '" style="margin-top:20px"><strong>' + esc(status) + '</strong><span class="grow">' + esc(detail) + '</span><button class="btn p" id="open">Abrir informe</button></div>';
     $("open").onclick = function () { window.open("/reports/" + encodeURIComponent(r.dir) + "/report.html", "_blank"); };
   }
 

@@ -1,3 +1,5 @@
+import type { CaptureCompatibility } from "./compatibility.js";
+
 // TypeScript view of the JSON Schemas in packages/schemas.
 // The schemas are the source of truth; keep these in sync with them.
 
@@ -144,6 +146,7 @@ export interface StateResult {
   };
   structural?: {
     ariaChanged?: boolean;
+    compatibilityUnverified?: boolean;
     requestsAdded?: string[];
     requestsRemoved?: string[];
     newConsoleErrors?: string[];
@@ -157,6 +160,7 @@ export interface Report {
   head: { name: string; commit?: string };
   mode: "restyle" | "flow-audit";
   generatedAt: string;
+  compatibilityWarnings?: string[];
   summary: {
     identical: number;
     visualOnly: number;
@@ -233,6 +237,10 @@ export interface GraphEdge {
 }
 
 export interface RunInfo {
+  compatibility?: CaptureCompatibility;
+  cancelled?: boolean;
+  startedAt?: string;
+  elapsedMs?: number;
   label: string;
   ref?: string;
   commit?: string;

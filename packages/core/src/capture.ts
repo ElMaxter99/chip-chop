@@ -12,6 +12,7 @@ import {
 import { angularJsStableInPage } from "./angularjs.js";
 import { downloadCached, matchGlob, placeholderPng, placeholderSize } from "./assets.js";
 import type { Catalog } from "./catalog.js";
+import { captureCompatibility, fixturePath } from "./compatibility.js";
 import { assertCaptureIdentifier, ensureDir, writeJson, writeText } from "./fsutil.js";
 import { findMock } from "./mocks.js";
 import type { PreparedTarget } from "./runner.js";
@@ -37,6 +38,7 @@ export interface CaptureOptions {
   only?: string[];
   viewport?: string;
   headed?: boolean;
+  signal?: AbortSignal;
   log: (line: string) => void;
 }
 
@@ -90,6 +92,7 @@ export function resolveTarget(page: Page, t: Target): Locator {
 }
 
 export async function capture(opts: CaptureOptions): Promise<RunInfo> {
+  const startedAt = Date.now();
   const { target, outDir, assetsDir, log } = opts;
   const catalog: Catalog = target.catalog;
   const config = catalog.config;
@@ -119,7 +122,15 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
     if (!isOk(id, vp)) results.set(key(id, vp), { id, viewport: vp, ok: false, error });
   };
 
+  const { signal } = opts;
+  signal?.throwIfAborted();
   const browser: Browser = await chromium.launch({ headless: !opts.headed });
+  const compatibility = captureCompatibility(catalog, viewports, browser.version(), !!opts.headed, assetsDir);
+  let closing: Promise<void> | undefined;
+  const closeBrowser = () => (closing ??= browser.close().catch((error) => {
+    if (!signal?.aborted) throw error;
+  }));
+  signal?.addEventListener("abort", closeBrowser, { once: true });
 
   const seedScript = (seed: number): void => {
     let s = seed >>> 0;
@@ -165,7 +176,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
       body = r.text;
       headers["content-type"] ??= "text/plain; charset=utf-8";
     } else if (r.file) {
-      body = readFileSync(join(assetsDir, r.file));
+      body = readFileSync(fixturePath(assetsDir, r.file));
       headers["content-type"] ??= "application/octet-stream";
     }
     const origin = new URL(request.url()).origin;
@@ -256,7 +267,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
           const mode = config.externalAssets.mode;
           if (mode === "block") return await route.abort("blockedbyclient");
           if (mode === "download") {
-            const a = await downloadCached(assetsDir, url);
+            const a = await downloadCached(assetsDir, url, signal);
             return await route.fulfill({ status: a.status, headers: { "content-type": a.contentType }, body: a.body });
           }
           const { width, height } = placeholderSize(config, url);
@@ -266,7 +277,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
         const other = config.externalAssets.other;
         if (other === "passthrough") return await route.continue();
         if (other === "block") return await route.abort("blockedbyclient");
-        const a = await downloadCached(assetsDir, url);
+        const a = await downloadCached(assetsDir, url, signal);
         return await route.fulfill({ status: a.status, headers: { "content-type": a.contentType, "access-control-allow-origin": "*" }, body: a.body });
       } catch (e) {
         assetFailures.push({ url, error: (e as Error).message });
@@ -370,11 +381,13 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
   const only = opts.only && opts.only.length > 0 ? new Set(opts.only) : undefined;
 
   try {
+    signal?.throwIfAborted();
     // ---- 1) flows
     if (!only) {
       const flows = [...catalog.flows].sort((a, b) => a.id.localeCompare(b.id));
       for (const flow of flows) {
         for (const vp of viewports) {
+          signal?.throwIfAborted();
           if (flow.viewports && !flow.viewports.includes(vp.name)) continue;
           log(`flow ${flow.id} [${vp.name}]`);
           const session = await openSession(vp, [...(flow.mocks ?? []), ...(authMock ? [authMock] : [])], `flow:${flow.id}`);
@@ -383,6 +396,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
           let index = 0;
           try {
             for (const step of flow.steps) {
+              signal?.throwIfAborted();
               index++;
               if ("capture" in step) {
                 const state = statesById.get(step.capture);
@@ -400,6 +414,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
               }
             }
           } catch (e) {
+            signal?.throwIfAborted();
             const message = `flow "${flow.id}" failed at step ${index} (${describeStepAt(flow, index)}): ${errorDetail(e, session.page.url())}`;
             log(`  ${message}`);
             flow.steps.slice(index - 1).forEach((st) => {
@@ -416,6 +431,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
     const wanted = catalog.states.filter((s) => !only || only.has(s.id));
     for (const state of wanted) {
       for (const vp of viewports) {
+        signal?.throwIfAborted();
         if (!vpAllowed(state, vp) || isOk(state.id, vp.name)) continue;
         const chain: State[] = [];
         for (let cur: State | undefined = state; cur; cur = cur.opensFrom ? statesById.get(cur.opensFrom) : undefined) {
@@ -440,6 +456,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
           }
           await takeCapture(session, state);
         } catch (e) {
+          signal?.throwIfAborted();
           const message = errorDetail(e, session.page.url());
           log(`  failed: ${message}`);
           fail(state.id, vp.name, message);
@@ -448,12 +465,19 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
         }
       }
     }
+  } catch (error) {
+    if (!signal?.aborted) throw error;
   } finally {
-    await browser.close();
+    signal?.removeEventListener("abort", closeBrowser);
+    await closeBrowser();
   }
 
   const info: RunInfo = {
     label: target.label,
+    compatibility,
+    startedAt: new Date(startedAt).toISOString(),
+    elapsedMs: Date.now() - startedAt,
+    ...(signal?.aborted ? { cancelled: true } : {}),
     ...(target.ref ? { ref: target.ref } : {}),
     ...(target.commit ? { commit: target.commit } : {}),
     baseUrl,

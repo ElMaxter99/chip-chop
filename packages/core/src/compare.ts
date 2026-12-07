@@ -1,6 +1,7 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ResolvedConfig } from "./catalog.js";
+import { incompatibilities } from "./compatibility.js";
 import { captureFileName, ensureDir, readStructured, safeLabel, writeJson, writeText } from "./fsutil.js";
 import { diffPngs, pngSize } from "./imagediff.js";
 import { chipDir } from "./paths.js";
@@ -17,6 +18,7 @@ export interface CompareOptions {
   mode: Mode;
   appName: string;
   compare: ResolvedConfig["compare"];
+  allowIncompatible?: boolean;
 }
 
 export function runDir(appDir: string, label: string): string {
@@ -42,6 +44,11 @@ export function compareRuns(opts: CompareOptions): Report {
   if (!existsSync(join(headDir, "run.json"))) throw new Error(`no capture found for "${opts.headLabel}" (expected ${headDir}/run.json)`);
   const base = readStructured<RunInfo>(join(baseDir, "run.json"));
   const head = readStructured<RunInfo>(join(headDir, "run.json"));
+  if (base.cancelled || head.cancelled) throw new Error("Una pasada fue cancelada. Vuelve a capturarla antes de comparar.");
+  const compatibilityWarnings = incompatibilities(base, head);
+  if (compatibilityWarnings.length && !opts.allowIncompatible) {
+    throw new Error(`Capturas incompatibles. ${compatibilityWarnings.join(" ")}`);
+  }
   const out = reportDir(opts.appDir, opts.baseLabel, opts.headLabel);
   ensureDir(join(out, "images", "base"));
   ensureDir(join(out, "images", "head"));
@@ -100,7 +107,8 @@ export function compareRuns(opts: CompareOptions): Report {
     const bErr = readLines(join(baseDir, `${file}.console.json`));
     const newConsoleErrors = cfg.structural.consoleErrors ? readLines(join(headDir, `${file}.console.json`)).filter((e) => !bErr.includes(e)) : [];
 
-    const structural = aria || requestsAdded.length > 0 || requestsRemoved.length > 0 || newConsoleErrors.length > 0;
+    const unverified = !visualChanged && compatibilityWarnings.length > 0;
+    const structural = aria || requestsAdded.length > 0 || requestsRemoved.length > 0 || newConsoleErrors.length > 0 || unverified;
     states.push({
       id,
       viewport,
@@ -114,7 +122,7 @@ export function compareRuns(opts: CompareOptions): Report {
         headSize: diff.headSize,
         ...(visualChanged ? { diffImage: `diff/${file}.png` } : {}),
       },
-      ...(structural ? { structural: { ariaChanged: aria, requestsAdded, requestsRemoved, newConsoleErrors } } : {}),
+      ...(structural ? { structural: { ariaChanged: aria, requestsAdded, requestsRemoved, newConsoleErrors, ...(unverified ? { compatibilityUnverified: true } : {}) } } : {}),
     });
   }
 
@@ -130,6 +138,7 @@ export function compareRuns(opts: CompareOptions): Report {
     head: { name: head.ref ?? head.label, ...(head.commit ? { commit: head.commit } : {}) },
     mode: opts.mode,
     generatedAt: new Date().toISOString(),
+    ...(compatibilityWarnings.length ? { compatibilityWarnings } : {}),
     summary: {
       identical: count("identical"),
       visualOnly: count("visual-only"),
@@ -177,7 +186,7 @@ export function failureReasons(report: Report): string[] {
   const reasons: string[] = [];
   if (s.failed > 0) reasons.push(`${s.failed} state(s) could not be captured`);
   if (report.mode === "restyle") {
-    if (s.structural > 0) reasons.push(`${s.structural} state(s) changed structurally (accessibility tree, requests or console errors)`);
+    if (s.structural > 0) reasons.push(`${s.structural} state(s) changed structurally or could not be verified as identical`);
     if (s.added > 0) reasons.push(`${s.added} state(s) were added`);
     if (s.removed > 0) reasons.push(`${s.removed} state(s) were removed`);
     const unmocked = (report.unmockedRequests ?? []).filter((u) => u.ref === "head").length;
