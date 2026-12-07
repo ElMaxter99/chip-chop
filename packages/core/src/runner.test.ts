@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parse, stringify } from "yaml";
@@ -77,6 +79,84 @@ test("the legacy root names ambiguous outputs and ignores dependency indexes", a
     }
     await assert.rejects(resolveLegacyRoot(app), /dist\/browser, www.*serve.staticDir/);
   } finally {
+    rmSync(app, { recursive: true, force: true });
+  }
+});
+
+test("the project uses the npm that belongs to each branch's Node version", { skip: process.platform === "win32" }, async () => {
+  const app = makeRepo();
+  const fakeNvm = mkdtempSync(join(tmpdir(), "chipchop-nvm-"));
+  const originalNvm = process.env.NVM_DIR;
+  const originalPath = process.env.PATH;
+  process.env.NVM_DIR = fakeNvm;
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: app, stdio: "ignore" });
+  try {
+    writeFileSync(join(fakeNvm, "nvm.sh"), 'nvm() { case "$2" in default) set -- "$1" 22 ;; esac; printf "%s/%s/bin/node\n" "$NVM_DIR" "$2"; }\n');
+    for (const [ref, version] of [["develop", "14"], ["restyle", "22"]] as const) {
+      git("checkout", ref);
+      writeFileSync(join(app, ".nvmrc"), version + "\n");
+      git("add", ".nvmrc");
+      git("commit", "-m", "Pin Node");
+      const bin = join(fakeNvm, version, "bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(bin, "node"), "", { mode: 0o755 });
+      writeFileSync(join(bin, "npm"), `#!/bin/sh\nprintf '%s\\n' '${version}' > "$1.txt"\n`, { mode: 0o755 });
+    }
+    const file = join(app, ".chipchop", "config.yaml");
+    const config = parse(readFileSync(file, "utf8")) as Config;
+    config.build = { install: "npm install", command: "npm build" };
+    config.serve = { staticDir: ".", url: "http://localhost:{port}" };
+    writeFileSync(file, stringify(config));
+    for (const [ref, version] of [["develop", "14"], ["restyle", "22"]] as const) {
+      const target = await prepareTarget({ hostAppDir: app, target: { ref, label: ref }, catalog: "cwd", install: true, keepWorktree: false, log: () => {} });
+      try {
+        for (const phase of ["install", "build"]) {
+          const response = await fetch(target.baseUrl.replace("localhost", "127.0.0.1") + "/" + phase + ".txt");
+          assert.equal(await response.text(), version + "\n");
+        }
+      } finally {
+        await target.cleanup();
+      }
+    }
+    git("checkout", "feature");
+    // The launcher can start Electron with Git and Bash in PATH but without Node/npm.
+    const launcherBin = join(fakeNvm, "launcher-bin");
+    mkdirSync(launcherBin);
+    for (const tool of ["bash", "git"]) {
+      const location = execFileSync("/bin/sh", ["-c", "command -v " + tool], { encoding: "utf8" }).trim();
+      symlinkSync(location, join(launcherBin, tool));
+    }
+    process.env.PATH = launcherBin;
+    writeFileSync(file, stringify(config));
+    const target = await prepareTarget({ hostAppDir: app, target: { ref: "feature", label: "feature" }, catalog: "cwd", install: true, keepWorktree: false, log: () => {} });
+    try {
+      const response = await fetch(target.baseUrl.replace("localhost", "127.0.0.1") + "/install.txt");
+      assert.equal(await response.text(), "22\n");
+    } finally {
+      await target.cleanup();
+    }
+    config.branchOverrides = {
+      feature: {
+        build: { nodeVersion: "14", command: "npm build static" },
+        serve: { staticDir: "dist", url: "http://localhost:{port}", readyPath: "/build.txt" },
+      },
+    };
+    writeFileSync(join(fakeNvm, "14", "bin", "npm"), '#!/bin/sh\nif [ "$2" = static ]; then /bin/mkdir -p dist; printf "14\\n" > dist/build.txt; else printf "14\\n" > "$1.txt"; fi\n', { mode: 0o755 });
+    writeFileSync(file, stringify(config));
+    const customized = await prepareTarget({ hostAppDir: app, target: { ref: "feature", label: "feature" }, catalog: "ref", install: true, keepWorktree: false, log: () => {} });
+    try {
+      const base = customized.baseUrl.replace("localhost", "127.0.0.1");
+      assert.equal(await (await fetch(base + "/build.txt")).text(), "14\n");
+      assert.equal((await fetch(base + "/index.html")).status, 404);
+    } finally {
+      await customized.cleanup();
+    }
+  } finally {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+    if (originalNvm === undefined) delete process.env.NVM_DIR;
+    else process.env.NVM_DIR = originalNvm;
+    rmSync(fakeNvm, { recursive: true, force: true });
     rmSync(app, { recursive: true, force: true });
   }
 });

@@ -48,8 +48,19 @@ try {
   await page.waitForSelector("#proyecto > *");
   await page.waitForTimeout(600);
   await shot(page, "ui-proyecto");
+  await page.getByText("Configuración de ejecución", { exact: true }).click();
+  await page.getByLabel("Aplicar a").selectOption("restyle");
+  await page.getByLabel("Personalizar Node y compilación").check();
+  await page.getByLabel("Versión de Node.js").fill("22");
+  await page.locator("#runtimeEditor").screenshot({ path: join(out, "ui-ejecucion.png") });
+  console.log("   ui-ejecucion.png");
   for (const [tab, name] of [["ia", "ui-ia"], ["comparar", "ui-comparar"], ["informes", "ui-informes"]]) {
     await page.click(`nav button[data-tab="${tab}"]`);
+    if (tab === "ia") {
+      await page.locator("#aiEd .ai-stage").first().waitFor();
+      await page.locator("#refreshAi:enabled").waitFor();
+    }
+    if (tab === "informes") await page.locator("#reportList a").first().waitFor();
     await page.waitForTimeout(500);
     await shot(page, name);
   }

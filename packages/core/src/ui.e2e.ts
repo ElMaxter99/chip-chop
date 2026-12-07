@@ -114,7 +114,7 @@ while (!existsSync("ai-release")) await setTimeout(50);
     await page.locator("#validation-result").getByText("Validación cancelada", { exact: true }).waitFor();
 
     await page.getByRole("button", { name: "IA" }).click();
-    await page.getByRole("heading", { name: "Modelos por etapa" }).waitFor();
+    await page.getByRole("heading", { name: "Configuración de IA" }).waitFor();
     if (process.env.CHIPCHOP_SHOTS) await page.screenshot({ path: `${process.env.CHIPCHOP_SHOTS}/ia.png` });
 
     await page.locator("#ver").click();
@@ -125,6 +125,102 @@ while (!existsSync("ai-release")) await setTimeout(50);
     // protected: no token, no data
     const r = await fetch(ui.url.split("?")[0] + "api/project");
     assert.equal(r.status, 401);
+  } finally {
+    await browser.close();
+    await ui.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("IA renders saved selections during slow detection and reports can recover after a load error", async () => {
+  const dir = makeRepo();
+  writeFileSync(join(dir, ".chipchop", "ai.yaml"), stringify({
+    providers: { copilot: { type: "copilot" } },
+    stages: { discover: { provider: "copilot", model: "very-long-model-name-that-must-wrap-on-narrow-viewports" } },
+  }));
+  const ui = await startUi(dir);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 400, height: 900 }, reducedMotion: "reduce" });
+    let releaseDetection!: () => void;
+    const detection = new Promise<void>((resolve) => { releaseDetection = resolve; });
+    let probes = 0;
+    await page.route(/\/api\/ai\/info\?/, async (route) => {
+      probes++;
+      await detection;
+      await route.fulfill({ json: { copilot: { type: "copilot", found: { path: "/fake/copilot" }, models: { options: [], source: "none" } } } });
+    });
+    let reportRequests = 0;
+    await page.route(/\/api\/reports\?/, (route) => {
+      reportRequests++;
+      return reportRequests === 1 ? route.fulfill({ status: 500, json: { error: "Fallo de prueba" } }) : route.fulfill({ json: [] });
+    });
+    await page.goto(ui.url);
+    await page.getByRole("heading", { name: "Preparar la app" }).waitFor();
+    await page.getByRole("button", { name: "IA", exact: true }).click();
+    const row = page.locator('[data-stage="discover"]');
+    await row.getByText("GitHub Copilot CLI").first().waitFor();
+    await page.getByText("Comprobando proveedores y modelos…").waitFor();
+    assert.equal(await page.locator("#ia").evaluate((el) => getComputedStyle(el).animationName), "none");
+    const model = row.getByRole("button", { name: "Modelo de Descubrir pantallas" });
+    assert.match(await model.innerText(), /very-long-model-name/);
+    assert.equal(await row.getByRole("button", { name: "Probar descubrir pantallas" }).isVisible(), true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "the IA layout must fit at 400 px");
+
+    await page.getByRole("button", { name: "Informes", exact: true }).click();
+    await page.getByText("No se pudieron cargar los informes").waitFor();
+    await page.locator("#informes").getByRole("button", { name: "Reintentar" }).click();
+    await page.getByText("Aún no hay informes", { exact: false }).waitFor();
+    await page.getByRole("button", { name: "IA", exact: true }).click();
+    releaseDetection();
+    await row.locator(".pv-trigger").getByText("Disponible").waitFor();
+    assert.equal(probes, 1, "returning to IA does not start a duplicate check");
+    assert.match(await model.innerText(), /very-long-model-name/);
+  } finally {
+    await browser.close();
+    await ui.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the project can set Node globally and customize the install and server for another branch", async () => {
+  const dir = makeRepo();
+  const ui = await startUi(dir);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(15000);
+    await page.goto(ui.url);
+    await page.getByText("Configuración de ejecución", { exact: true }).click();
+    const form = page.locator(".runtime-form");
+    await form.getByLabel("Versión de Node.js").fill("14");
+    await form.getByRole("button", { name: "Guardar configuración" }).click();
+    await form.getByText("Configuración guardada.").waitFor();
+    await page.getByLabel("Aplicar a").selectOption("restyle");
+    assert.equal(await form.getByLabel("Versión de Node.js").inputValue(), "14");
+    assert.equal(await form.getByLabel("Versión de Node.js").isDisabled(), true);
+    await form.getByLabel("Personalizar Node y compilación").check();
+    await form.getByLabel("Versión de Node.js").fill("22");
+    await form.getByLabel("Comando de instalación").fill("npm ci");
+    await form.getByLabel("Personalizar el servidor").check();
+    await form.locator('select[name="serveMode"]').selectOption("static");
+    await form.getByLabel("Carpeta con la página inicial").fill("dist");
+    await form.getByRole("button", { name: "Guardar configuración" }).click();
+    await form.getByText("Configuración guardada.").waitFor();
+    const url = new URL("/api/project/runtime?token=" + ui.token, ui.url).href;
+    const runtime = await (await page.request.get(url)).json();
+    assert.equal(runtime.build.nodeVersion, "14");
+    assert.deepEqual(runtime.branchOverrides.restyle.build, { nodeVersion: "22", install: "npm ci" });
+    assert.equal(runtime.branchOverrides.restyle.serve.staticDir, "dist");
+    await page.reload();
+    await page.getByText("Configuración de ejecución", { exact: true }).click();
+    await page.getByLabel("Aplicar a").selectOption("restyle");
+    assert.equal(await form.getByLabel("Versión de Node.js").inputValue(), "22");
+    await form.getByLabel("Personalizar Node y compilación").uncheck();
+    await form.getByLabel("Personalizar el servidor").uncheck();
+    await form.getByRole("button", { name: "Guardar configuración" }).click();
+    await form.getByText("Configuración guardada.").waitFor();
+    assert.deepEqual((await (await page.request.get(url)).json()).branchOverrides, {});
   } finally {
     await browser.close();
     await ui.close();

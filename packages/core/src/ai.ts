@@ -172,6 +172,7 @@ export async function execInvocation(inv: Invocation, cwd: string, log: (l: stri
 }
 
 const SCOPE = "Read only the files named here; never read node_modules, bower_components, vendor, dist, build or minified files, and do not explore the rest of the repo. Do not re-read a file you already read. Do not run shell commands.";
+const KEEP_RUNTIME = "Preserve any existing build.nodeVersion and branchOverrides in .chipchop/config.yaml. Those settings are maintained by the user.";
 
 /** Con el escáner de código ya hecho, la IA solo completa lo que el código estático no ve. */
 const SCANNED_PROMPTS: Record<StageName, string> = {
@@ -179,7 +180,7 @@ const SCANNED_PROMPTS: Record<StageName, string> = {
 and .chipchop/states.yaml already has one page per route. Read the guide for this app's framework in .chipchop/ai/guides/ (SKILL.md only if something is unclear).
 Your job is only what a static scan cannot see: add the modals, drawers and tabs (kind modal|drawer|tab, with opensFrom and via), improve titles, add ready/mask where a page needs it,
 and fix .chipchop/config.yaml (build/serve/node) from package.json. Items in "unresolved" are the only routes you may have to find yourself.
-Keep existing state ids. ${SCOPE} Stop as soon as the catalog validates.
+Keep existing state ids. ${KEEP_RUNTIME} ${SCOPE} Stop as soon as the catalog validates.
 {{extra}}`,
   flows: `Deterministic flows already exist (one goto + capture per page). Read .chipchop/ai/guides/states-and-flows.md, .chipchop/states.yaml and .chipchop/ai/scan.json.
 Write .chipchop/flows/<id>.flow.yaml ONLY for journeys that need interaction (open a modal, fill a form, switch a tab), using only state ids that exist.
@@ -188,7 +189,7 @@ Do not duplicate the existing flows. ${SCOPE} {{extra}}`,
 Read the files in "networkFiles" to resolve dynamic URLs, identify login/data requests and infer the response shape. Create mocks for calls you can substantiate in code and attach them to the states or flows that need them.
 If "networkFiles" is empty and this stage was requested, inspect the route files and their directly referenced client or service modules, as well as requests listed in the latest capture manifests if present. A login form alone does not establish an API endpoint. Do not invent endpoints. ${SCOPE} {{extra}}`,
   repair: `chip-chop validate reported these problems in .chipchop/. Fix the files, not the schemas. Edit only the files named in the problems and do not re-read the rest of the catalog.
-If a problem cannot be fixed, say which and stop. Problems:
+${KEEP_RUNTIME} If a problem cannot be fixed, say which and stop. Problems:
 {{problems}}
 {{extra}}`,
 };
@@ -197,7 +198,7 @@ If a problem cannot be fixed, say which and stop. Problems:
 const DEFAULT_PROMPTS: Record<StageName, string> = {
   discover: `Read .chipchop/ai/SKILL.md and the guide for this app's framework in .chipchop/ai/guides/.
 Then read the source code and write .chipchop/config.yaml (fix build/serve/node settings) and .chipchop/states.yaml
-with every capturable state (pages, modals, drawers, tabs). Keep existing state ids. ${SCOPE} Stop as soon as the catalog validates.
+with every capturable state (pages, modals, drawers, tabs). Keep existing state ids. ${KEEP_RUNTIME} ${SCOPE} Stop as soon as the catalog validates.
 {{extra}}`,
   flows: `Read .chipchop/ai/guides/states-and-flows.md and .chipchop/states.yaml.
 Write one .chipchop/flows/<id>.flow.yaml per user journey, using only state ids that exist. {{extra}}`,
@@ -422,7 +423,7 @@ export async function runAi(opts: AiRunOptions): Promise<{ ok: boolean; issues: 
     opts.signal?.throwIfAborted();
     if (r.code !== 0) {
       const stderr = r.stderr.trim().split(/\r?\n/).find((line) => /(?:^|\s)error\b/i.test(line)) ?? r.stderr.trim();
-      const detail = r.providerError || stderr.slice(0, 500) || (provider.type === "copilot" ? "Copilot no indicó el motivo. En IA, usa «Probar esta etapa» para comprobar la sesión y el modelo." : "");
+      const detail = r.providerError || stderr.slice(0, 500) || (provider.type === "copilot" ? "Copilot no indicó el motivo. En IA, usa «Probar» en la etapa para comprobar la sesión y el modelo." : "");
       throw new Error(`${stage} stage failed (exit ${r.code})${detail ? `: ${detail}` : ""}`);
     }
     // Con exit 0 pero error informado (API caída, límite alcanzado) no se sigue pagando etapas.

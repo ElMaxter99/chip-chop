@@ -36,7 +36,15 @@ powershell -ExecutionPolicy Bypass -File .\chip-chop-<version>-windows\install.p
 Open a new terminal afterwards. Linux and Windows are the validated platforms.
 
 **macOS (untested):** a `chip-chop-<version>-macos.tar.gz` bundle is published too (`tar xzf … && ./chip-chop-*-macos/install.sh`, then add `~/.local/bin` to `~/.zshrc`'s PATH). Nobody has run chip-chop on a real Mac yet; CI only checks that it installs and starts on a macOS runner (informational, it never blocks a release). Expect to find rough edges and report them.
-`build.nodeVersion` (running a legacy build under another Node) only works on Linux through nvm; on Windows start chip-chop under that Node version instead.
+Set `build.nodeVersion` to select the Node version for a legacy build. Without that setting, Chip Chop reads each branch's `.nvmrc` in the build directory or project root. On macOS and Linux, Chip Chop can select an installed version from nvm. On Windows, activate the requested version before launching Chip Chop. If the desktop environment omits npm from its PATH, Chip Chop also checks the normal installation paths.
+
+After confirming the initial project configuration, open **Proyecto → Configuración de ejecución**.
+Choose **Todo el proyecto** for defaults or select a specific Git ref to customize Node, the build directory,
+the install and build commands, or the capture server. An unchecked branch section inherits the defaults.
+These settings are stored in `.chipchop/config.yaml`; the `branchOverrides` keys match the selected refs exactly.
+Build overrides inherit individual fields and a server override supplies its own full `serve` section.
+
+![Execution settings for a specific Git branch](screenshots/ui-ejecucion.png)
 
 (The plain `chip-chop-<version>.tgz` is also attached: `npm install -g ./chip-chop-<version>.tgz` and `npx playwright install chromium`.)
 
@@ -59,8 +67,9 @@ chip-chop ai test claude --model haiku --authorize   # confirms the CLI answers
 chip-chop ai run --authorize             # discover -> flows -> mocks, then validate and repair
 ```
 
-Or do the same from the browser with `chip-chop ui` (tab *AI* to choose provider and model per stage,
+Or do the same from the browser with `chip-chop ui` (tab *IA* to choose the provider and model per stage,
 tab *Run* to start it). Review what the AI wrote: states, flows and mocks are plain YAML/JSON.
+The *IA* tab shows the saved choices while it checks the installed tools. Use *Actualizar modelos* to check again or *Probar* to send a small request with the current selection.
 
 Things to check by hand in `.chipchop/config.yaml` for an old AngularJS app: the build and serve commands,
 the Node version the build needs (`build.nodeVersion`), and the external image hosts.

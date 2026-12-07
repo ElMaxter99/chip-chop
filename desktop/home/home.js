@@ -109,7 +109,7 @@
   function aiDetectionStatus() {
     return aiFailed
       ? '<p role="status">No se pudo completar la comprobación de IA. <button class="btn" id="retryAi">Reintentar</button></p>'
-      : '<div role="status"><b><span class="spin"></span>Comprobando herramientas de IA…</b><div class="small mut">Buscamos Claude Code, GitHub Copilot y OpenAI Codex y consultamos sus versiones y modelos disponibles. Puedes seguir usando Chip Chop.</div></div>';
+      : '<div class="view-loading" role="status"><span class="chop-loading" aria-hidden="true"></span><div><b>Comprobando proveedores y modelos…</b><div class="small mut">Consultamos las herramientas instaladas. Puedes seguir usando Inicio.</div></div></div>';
   }
   function bindAiRetry(renderPanel) {
     if ($("retryAi")) $("retryAi").onclick = function () {
@@ -240,11 +240,16 @@
       '<div class="card">' + (list ? '<div class="project-list" role="list" aria-label="Proyectos">' + list + "</div>" : steps()) +
       '<div class="row" style="margin-top:16px"><button class="btn p" id="add"' + (blocked ? " disabled" : "") + ">Añadir proyecto…</button>" + (blocked ? '<span class="small mut">Disponible cuando termine la descarga del navegador.</span>' : "") + "</div></div>";
     $("add").onclick = function () { api.invoke("home:addProject").catch(fail); };
-    document.querySelectorAll("[data-open]").forEach(function (b) { b.onclick = function () { b.disabled = true; api.invoke("home:openProject", S.projects[+b.dataset.open].path).catch(function (e) { b.disabled = false; fail(e); }); }; });
-    document.querySelectorAll("[data-reports]").forEach(function (b) { b.onclick = function () { b.disabled = true; api.invoke("home:openReports", S.projects[+b.dataset.reports].path).catch(function (e) { b.disabled = false; fail(e); }); }; });
-    document.querySelectorAll("[data-init]").forEach(function (b) { b.onclick = function () {
-      var p = S.projects[+b.dataset.init]; b.disabled = true;
-      api.invoke("home:openProject", p.path).catch(function (e) { b.disabled = false; fail(e); });
+    document.querySelectorAll("[data-open],[data-init],[data-reports]").forEach(function (b) { b.onclick = function () {
+      var reports = b.dataset.reports !== undefined;
+      var p = S.projects[+(b.dataset.open ?? b.dataset.init ?? b.dataset.reports)];
+      var original = b.textContent;
+      b.disabled = true;
+      b.innerHTML = '<span class="spin" aria-hidden="true"></span>' + (reports ? "Abriendo informes…" : "Abriendo proyecto…");
+      b.setAttribute("aria-label", b.textContent + " " + p.name);
+      api.invoke(reports ? "home:openReports" : "home:openProject", p.path).catch(fail).finally(function () {
+        b.disabled = false; b.textContent = original; b.setAttribute("aria-label", original + " " + p.name);
+      });
     }; });
     document.querySelectorAll("[data-rm]").forEach(function (b) { b.onclick = function () { api.invoke("home:removeProject", S.projects[+b.dataset.rm].path).then(load); }; });
     pollTasks();
@@ -266,7 +271,7 @@
       save: function (stages) { return api.invoke("home:saveAi", stages).then(function () { S.ai.stages = stages; S.ai.problems = ChipAi.problems(stages, S.ai.info || {}); if (onAiSaved) onAiSaved(); }); }
     };
     host.innerHTML = ChipAi.rows(opts);
-    ChipAi.bind(host, opts);
+    return ChipAi.bind(host, opts);
   }
   var onAiSaved = null;
   function renderAi() {
@@ -278,10 +283,19 @@
     var info = S.ai.info || {};
     $("ia").innerHTML = '<div data-home-warnings>' + warnings() + '</div><div><h1>Inteligencia artificial</h1><p class="sub">Chip Chop no trae IA propia: usa la herramienta de línea de comandos que ya tengas (Claude Code, GitHub Copilot u OpenAI Codex) para leer el código de tu app y escribir su catálogo de estados. Estos valores son los de partida para todos los proyectos; cada proyecto puede cambiarlos en su pestaña IA. Lo que cambies se guarda solo.</p></div>' +
       '<div class="card"><h2>Herramientas detectadas</h2><div id="aiTools">' + (S.ai.info ? toolsHtml(info) : aiDetectionStatus()) + '</div></div>' +
-      '<div class="card"><h2>Qué herramienta y modelo usa cada etapa</h2><div id="aiEd"></div>' +
-      '<p class="small mut" style="margin-bottom:0">Se guarda en <code>' + esc(S.ai.globalPath) + "</code>. Sobre el consumo: Chip Chop no lo mide; lo contabiliza tu proveedor (Claude, Copilot u OpenAI) en su propia cuenta.</p></div>";
+      '<div class="row"><h2 class="grow">Modelos por etapa</h2>' + (S.ai.info ? '<button class="btn" id="homeRefreshModels">Actualizar modelos</button>' : '') + '</div><div id="aiEd"></div>' +
+      '<p class="small mut" style="margin:0">Configuración global en <code>' + esc(S.ai.globalPath) + "</code>.</p>";
     onAiSaved = null;
-    if (S.ai.info) mountAiEditor($("aiEd"), $("aiTools"));
+    if (S.ai.info) {
+      var editor = mountAiEditor($("aiEd"), $("aiTools")), button = $("homeRefreshModels");
+      if (editor) button.onclick = function () {
+        button.disabled = true; $("aiTools").innerHTML = aiDetectionStatus();
+        editor.rescan().catch(function (e) {
+          $("aiTools").innerHTML = toolsHtml(S.ai.info);
+          notify(e, "No se pudo actualizar la lista de modelos");
+        }).finally(function () { button.disabled = false; });
+      };
+    }
     else bindAiRetry(renderAi);
   }
 

@@ -41,6 +41,20 @@
         "timeoutMs": { "type": "integer", "minimum": 1000, "default": 120000 }
       }
     },
+    "branchOverrides": {
+      "description": "Build and serve overrides by exact Git ref. Build fields inherit individually. A serve override replaces the entire serve section.",
+      "type": "object",
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "build": { "$ref": "#/properties/build" },
+          "serve": { "$ref": "#/properties/serve" }
+        }
+      }
+    },
     "viewports": {
       "type": "array",
       "minItems": 1,

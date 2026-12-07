@@ -44,9 +44,9 @@ export function extraDirs(): string[] {
   } else {
     dirs.push("/usr/local/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin", "/usr/bin");
     // nvm/fnm: una carpeta por versión de Node
-    for (const root of [join(h, ".nvm", "versions", "node"), join(h, ".local", "share", "fnm", "node-versions")]) {
+    for (const root of [join(env.NVM_DIR || join(h, ".nvm"), "versions", "node"), join(env.FNM_DIR || join(h, ".local", "share", "fnm"), "node-versions")]) {
       try {
-        for (const v of readdirSync(root).sort().reverse()) dirs.push(join(root, v, "bin"), join(root, v, "installation", "bin"));
+        for (const v of readdirSync(root).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))) dirs.push(join(root, v, "bin"), join(root, v, "installation", "bin"));
       } catch {
         /* sin nvm/fnm */
       }

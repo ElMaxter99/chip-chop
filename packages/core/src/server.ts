@@ -1,13 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve, sep } from "node:path";
 import { loadAiConfig, planAi, runAi, testProvider } from "./ai.js";
 import { summarizeUsage } from "./aiUsage.js";
-import { hasCatalog, loadCatalog } from "./catalog.js";
+import { findFirst, hasCatalog, loadCatalog } from "./catalog.js";
 import { failureReasons, reportDir } from "./compare.js";
 import { currentVersion } from "./updater.js";
-import type { Report } from "./types.js";
+import type { Config, Report } from "./types.js";
 import { doctor } from "./doctor.js";
 import { aiInfo, aiProblems } from "./aiInfo.js";
 import { exists, writeText } from "./fsutil.js";
@@ -17,8 +17,8 @@ import { runCapture, runCompare, validateCaptures } from "./pipeline.js";
 import { listRefs, readConfigOnly } from "./runner.js";
 import { chipDir, globalDir, uiDir } from "./paths.js";
 import type { StageName } from "./types.js";
-import { formatIssues, validateCatalogDir } from "./validate.js";
-import { stringify } from "yaml";
+import { formatIssues, validateAgainst, validateCatalogDir } from "./validate.js";
+import { parseDocument, stringify } from "yaml";
 import { checkForUpdate, getChannel, installUpdate, normalizeChannel, setChannel } from "./updater.js";
 
 interface BranchPair { base: string; head: string }
@@ -124,7 +124,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
   const startValidation = (pair: BranchPair) => start("validate", (log, signal) => validateCaptures(appDir, [pair.base, pair.head], log, signal), pair);
   const executionRecipe = () => {
     const config = readConfigOnly(appDir);
-    return JSON.stringify([config?.build, config?.serve]);
+    return JSON.stringify([config?.build, config?.serve, config?.branchOverrides]);
   };
   const authorized = (input: Record<string, unknown>, res: ServerResponse) => {
     if (input.authorizeExecution === true) return true;
@@ -194,6 +194,47 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
           rmSync(pending, { force: true });
         }
         return void send(res, 200, { ok: true });
+      }
+      if (u.pathname === "/api/project/runtime" && (req.method === "GET" || req.method === "PUT")) {
+        const change = req.method === "PUT" ? await body(req) : null;
+        if (change && current?.status === "running") return void send(res, 409, { error: "Espera a que termine la tarea en curso para cambiar la configuración de ejecución." });
+        const file = findFirst(chipDir(appDir), "config");
+        if (!file) return void send(res, 404, { error: "Confirma primero la configuración inicial del proyecto." });
+        const contents = readFileSync(file, "utf8");
+        const yaml = file.endsWith(".json") ? null : parseDocument(contents);
+        if (yaml?.errors.length) return void send(res, 400, { error: "Corrige el YAML de configuración antes de editarlo." });
+        const config = (yaml ? yaml.toJS() : JSON.parse(contents)) as Config;
+        if (change) {
+          const { ref, build, serve } = change;
+          if (ref !== undefined && (typeof ref !== "string" || !ref.trim() || ref.trim() !== ref)) {
+            return void send(res, 400, { error: "Selecciona una referencia Git válida." });
+          }
+          if (typeof ref === "string") {
+            const overrides = Object.fromEntries(Object.entries(config.branchOverrides ?? {}).filter(([key]) => key !== ref));
+            const override = { ...(build !== null && build !== undefined && { build }), ...(serve !== null && serve !== undefined && { serve }) };
+            const all = Object.keys(override).length ? { ...overrides, [ref]: override } : overrides;
+            if (Object.keys(all).length) config.branchOverrides = all as NonNullable<Config["branchOverrides"]>;
+            else delete config.branchOverrides;
+            if (!config.branchOverrides) yaml?.delete("branchOverrides");
+            else if (Object.hasOwn(config.branchOverrides, ref)) yaml?.setIn(["branchOverrides", ref], override);
+            else yaml?.deleteIn(["branchOverrides", ref]);
+          } else {
+            config.build = build as NonNullable<Config["build"]>;
+            config.serve = serve as Config["serve"];
+            yaml?.set("build", config.build);
+            yaml?.set("serve", config.serve);
+          }
+          const issues = validateAgainst("config", config);
+          if (issues.length) return void send(res, 400, { error: "Configuración no válida. " + issues.join(" · ") });
+          const pending = file + "." + randomBytes(8).toString("hex");
+          try {
+            writeFileSync(pending, yaml ? yaml.toString() : JSON.stringify(config, null, 2) + "\n", { mode: statSync(file).mode & 0o777, flag: "wx" });
+            renameSync(pending, file);
+          } finally {
+            rmSync(pending, { force: true });
+          }
+        }
+        return void send(res, 200, { build: config.build ?? {}, serve: config.serve, branchOverrides: config.branchOverrides ?? {} });
       }
       if (u.pathname === "/api/reports" && req.method === "GET") {
         const list = (exists(reportsRoot) ? readdirSync(reportsRoot) : [])
