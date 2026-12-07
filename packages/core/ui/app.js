@@ -85,7 +85,7 @@
   }
   function show(tab) {
     document.querySelectorAll("[data-tab]").forEach(function (b) {
-      var active = b.dataset.tab === tab;
+      var active = b.dataset.tab === tab || (b.dataset.tab === "configuracion" && ["proyecto", "ia", "comparar"].includes(tab));
       b.classList.toggle("on", active);
       if (active) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
@@ -94,6 +94,7 @@
     if (tab === "ia") renderIa();
     if (tab === "informes") renderReports();
     if (tab === "actualizar") renderUpdate();
+    if (tab === "espacios") workspacePanel.refresh();
   }
   document.querySelectorAll("[data-tab]").forEach(function (b) { b.addEventListener("click", function () { show(b.dataset.tab); }); });
 
@@ -223,14 +224,14 @@
     });
   }
   function initializationStep(p) {
-    if (p.hasCatalog) return step(1, "Configuración inicial", "Catálogo y guías guardados en .chipchop.", badge("Hecho", "ok"), "");
     var d = p.detection || { framework: "other", name: "Configuración general" };
-    var description = d.evidence ? "<b>" + esc(d.name) + "</b> detectado · " + esc(d.evidence) : "Usaremos la configuración general.";
-    if (d.evidence && d.framework === "other") description += " · Se usará la guía general.";
+    var description = d.evidence ? esc(d.name) + " detectado · " + esc(d.evidence) : "Configuración general.";
     var options = [["angularjs", "AngularJS"], ["angular", "Angular"], ["react", "React"], ["other", "Configuración general"]];
-    var choices = options.map(function (f) { return '<option value="' + f[0] + '"' + (f[0] === d.framework ? " selected" : "") + ">" + f[1] + "</option>"; }).join("");
-    return step(1, "Configuración inicial", description + '<div>Se creará .chipchop con la configuración de partida.</div>', badge("Por confirmar"),
-      '<button class="btn p" id="init">Confirmar configuración</button><details class="init-framework"><summary>Cambiar framework</summary><label class="f">Framework<select id="fw">' + choices + '</select></label></details>');
+    var choices = options.map(function (f) { return '<option value="' + f[0] + '"' + (f[0] === (p.framework || d.framework) ? " selected" : "") + ">" + esc(f[1]) + "</option>"; }).join("");
+    return '<div class="card"><h2>Configuración inicial</h2><p class="mut">' + description + '</p>' +
+      (p.hasCatalog ? '<p class="small">Catálogo y guías guardados en .chipchop.</p>' : '') +
+      '<div class="row ws-settings-row"><label class="f">Framework<select id="fw">' + choices + '</select></label><button class="btn" id="init">' +
+      (p.hasCatalog ? "Guardar framework" : "Confirmar configuración") + '</button><span class="small mut" role="status" id="frameworkStatus"></span></div></div>';
   }
   function runtimeEditor() {
     var panel = document.createElement("details");
@@ -372,20 +373,24 @@
     $("app").textContent = p.projectName;
     $("app").parentElement.title = p.appDir;
     var summary = generationSummary();
-    var s1 = initializationStep(p);
     var s2 = step(2, "Generar con IA", '<span id="generation-description">' + esc(summary.label) + '</span> lee el código y escribe estados, flujos y mocks.', '<span id="generation-status">' + summary.status + '</span>', '<button class="btn p" id="gen"' + (p.hasCatalog ? "" : " disabled") + ">" + (summary.generated ? "Volver a generar" : "Generar con IA") + "</button>" + (summary.generated && !k.mocks ? '<button class="btn" id="review-mocks">Revisar mocks</button>' : ""));
     var s3 = step(3, "Validar capturas", "Detecta cómo arrancar cada rama y comprueba las capturas en el navegador.", '<span id="valst"></span>', '<button class="btn" id="val">' + (p.hasCatalog ? "Validar" : "Preparar y validar") + "</button>");
     c.innerHTML = '<div><h1>Preparar la app</h1><p class="sub">Elige las ramas del informe, prepara el catálogo y comprueba sus capturas.</p></div>' +
-      '<div class="card"><h2>Ramas del informe</h2><div class="row">' + branchCombo("project-base", "base", "Rama base") + branchCombo("project-head", "head", "Rama a comparar") + '</div></div>' + s1 + (p.hasCatalog ? '<div id="runtimeSlot"></div>' : '') + s2 + s3 +
-      '<div id="genPlan" class="small mut" style="margin:4px 0 10px" aria-live="polite">Preparando el plan de generación…</div><div id="genRun" hidden></div><div id="validation-run" hidden></div><div id="validation-result" hidden></div><div class="card"><h2>Entorno</h2><div id="env">' + loading("Comprobando el entorno…", "Buscamos los programas que usa el proyecto.") + '</div></div>';
+      '<div class="card"><h2>Ramas del informe</h2><div class="row">' + branchCombo("project-base", "base", "Rama base") + branchCombo("project-head", "head", "Rama a comparar") + '</div></div>' + s2 + s3 +
+      '<div id="genPlan" class="small mut" style="margin:4px 0 10px" aria-live="polite">Preparando el plan de generación…</div><div id="genRun" hidden></div><div id="validation-run" hidden></div><div id="validation-result" hidden></div>';
+    $("projectSettings").innerHTML = '<div><h1>Configuración del proyecto</h1><p class="sub">Ajustes generales para los espacios de trabajo.</p></div>' +
+      initializationStep(p) + (p.hasCatalog ? '<div id="runtimeSlot"></div>' : '') +
+      '<div class="card"><h2>Entorno</h2><div id="env">' + loading("Comprobando el entorno…", "Buscamos los programas que usa el proyecto.") + '</div></div>';
     if ($("runtimeSlot")) $("runtimeSlot").replaceWith(runtime || runtimeEditor());
     bindBranchCombos(c);
     renderValidation();
     if ($("init")) $("init").onclick = function () {
       var button = this;
-      button.textContent = "Creando configuración…";
       busy(button, function () {
-        return api("/api/init", "POST", { framework: $("fw").value }).then(load).finally(function () { button.textContent = "Confirmar configuración"; });
+        var saving = p.hasCatalog, framework = $("fw").value;
+        $("frameworkStatus").textContent = "Guardando…";
+        return api(saving ? "/api/project/runtime" : "/api/init", saving ? "PUT" : "POST", { framework: framework })
+          .then(load).then(function () { $("frameworkStatus").textContent = "Configuración guardada."; });
       });
     };
     loadPlan($("genPlan"));
@@ -671,7 +676,8 @@
         if (s.removed) bs.push(badge(s.removed + " eliminados"));
         if (s.failed) bs.push(badge(s.failed + " fallidos", "er"));
         bs.push(badge(s.identical + " idénticos", "ok"));
-        return '<div class="card"><div class="row"><div class="grow"><b style="font-size:16px">' + esc(r.base) + " → " + esc(r.head) + '</b><div class="mut small">' + esc(new Date(r.generatedAt).toLocaleString()) + " · " + (r.mode === "restyle" ? "Restyle" : "Auditar flujos") + '</div></div><div class="row" style="gap:6px">' + bs.join("") + '</div><a class="btn" style="display:inline-flex;align-items:center;text-decoration:none" href="/reports/' + encodeURIComponent(r.dir) + '/report.html" target="_blank" rel="noopener">Abrir</a></div></div>';
+        var commits = r.baseCommit && r.headCommit ? " · " + esc(r.baseCommit.slice(0, 7)) + " → " + esc(r.headCommit.slice(0, 7)) : "";
+        return '<div class="card"><div class="row"><div class="grow"><b style="font-size:16px">' + esc(r.base) + " → " + esc(r.head) + '</b><div class="mut small">' + esc(new Date(r.generatedAt).toLocaleString()) + " · " + (r.mode === "restyle" ? "Restyle" : "Auditar flujos") + commits + '</div></div><div class="row" style="gap:6px">' + bs.join("") + '</div><a class="btn" style="display:inline-flex;align-items:center;text-decoration:none" href="/reports/' + encodeURIComponent(r.dir) + '/report.html" target="_blank" rel="noopener">Abrir</a></div></div>';
       }).join("") : '<div class="card mut">Aún no hay informes. Haz una comparación y aparecerá aquí.</div>';
       $("reportList").innerHTML = body;
     }, function (error) { viewError($("reportList"), "No se pudieron cargar los informes", error, renderReports); })
@@ -699,6 +705,17 @@
     }
   }
 
+  var workspacePanel = window.ChipWorkspaces($("espacios"), {
+    api: api, watch: watchJob, loading: loading, viewError: viewError, notify: notify, escape: esc, show: show,
+    project: function () { return project; },
+    branches: function () { return branchPair || {}; },
+    reloadProject: load,
+    authorize: function (space, regenerate) {
+      return authorizeExecution((regenerate ? "La IA revisará estados, flujos y mocks. " : "Si falta el catálogo, Chip Chop lo preparará con la IA. ") + buildNotice, space);
+    }
+  });
+  window.addEventListener("focus", function () { if (!$("espacios").hidden) workspacePanel.refresh(); });
+
   // ---------- start ----------
   function load() {
     return api("/api/project").then(function (p) {
@@ -709,10 +726,10 @@
       return api("/api/ai").then(function (c) { ai = c; }, function () {});
     }).then(function () { renderProject(); renderCompare(); renderBanner(); attachTaskViews(); });
   }
-  ["proyecto", "comparar"].forEach(function (id) {
+  ["espacios", "proyecto", "comparar"].forEach(function (id) {
     $(id).innerHTML = '<div class="card">' + loading("Abriendo el proyecto…", "Leemos las ramas y la configuración guardada.") + "</div>";
   });
-  load().then(function () { (project.jobs || []).forEach(function (task) { restoreTask(task); }); return checkUpdate(); }).catch(function (e) { ["proyecto", "comparar"].forEach(function (id) {
+  load().then(function () { (project.jobs || []).forEach(function (task) { restoreTask(task); }); if (!$("espacios").hidden) workspacePanel.refresh(); return checkUpdate(); }).catch(function (e) { ["espacios", "proyecto", "comparar"].forEach(function (id) {
       $(id).innerHTML = '<div class="banner er" role="alert"><strong>No se pudo abrir el proyecto.</strong><span class="grow">' + esc(e.message) + "</span></div>";
     }); });
 })();

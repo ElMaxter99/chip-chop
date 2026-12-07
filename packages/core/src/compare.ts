@@ -19,6 +19,9 @@ export interface CompareOptions {
   appName: string;
   compare: ResolvedConfig["compare"];
   allowIncompatible?: boolean;
+  baseDir?: string;
+  headDir?: string;
+  outputDir?: string;
 }
 
 export function runDir(appDir: string, label: string): string {
@@ -38,8 +41,8 @@ function edgeKey(e: GraphEdge): string {
 }
 
 export function compareRuns(opts: CompareOptions): Report {
-  const baseDir = runDir(opts.appDir, opts.baseLabel);
-  const headDir = runDir(opts.appDir, opts.headLabel);
+  const baseDir = opts.baseDir ?? runDir(opts.appDir, opts.baseLabel);
+  const headDir = opts.headDir ?? runDir(opts.appDir, opts.headLabel);
   if (!existsSync(join(baseDir, "run.json"))) throw new Error(`no capture found for "${opts.baseLabel}" (expected ${baseDir}/run.json)`);
   if (!existsSync(join(headDir, "run.json"))) throw new Error(`no capture found for "${opts.headLabel}" (expected ${headDir}/run.json)`);
   const base = readStructured<RunInfo>(join(baseDir, "run.json"));
@@ -49,7 +52,7 @@ export function compareRuns(opts: CompareOptions): Report {
   if (compatibilityWarnings.length && !opts.allowIncompatible) {
     throw new Error(`Capturas incompatibles. ${compatibilityWarnings.join(" ")}`);
   }
-  const out = reportDir(opts.appDir, opts.baseLabel, opts.headLabel);
+  const out = opts.outputDir ?? reportDir(opts.appDir, opts.baseLabel, opts.headLabel);
   ensureDir(join(out, "images", "base"));
   ensureDir(join(out, "images", "head"));
   ensureDir(join(out, "diff"));

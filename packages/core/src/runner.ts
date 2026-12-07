@@ -17,6 +17,7 @@ import { angularJsEntry, chooseRuntimeEntry, entryLocation, projectRuntime } fro
 export interface Target {
   label: string;
   ref?: string;
+  commit?: string;
   url?: string;
 }
 
@@ -43,6 +44,9 @@ export interface PreparedTarget {
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+export function resolveCommit(appDir: string, ref: string): string {
+  return git(appDir, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]);
 }
 
 export function listRefs(appDir: string): { branches: string[]; tags: string[]; current?: string } {
@@ -227,7 +231,7 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
   // Windows may mix 8.3 short names (RUNNER~1) and long names; resolve both sides to the same form.
   const gitRoot = realpathSync.native(git(hostAppDir, ["rev-parse", "--show-toplevel"]));
   const rel = relative(gitRoot, realpathSync.native(hostAppDir));
-  const revision = git(hostAppDir, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]);
+  const revision = resolveCommit(hostAppDir, target.commit ?? ref);
   const commit = revision;
   const worktree = mkdtempSync(join(tmpdir(), "chip-chop-wt-"));
   log(`checking out ${ref} (${commit.slice(0, 7)})`);

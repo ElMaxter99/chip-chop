@@ -38,7 +38,7 @@ Open a new terminal afterwards. Linux and Windows are the validated platforms.
 **macOS (untested):** a `chip-chop-<version>-macos.tar.gz` bundle is published too (`tar xzf … && ./chip-chop-*-macos/install.sh`, then add `~/.local/bin` to `~/.zshrc`'s PATH). Nobody has run chip-chop on a real Mac yet; CI only checks that it installs and starts on a macOS runner (informational, it never blocks a release). Expect to find rough edges and report them.
 Set `build.nodeVersion` to select the Node version for a legacy build. Without that setting, Chip Chop reads each branch's `.nvmrc` in the build directory or project root. On macOS and Linux, Chip Chop can select an installed version from nvm. On Windows, activate the requested version before launching Chip Chop. If the desktop environment omits npm from its PATH, Chip Chop also checks the normal installation paths.
 
-After confirming the initial project configuration, open **Proyecto → Configuración de ejecución**.
+After confirming the initial project configuration, open **Configuración → Configuración de ejecución**.
 Choose **Todo el proyecto** for defaults or select a specific Git ref to customize Node, the build directory,
 the install and build commands, or the capture server. An unchecked branch section inherits the defaults.
 These settings are stored in `.chipchop/config.yaml`; the `branchOverrides` keys match the selected refs exactly.
@@ -46,9 +46,12 @@ Build overrides inherit individual fields and a server override supplies its own
 
 ![Execution settings for a specific Git branch](screenshots/ui-ejecucion.png)
 
-For a new project, select the two refs and use **Preparar y validar**. One approval lets Chip Chop create
-the catalog, install dependencies, and validate both branches. An existing catalog can be reused with
-**Validar**. Automatic execution inspects the checkout for each ref separately and uses its declared npm
+Open **Espacios de trabajo → Nuevo espacio** to name a comparison and choose its two refs.
+The workspace shows what is ready and what will run next. **Preparar y generar informe** creates the shared
+project catalog if needed, runs both branches, and saves an HTML report. If a branch moves, **Actualizar y continuar**
+can keep the other branch's compatible captures. Each report stays in the space's history with both commit IDs.
+Existing projects can access their traditional controls from **Configuración → Preparación avanzada**.
+Automatic execution inspects the checkout for each ref separately and uses its declared npm
 scripts or local Gulp task. If the build leaves several plausible entry pages, the configured AI provider
 may receive the names of those pages and bounded excerpts of the build configuration. The provider can
 pick an existing page, and Chip Chop checks that the server responds before starting Chromium.
@@ -115,9 +118,8 @@ The comparison checks the recorded browser, system, capture settings, inventory 
 ## The local app
 
 `chip-chop ui` opens the app in your browser (it only listens on 127.0.0.1 and needs the link it prints).
-Tabs: **Proyecto** (create `.chipchop`, generate with AI, validate, environment check), **IA** (provider and
-model per stage, with a *Probar* button), **Comparar** (pick two branches, live log, result, open report),
-**Informes** and **Actualizar** (version button, top right). The interface is in Spanish for now.
+Tabs: **Espacios de trabajo** (guided comparison), **Informes** (all saved reports), and **Configuración**
+(framework, runtime, AI and manual comparison). Use the version button for **Actualizar**.
 
 ## 3. Compare
 

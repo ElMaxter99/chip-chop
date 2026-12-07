@@ -7,16 +7,18 @@
 <strong class="brand">chip-chop</strong>
 <span class="active-project"><span class="folder-icon" aria-hidden="true"></span><span id="app"></span></span>
 <nav aria-label="Secciones" id="tabs">
-<button data-tab="proyecto" class="on">Proyecto</button><button data-tab="ia">IA</button><button data-tab="comparar">Comparar</button><button data-tab="informes">Informes</button>
+<button data-tab="espacios" class="on">Espacios de trabajo</button><button data-tab="informes">Informes</button><button data-tab="configuracion">Configuración</button>
 </nav>
 <button id="ver" class="ver" data-tab="actualizar">v…</button>
 </div></header>
 <main>
 <div id="banner" hidden></div>
-<section id="proyecto" class="tab"></section>
+<section id="espacios" class="tab"></section>
+<section id="configuracion" class="tab" hidden><div id="projectSettings"></div><div class="row"><button class="btn" data-tab="ia">IA</button><button class="btn" data-tab="proyecto">Preparación avanzada</button><button class="btn" data-tab="comparar">Comparación manual</button></div></section>
+<section id="proyecto" class="tab" hidden></section>
 <section id="ia" class="tab" hidden></section>
 <section id="comparar" class="tab" hidden></section>
 <section id="informes" class="tab" hidden></section>
 <section id="actualizar" class="tab" hidden></section>
 </main>
-<script src="ai-editor.js"></script><script src="update-modal.js"></script><script src="run-modal.js"></script><script src="app.js"></script></body></html>
+<script src="ai-editor.js"></script><script src="update-modal.js"></script><script src="run-modal.js"></script><script src="workspaces.js"></script><script src="app.js"></script></body></html>

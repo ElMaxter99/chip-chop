@@ -16,6 +16,7 @@ import { detectFramework } from "./framework.js";
 import { runCapture, runCompare, validateCaptures } from "./pipeline.js";
 import { listRefs, readConfigOnly } from "./runner.js";
 import { automaticRuntime } from "./runtime.js";
+import { Workspaces, WorkspaceReferenceError } from "./workspaces.js";
 import { chipDir, globalDir, uiDir } from "./paths.js";
 import type { StageName } from "./types.js";
 import { formatIssues, validateAgainst, validateCatalogDir } from "./validate.js";
@@ -33,17 +34,18 @@ interface Job {
   startedAt: number;
   finishedAt?: number;
   pair?: BranchPair;
+  workspaceId?: string;
   lines: string[];
   listeners: Set<ServerResponse>;
   result?: unknown;
 }
 
 function jobSummary(job: Job) {
-  const { id, title, status, startedAt, finishedAt, pair } = job;
+  const { id, title, status, startedAt, finishedAt, pair, workspaceId } = job;
   const unsuccessful = status === "done" && (title === "ai" || title === "validate")
     && (job.result as { ok?: boolean } | undefined)?.ok === false;
   return { id, title, status: unsuccessful ? "failed" as const : status, cancelling: status === "running" && !!job.controller?.signal.aborted,
-    canCancel: status === "running" && !!job.controller, startedAt, finishedAt, pair, lastLine: job.lines.at(-1) };
+    canCancel: status === "running" && !!job.controller, startedAt, finishedAt, pair, workspaceId, lastLine: job.lines.at(-1) };
 }
 
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".json": "application/json", ".md": "text/markdown; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
@@ -69,6 +71,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
   const projectPath = exists(appDir) ? realpathSync.native(appDir) : resolve(appDir);
   const projectKey = createHash("sha256").update(projectPath).digest("hex");
   const selectionDir = join(globalDir(), "project-branches", projectKey);
+  const workspaces = new Workspaces(appDir, join(selectionDir, "workspaces"));
   const readBranch = (side: "base" | "head"): string | undefined => {
     const file = join(selectionDir, side);
     return exists(file) ? readFileSync(file, "utf8") : undefined;
@@ -143,7 +146,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
       const cookieOk = (req.headers.cookie ?? "").split(/;\s*/).includes(`cc=${token}`);
       const authed = u.searchParams.get("token") === token || req.headers["x-chipchop-token"] === token || cookieOk;
 
-      if (req.method === "GET" && (u.pathname === "/" || /^\/(app\.js|ai-editor\.js|update-modal\.js|run-modal\.js|icons\/[\w.-]+|style\.css|favicon\.svg|index\.html|fonts\/[\w.-]+)$/.test(u.pathname))) {
+      if (req.method === "GET" && (u.pathname === "/" || /^\/(app\.js|workspaces\.js|ai-editor\.js|update-modal\.js|run-modal\.js|icons\/[\w.-]+|style\.css|favicon\.svg|index\.html|fonts\/[\w.-]+)$/.test(u.pathname))) {
         const rel = u.pathname === "/" ? "index.html" : u.pathname.slice(1);
         const f = resolve(uiDir, rel);
         if (!f.startsWith(uiDir + sep) || !exists(f)) return void send(res, 404, { error: "not found" });
@@ -178,8 +181,9 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
         })();
         const branchPair = { base: readBranch("base"), head: readBranch("head") };
         const initialized = hasCatalog(appDir);
-        const detection = initialized ? undefined : detectFramework(appDir);
-        return void send(res, 200, { appDir, projectName, version: currentVersion(), hasCatalog: initialized, detection, counts, refs, reports, branchPair, jobs: [...recent.values()].map(jobSummary) });
+        const detection = detectFramework(appDir);
+        const framework = (() => { try { return readConfigOnly(appDir)?.framework; } catch { return undefined; } })();
+        return void send(res, 200, { appDir, projectName, version: currentVersion(), hasCatalog: initialized, detection, framework, counts, refs, reports, branchPair, jobs: [...recent.values()].map(jobSummary) });
       }
       if (u.pathname === "/api/project/branches" && req.method === "PUT") {
         const { side, ref } = await body(req);
@@ -195,6 +199,33 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
           rmSync(pending, { force: true });
         }
         return void send(res, 200, { ok: true });
+      }
+      if (u.pathname === "/api/workspaces" && req.method === "GET") {
+        return void send(res, 200, { items: workspaces.list(), tasks: [...jobs.values()].filter((job) => job.workspaceId).map(jobSummary) });
+      }
+      const workspaceRoute = /^\/api\/workspaces(?:\/([a-f0-9]{16}))?(\/run)?$/.exec(u.pathname);
+      if (workspaceRoute && req.method === "POST") {
+        const change = await body(req);
+        const id = workspaceRoute[1];
+        const existing = id ? workspaces.get(id) : undefined;
+        if (id && !existing) return void send(res, 404, { error: "No se encontró el espacio de trabajo." });
+        if (current?.status === "running") return void send(res, 409, { error: "Ya hay otra tarea en marcha. Espera a que termine." });
+        if (workspaceRoute[2] && existing) {
+          if (!authorized(change, res)) return;
+          const task = start("workspace", (log, signal) => workspaces.run(existing, log, signal, change.regenerate === true), { base: existing.base, head: existing.head });
+          task.workspaceId = existing.id;
+          return void send(res, 200, { job: task.id });
+        }
+        const { name, base, head, mode } = change;
+        if (typeof name !== "string" || !name.trim() || name.trim().length > 100 || typeof base !== "string" || typeof head !== "string" ||
+          !base.trim() || !head.trim() || base.trim().length > 256 || head.trim().length > 256 || (mode !== "restyle" && mode !== "flow-audit")) {
+          return void send(res, 400, { error: "Indica un nombre, dos ramas válidas y el modo de comparación." });
+        }
+        try { return void send(res, 200, workspaces.save({ name: name.trim(), base: base.trim(), head: head.trim(), mode }, existing)); }
+        catch (error) {
+          if (error instanceof WorkspaceReferenceError) return void send(res, 400, { error: error.message });
+          throw error;
+        }
       }
       if (u.pathname === "/api/project/runtime" && (req.method === "GET" || req.method === "PUT")) {
         const change = req.method === "PUT" ? await body(req) : null;
@@ -225,10 +256,19 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
               config.executionMode = executionMode;
               yaml?.set("executionMode", executionMode);
             }
-            config.build = build as NonNullable<Config["build"]>;
-            config.serve = serve as Config["serve"];
-            yaml?.set("build", config.build);
-            yaml?.set("serve", config.serve);
+            if (change.framework !== undefined) {
+              const { framework } = change;
+              if (framework !== "angularjs" && framework !== "angular" && framework !== "react" && framework !== "other") {
+                return void send(res, 400, { error: "Framework no válido." });
+              }
+              config.framework = framework;
+              yaml?.set("framework", framework);
+            } else {
+              config.build = build as NonNullable<Config["build"]>;
+              config.serve = serve as Config["serve"];
+              yaml?.set("build", config.build);
+              yaml?.set("serve", config.serve);
+            }
           }
           const issues = validateAgainst("config", config);
           if (issues.length) return void send(res, 400, { error: "Configuración no válida. " + issues.join(" · ") });
@@ -247,7 +287,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
           .map((d) => {
             try {
               const r = JSON.parse(readFileSync(join(reportsRoot, d, "report.json"), "utf8")) as Report;
-              return { dir: d, base: r.base.name, head: r.head.name, mode: r.mode, generatedAt: r.generatedAt, summary: r.summary, reasons: failureReasons(r) };
+              return { dir: d, base: r.base.name, head: r.head.name, baseCommit: r.base.commit, headCommit: r.head.commit, mode: r.mode, generatedAt: r.generatedAt, summary: r.summary, reasons: failureReasons(r) };
             } catch {
               return undefined;
             }

@@ -195,3 +195,42 @@ pre.log::-webkit-scrollbar-track{border-left:0;background:#E7D3A0;border-radius:
 
 .top-in>img{flex:none;box-sizing:content-box;padding:4px;background:var(--sf);border:2px solid var(--sf);border-radius:10px}
 .combo{min-width:240px}.combo .md-menu{min-width:300px}
+
+/* Project workspaces */
+main:has(#espacios:not([hidden])){max-width:1360px}
+body:has(#espacios:not([hidden])) .top-in{max-width:1360px}
+.ws-shell{display:grid;grid-template-columns:230px minmax(0,1fr);background:#f8efdf;border:1px solid #d2bea3;border-radius:12px;min-height:570px;overflow:hidden}
+.ws-sidebar{display:flex;flex-direction:column;align-items:stretch;gap:7px;padding:17px 12px;background:#f1e4ce;border-right:1px solid #ddc9aa;min-width:0}
+.ws-content{display:flex;flex-direction:column;gap:16px;min-width:0;padding:24px}
+.ws-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ws-sidebar .ws-heading{margin-bottom:6px;flex-wrap:nowrap}.ws-sidebar .btn{width:35px;height:34px;padding:0}
+.ws-nav-item{width:100%;border:1px solid transparent;border-radius:8px;display:grid;gap:2px;text-align:left;background:transparent;color:inherit;padding:8px 10px;font:inherit;overflow-wrap:anywhere;cursor:pointer}
+.ws-nav-item:hover{background:#fff1dc}.ws-nav-item[aria-current=true]{border-color:#d6a181;background:#fff3df;box-shadow:inset 3px 0 0 #af4a2d}
+.ws-nav-item small{color:var(--mu)}.ws-sidebar>.ws-text{align-self:flex-start;margin:5px 8px}
+.ws-text{border:0;background:transparent;color:#8f2f18;text-decoration:underline;text-underline-offset:3px;font:inherit;font-weight:700;cursor:pointer;padding:0;text-align:left}
+.ws-link{display:inline-flex;align-items:center;width:max-content;max-width:100%;text-decoration:none}
+.ws-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:15px}
+.ws-tile{overflow-wrap:anywhere}.ws-tile h2{margin:8px 0 2px}.ws-tile .ws-text{margin-top:12px}
+.ws-report{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.ws-crumb,.ws-branch .small{color:var(--mu);font-size:13px}
+.ws-heading h1{overflow-wrap:anywhere}
+.ws-branches{display:grid;grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr);align-items:center;gap:10px}
+.ws-branch{padding:10px 13px;border:1px solid #dfcdb4;border-radius:9px;background:var(--sf);overflow-wrap:anywhere}
+.ws-branch b{font-size:17px;margin-right:6px}
+.ws-arrow{text-align:center;color:#8b6441;font-size:19px}
+.ws-content code{display:inline-block;font-size:12px;background:#efe2cf;border-radius:4px;padding:1px 5px}
+.ws-drift{margin:0}.ws-drift p{margin:4px 0 0}
+.ws-guide{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(225px,.8fr);gap:15px;align-items:start}
+.ws-timeline{counter-reset:guide;list-style:none;padding:0;margin:0}
+.ws-timeline li{position:relative;padding:11px 0 11px 39px;border-bottom:1px solid #e6d6c1;counter-increment:guide}
+.ws-timeline li:last-child{border:0;padding-bottom:0}
+.ws-timeline li::before{content:counter(guide);display:grid;place-items:center;position:absolute;left:0;top:11px;border:1px solid #d4b68f;background:#f5e5ce;border-radius:7px;width:28px;height:28px;font-size:13px;font-weight:800}
+.ws-timeline h3{margin:0;font-size:16px}.ws-timeline p{margin:3px 0 7px;font-size:13px;color:var(--mu)}
+.ws-next{display:grid;gap:13px}.ws-next-card{background:#fff3d9}
+.ws-next-card ol{margin:6px 0 12px;padding-left:17px}.ws-next-card li{margin:5px 0}.ws-next-card .btn{width:100%;height:auto;min-height:44px;padding:7px 10px}.ws-next-card .ws-text{margin-top:14px}
+.ws-history>p{margin:0 0 12px}.ws-history details,.ws-failures{margin-top:12px}.ws-history details p{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.ws-dialog{width:min(510px,calc(100% - 24px));border:2px solid var(--ink);border-radius:11px;padding:22px;background:var(--sf);color:var(--ink);box-shadow:var(--sh)}.ws-dialog::backdrop{background:#302118ad}.ws-dialog .f{margin:12px 0}.ws-dialog .row{justify-content:flex-end;margin-top:12px}
+#projectSettings{display:grid;gap:16px}#projectSettings .step{margin:0}
+@media (max-width:960px){.ws-shell{grid-template-columns:180px minmax(0,1fr)}.ws-content{padding:17px}.ws-guide{grid-template-columns:1fr}}
+@media (max-width:650px){.ws-shell{display:block}.ws-sidebar{border-right:0;border-bottom:1px solid #ddc9aa}.ws-branches{grid-template-columns:1fr}.ws-arrow{display:none}.ws-content{padding:13px}.ws-heading .btn{max-width:100%;height:auto;min-height:42px;padding:6px 9px}}
+.ws-settings-row{align-items:flex-end;margin-top:12px}

@@ -30,6 +30,8 @@ mkdirSync(out, { recursive: true });
 
 // 1) Una comparación real: develop frente a la rama que añade un modal «Compartir».
 const app = makeRepo();
+const previousHome = process.env.CHIPCHOP_HOME;
+process.env.CHIPCHOP_HOME = join(app, ".documentation-home");
 console.log("comparando develop con feature…");
 const { dir: reportDir } = await runCompare({ appDir: app, base: { label: "develop", ref: "develop" }, head: { label: "feature", ref: "feature" }, mode: "flow-audit", allowIncompatible: true, install: false });
 
@@ -45,9 +47,15 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 760 }, deviceScaleFactor: 1, locale: "es-ES" });
   const page = await ctx.newPage();
   await page.goto(ui.url);
-  await page.waitForSelector("#proyecto > *");
-  await page.waitForTimeout(600);
+  const saved = await page.request.post(new URL("/api/workspaces?token=" + ui.token, ui.url).href, {
+    data: { name: "Revisar el flujo de compartir", base: "develop", head: "feature", mode: "flow-audit" },
+  });
+  if (!saved.ok()) throw new Error(await saved.text());
+  await page.reload();
+  await page.getByRole("button", { name: "Abrir espacio", exact: true }).click();
+  await page.getByRole("heading", { name: "Camino al informe" }).waitFor();
   await shot(page, "ui-proyecto");
+  await page.getByRole("button", { name: "Configuración", exact: true }).click();
   await page.getByText("Configuración de ejecución", { exact: true }).click();
   await page.getByLabel("Aplicar a").selectOption("restyle");
   await page.getByLabel("Personalizar Node y compilación").check();
@@ -55,7 +63,8 @@ try {
   await page.locator("#runtimeEditor").screenshot({ path: join(out, "ui-ejecucion.png") });
   console.log("   ui-ejecucion.png");
   for (const [tab, name] of [["ia", "ui-ia"], ["comparar", "ui-comparar"], ["informes", "ui-informes"]]) {
-    await page.click(`nav button[data-tab="${tab}"]`);
+    if (tab !== "informes") await page.getByRole("button", { name: "Configuración", exact: true }).click();
+    await page.click(`button[data-tab="${tab}"]`);
     if (tab === "ia") {
       await page.locator("#aiEd .ai-stage").first().waitFor();
       await page.locator("#refreshAi:enabled").waitFor();
@@ -127,6 +136,8 @@ try {
   }
 } finally {
   await browser.close();
+  if (previousHome === undefined) delete process.env.CHIPCHOP_HOME;
+  else process.env.CHIPCHOP_HOME = previousHome;
   rmSync(app, { recursive: true, force: true });
 }
 
