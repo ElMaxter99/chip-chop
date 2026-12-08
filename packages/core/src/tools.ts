@@ -43,16 +43,54 @@ export function extraDirs(): string[] {
     dirs.push(join(app, "npm"), join(local, "Microsoft", "WinGet", "Links"), join(local, "Programs", "claude"), join(local, "Programs", "Claude Code"), join(h, "scoop", "shims"), join(env.ProgramFiles ?? "C:\\Program Files", "nodejs"), join(env.ProgramFiles ?? "C:\\Program Files", "GitHub Copilot CLI"), join(env.ProgramFiles ?? "C:\\Program Files", "GitHub CLI"));
   } else {
     dirs.push("/usr/local/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin", "/usr/bin");
-    // nvm/fnm: una carpeta por versión de Node
-    for (const root of [join(env.NVM_DIR || join(h, ".nvm"), "versions", "node"), join(env.FNM_DIR || join(h, ".local", "share", "fnm"), "node-versions")]) {
-      try {
-        for (const v of readdirSync(root).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))) dirs.push(join(root, v, "bin"), join(root, v, "installation", "bin"));
-      } catch {
-        /* sin nvm/fnm */
-      }
-    }
   }
-  return dirs;
+  return [...dirs, ...nodeInstallations().map(({ dir }) => dir)];
+}
+
+function nodeInstallations(): { version: string; dir: string }[] {
+  const h = homedir();
+  const env = process.env;
+  const roaming = env.APPDATA ?? join(h, "AppData", "Roaming");
+  const nvm = env.NVM_DIR || join(h, ".nvm");
+  const volta = env.VOLTA_HOME || (win ? join(env.LOCALAPPDATA ?? join(h, "AppData", "Local"), "Volta") : join(h, ".volta"));
+  const fnm = env.FNM_DIR ? [env.FNM_DIR] : win
+    ? [join(roaming, "fnm")]
+    : [join(env.XDG_DATA_HOME || join(h, ".local", "share"), "fnm"), join(h, "Library", "Application Support", "fnm")];
+  const roots: [string, string][] = win
+    ? [[env.NVM_HOME || join(roaming, "nvm"), ""]]
+    : [[join(nvm, "versions", "node"), "bin"], [nvm, "bin"]];
+  roots.push([join(volta, "tools", "image", "node"), win ? "" : "bin"]);
+  for (const root of fnm) {
+    const versions = join(root, "node-versions");
+    roots.push([versions, win ? "installation" : join("installation", "bin")]);
+    if (!win) roots.push([versions, "bin"]);
+  }
+  return roots.flatMap(([root, suffix]) => {
+    try {
+      return readdirSync(root)
+        .filter((name) => /^v?\d+\.\d+\.\d+$/.test(name))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+        .map((name) => ({ version: name.replace(/^v/, ""), dir: join(root, name, suffix) }));
+    } catch { return []; }
+  });
+}
+
+export function matchesNodeVersion(expected: string, actual: string | undefined): boolean {
+  const version = actual?.replace(/^v/i, "");
+  const pin = expected.replace(/^v/i, "");
+  return version === pin || !!version?.startsWith(pin + ".");
+}
+
+export async function installedNodeVersion(pin: string, needsNpm: boolean, signal?: AbortSignal): Promise<string | undefined> {
+  for (const { version, dir } of nodeInstallations()) {
+    signal?.throwIfAborted();
+    if (!matchesNodeVersion(pin, version)) continue;
+    const node = fileIn(dir, "node");
+    if (!node || (needsNpm && !fileIn(dir, "npm"))) continue;
+    const actual = await versionOf(node, ["--version"], signal);
+    signal?.throwIfAborted();
+    if (matchesNodeVersion(pin, actual)) return dir;
+  }
 }
 
 function fileIn(dir: string, name: string): string | undefined {
