@@ -15,7 +15,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Bricolage Gro
 .folder-icon{position:relative;display:inline-block;flex:none;width:1em;height:.69em;margin-top:.17em;border-radius:.12em;background:currentColor}
 .folder-icon::before{content:"";position:absolute;inset:-.17em auto auto 0;width:.48em;height:.25em;border-radius:.11em .13em 0 0;background:currentColor}
 .project-nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:10px}
-.project-nav nav{flex-wrap:wrap}
+.project-nav nav{max-width:100%;flex-wrap:wrap}
 .project-nav nav button{color:var(--ink);padding:5px 10px}
 .project-nav nav button.on{color:white;border-color:transparent}
 .active-project{display:flex;align-items:center;gap:8px;min-width:0;font-size:15px;font-weight:800}
