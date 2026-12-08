@@ -176,3 +176,39 @@ test("the project uses the npm that belongs to each branch's Node version", { sk
     rmSync(app, { recursive: true, force: true });
   }
 });
+
+test("uses a pinned Node with its own npm from fnm when a newer Node is on PATH", { skip: process.platform === "win32" }, async () => {
+  const app = makeRepo();
+  const managers = mkdtempSync(join(tmpdir(), "chipchop-node-version-"));
+  const previous = { NVM_DIR: process.env.NVM_DIR, FNM_DIR: process.env.FNM_DIR, VOLTA_HOME: process.env.VOLTA_HOME };
+  process.env.NVM_DIR = join(managers, "nvm");
+  process.env.FNM_DIR = join(managers, "fnm");
+  process.env.VOLTA_HOME = join(managers, "volta");
+  const bin = join(process.env.FNM_DIR, "node-versions", "v8.15.1", "installation", "bin");
+  try {
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "node"), '#!/bin/sh\nprintf "v8.15.1\\n"\n', { mode: 0o755 });
+    writeFileSync(join(bin, "npm"), '#!/bin/sh\nnode --version > node-used.txt\n', { mode: 0o755 });
+    const file = join(app, ".chipchop", "config.yaml");
+    const config = parse(readFileSync(file, "utf8")) as Config;
+    config.build = { nodeVersion: "8.15.1", command: "npm run build" };
+    config.serve = { staticDir: ".", url: "http://localhost:{port}" };
+    writeFileSync(file, stringify(config));
+    for (const ref of ["develop", "restyle"]) {
+      const target = await prepareTarget({ hostAppDir: app, target: { ref, label: ref }, catalog: "cwd", install: false, keepWorktree: false, log: () => {} });
+      try {
+        const response = await fetch(target.baseUrl.replace("localhost", "127.0.0.1") + "/node-used.txt");
+        assert.equal(await response.text(), "v8.15.1\n");
+      } finally { await target.cleanup(); }
+    }
+    rmSync(bin, { recursive: true });
+    await assert.rejects(prepareTarget({ hostAppDir: app, target: { ref: "develop", label: "develop" }, catalog: "cwd", install: false, keepWorktree: false, log: () => {} }), /requiere Node 8\.15\.1.*Instala la versión requerida/);
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(app, { recursive: true, force: true });
+    rmSync(managers, { recursive: true, force: true });
+  }
+});

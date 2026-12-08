@@ -11,7 +11,7 @@ import { chipDir } from "./paths.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { stopChildTree } from "./process-tree.js";
 import { inspectStaticEntries, legacyStaticDir, resolveLegacyRoot, serveStatic, StaticEntryError } from "./static-server.js";
-import { resolveCommand, versionOf } from "./tools.js";
+import { installedNodeVersion, matchesNodeVersion, resolveCommand, versionOf } from "./tools.js";
 import { angularJsEntry, chooseRuntimeEntry, entryLocation, projectRuntime } from "./runtime.js";
 
 export interface Target {
@@ -125,6 +125,13 @@ async function projectEnv(nodeVersion: string | undefined, toolName: "npm" | "no
       return { ...process.env, PATH: [dirname(node), process.env.PATH].filter(Boolean).join(delimiter) };
     }
   }
+  if (nodeVersion && /^v?\d+(?:\.\d+){0,2}$/i.test(nodeVersion)) {
+    const bin = await installedNodeVersion(nodeVersion, needsNpm, signal);
+    if (bin) {
+      log(`Entorno del proyecto: Node ${nodeVersion} en ${bin}.`);
+      return { ...process.env, PATH: [bin, process.env.PATH].filter(Boolean).join(delimiter) };
+    }
+  }
   const tool = found ?? await resolveCommand(toolName ?? "node");
   if (!tool && needsNpm) throw new Error(nodeVersion
     ? `No se encontró npm para Node ${nodeVersion}. Instala esa versión con npm y vuelve a validar.`
@@ -134,10 +141,12 @@ async function projectEnv(nodeVersion: string | undefined, toolName: "npm" | "no
   if (!nodeVersion && toolName === "node" && !node) throw new Error("No se encontró Node.js. Instálalo o abre Chip Chop desde una terminal donde node funcione.");
   if (nodeVersion) {
     const installed = node && await versionOf(node.path, ["--version"], signal);
-    const expected = nodeVersion.replace(/^v/, "");
-    const actual = installed?.replace(/^v/, "");
-    if (actual !== expected && !actual?.startsWith(expected + ".")) {
-      throw new Error(`El proyecto requiere Node ${nodeVersion}${installed ? `, pero se encontró ${installed}` : ""}. Activa esa versión en tu terminal y abre Chip Chop desde allí.`);
+    signal?.throwIfAborted();
+    if (!matchesNodeVersion(nodeVersion, installed)) {
+      throw new Error(`El proyecto requiere Node ${nodeVersion}${installed ? ` y la versión encontrada es ${installed}` : ""}. Instala la versión requerida con tu gestor de Node y vuelve a validar.`);
+    }
+    if (node && needsNpm && !(await resolveCommand(join(dirname(node.path), "npm")))) {
+      throw new Error(`Se encontró Node ${nodeVersion}, pero su instalación no incluye npm. Instala esa versión con npm y vuelve a validar.`);
     }
   }
   signal?.throwIfAborted();
