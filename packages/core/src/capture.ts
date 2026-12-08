@@ -335,8 +335,20 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
 
   async function navigate(s: Session, path: string): Promise<void> {
     s.loadErrors.clear();
-    const response = await s.page.goto(new URL(path, baseUrl).toString(), { waitUntil: "load", timeout: 30000 });
+    const destination = new URL(path, baseUrl);
+    const response = await s.page.goto(destination.href, { waitUntil: "load", timeout: 30000 });
     if (response && response.status() >= 400) throw new Error(`La página respondió con HTTP ${response.status()}`);
+    if (config.framework !== "angularjs" || !destination.hash.startsWith("#/")) return;
+    const actual = new URL(s.page.url());
+    const wrapped = /^#!\/?#(.*)$/.exec(actual.hash);
+    if (!wrapped || actual.origin !== destination.origin || actual.pathname !== destination.pathname ||
+      actual.search !== destination.search || wrapped[1] !== encodeURIComponent(destination.hash.slice(1))) return;
+    // AngularJS with the default hashbang treats the legacy hash as part of the route.
+    // Retry only when the running app actually made that rewrite.
+    destination.hash = "#!" + destination.hash.slice(1);
+    s.loadErrors.clear();
+    s.consoleErrors.length = 0;
+    await s.page.goto(destination.href, { waitUntil: "load", timeout: 30000 });
   }
 
   function failureDetail(s: Session, error: unknown): string {

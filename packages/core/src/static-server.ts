@@ -60,7 +60,7 @@ async function entryMounts(app: string, root: string, entryFile: string) {
     roots.push(dir);
   }
 
-  async function findMount(path: string): Promise<[string, string] | undefined> {
+  async function findMount(path: string) {
     const parts = path.slice(1).split("/");
     if (parts.length < 2 || await localEntry(root, path)) return;
     for (const from of roots) {
@@ -73,16 +73,26 @@ async function entryMounts(app: string, root: string, entryFile: string) {
         const depth = drop + subdirectory;
         const directory = subdirectory ? resolve(from, remaining[0]!) : from;
         const file = await localEntry(directory, "/" + remaining.slice(subdirectory).join("/"));
-        if (file && (await stat(file)).isFile()) return ["/" + parts.slice(0, depth).join("/"), directory];
+        if (file && (await stat(file)).isFile()) {
+          return {
+            prefix: "/" + parts.slice(0, depth).join("/"),
+            directory,
+            deployment: drop > 0 ? "/" + parts[0] : undefined,
+          };
+        }
       }
     }
+  }
+  function addMount(prefix: string, directory: string) {
+    if (!mounts.has(prefix)) mounts.set(prefix, new Set());
+    mounts.get(prefix)!.add(directory);
   }
   for (const path of assets) {
     const found = await findMount(path);
     if (!found) continue;
-    const [prefix, directory] = found;
-    if (!mounts.has(prefix)) mounts.set(prefix, new Set());
-    mounts.get(prefix)!.add(directory);
+    addMount(found.prefix, found.directory);
+    // The verified deployment prefix also applies to files loaded later, such as route templates.
+    if (found.deployment) addMount(found.deployment, root);
   }
   return [...mounts].flatMap(([prefix, directories]) => [...directories].map((directory) => ({ prefix, directory })))
     .sort((a, b) => b.prefix.length - a.prefix.length
