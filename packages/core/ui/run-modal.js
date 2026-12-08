@@ -23,12 +23,26 @@
   }
 
   function start(o) {
-    var t0 = Date.now(), stages = [], cur = null, steps = 0, last = "preparando…", ended = false, log = "", modal = null, status = null, runs = [];
-    var host = null;
+    var t0 = o.startedAt || Date.now(), t1 = null, stages = [], cur = null, steps = 0, last = "preparando…", ended = false, log = "", modal = null, status = null, runs = [];
+    var host = null, cancelJob = null, cancelling = false;
+    function bindCancel(button) {
+      button.hidden = ended || !cancelJob;
+      button.disabled = cancelling;
+      button.textContent = cancelling ? "Cancelando…" : "Cancelar tarea";
+      button.onclick = function () {
+        cancelling = true;
+        paint();
+        cancelJob().catch(function (error) {
+          cancelling = false;
+          push(error.message);
+        });
+      };
+    }
+    function setCancel(fn, pending) { cancelJob = fn; cancelling = !!pending; paint(); }
     var q = function (k) { return host.querySelector('[data-r="' + k + '"]'); };
     function mount(h) {
       host = h; h.hidden = false;
-      h.innerHTML = '<div class="runstrip' + (ended ? (status === "done" ? " ok" : " er") : "") + '"><span class="runstrip-i">' + (ended ? (status === "done" ? "✓" : "!") : '<span class="spin"></span>') + '</span><div class="grow"><b data-r="t"></b><div class="small mut" data-r="s"></div></div><button class="btn" data-r="d">Ver detalle</button></div>';
+      h.innerHTML = '<div class="runstrip' + (ended ? (status === "done" ? " ok" : " er") : "") + '"><span class="runstrip-i">' + (ended ? (status === "done" ? "✓" : "!") : '<span class="spin"></span>') + '</span><div class="grow"><b data-r="t"></b><div class="small mut" data-r="s"></div></div><button class="btn" data-r="c" hidden></button><button class="btn" data-r="d">Ver detalle</button></div>';
       q("d").onclick = openModal; paint();
     }
     function stageOf(id) { return stages.filter(function (s) { return s.id === id; })[0]; }
@@ -38,10 +52,11 @@
       if (modal) modal.paint();
     }
     function paintStrip() {
-      q("t").textContent = ended ? (status === "done" ? "Terminó" : "No se completó") + " · " + clock(Date.now() - t0) : title();
+      bindCancel(q("c"));
+      q("t").textContent = ended ? o.title + " · " + (status === "done" ? "Terminó" : status === "cancelled" ? "Cancelada" : "No se completó") + " · " + clock(t1 - t0) : title();
       q("s").textContent = ended ? summary() : "último paso: " + last + " · " + clock(Date.now() - t0) + (o.plain ? "" : " · " + steps + " pasos");
     }
-    function summary() { if (o.plain) return "Registro completo en «Ver detalle»"; var t = sum(runs.length ? runs : stages.map(function (s) { return { usage: s.usage }; })); return stages.length + " etapa(s) · " + usageText(t); }
+    function summary() { if (o.plain) return "Registro completo en «Ver detalle»"; var executed = stages.filter(function (s) { return !s.skipped; }); var t = sum(runs.length ? runs : executed); return executed.length + " etapa(s) · " + usageText(t); }
     var tick = setInterval(function () { if (ended) return clearInterval(tick); paint(); }, 1000);
 
     function openModal() {
@@ -49,7 +64,7 @@
       var prev = document.activeElement, back = document.createElement("div"); back.className = "modal-back";
       back.innerHTML = '<div class="modal runmodal" role="dialog" aria-modal="true" aria-labelledby="rmt"><div class="modal-h"><span class="modal-i" aria-hidden="true"><span class="spin"></span></span><h2 id="rmt">' + esc(o.title || "Trabajando") + '</h2></div>' +
         '<div class="modal-b"><div class="small mut" data-m="s"></div><ol class="runstages" data-m="p"></ol><div class="small mut" style="margin:10px 0 4px">Registro en vivo</div><pre class="log runlog" data-m="l" tabindex="0"></pre></div>' +
-        '<div class="modal-f"><button class="btn" data-m="copy">Copiar registro</button><button class="btn p" data-m="x">Segundo plano</button></div></div>';
+        '<div class="modal-f"><button class="btn" data-m="copy">Copiar registro</button><button class="btn" data-m="cancel" hidden></button><button class="btn p" data-m="x">Segundo plano</button></div></div>';
       document.body.appendChild(back);
       var m = function (k) { return back.querySelector('[data-m="' + k + '"]'); };
       function close() { document.removeEventListener("keydown", key, true); back.remove(); modal = null; if (prev && prev.focus) prev.focus(); }
@@ -61,11 +76,12 @@
         paint: function () {
           var modalEl = back.querySelector(".modal"); modalEl.classList.toggle("ok", ended && status === "done"); modalEl.classList.toggle("er", ended && status !== "done");
           back.querySelector(".modal-i").innerHTML = ended ? (status === "done" ? "✓" : "!") : '<span class="spin"></span>';
+          bindCancel(m("cancel"));
           m("x").textContent = ended ? "Cerrar" : "Segundo plano";
-          m("s").textContent = (ended ? (status === "done" ? "Terminó en " : "Se detuvo a los ") : "En marcha desde hace ") + clock(Date.now() - t0) + (o.plain ? "" : " · " + steps + " pasos de la IA") + (ended && !o.plain ? " · Total: " + usageText(sum(runs.length ? runs : stages.map(function (s) { return { usage: s.usage }; }))) : "");
+          m("s").textContent = (ended ? (status === "done" ? "Terminó en " : status === "cancelled" ? "Cancelada a los " : "Se detuvo a los ") : "En marcha desde hace ") + clock((t1 || Date.now()) - t0) + (o.plain ? "" : " · " + steps + " pasos de la IA") + (ended && !o.plain ? " · Total: " + usageText(sum(runs.length ? runs : stages.map(function (s) { return { usage: s.usage }; }))) : "");
           m("p").innerHTML = stages.map(function (s) {
             var on = !ended && cur === s;
-            return '<li class="' + (on ? "on" : s.done ? "done" : "") + '"><b>' + esc(LABEL[s.id] || s.id) + "</b> <span class=\"mut\">" + esc(s.who) + "</span>" + (s.ms ? ' <span class="mut">· ' + clock(s.ms) + "</span>" : on ? ' <span class="mut">· en curso</span>' : "") + (s.done ? '<div class="small">' + esc(s.usage ? usageText(s.usage) : s.usageLine || usageText(null)) + "</div>" : "") + "</li>";
+            return '<li class="' + (on ? "on" : s.done ? "done" : "") + '"><b>' + esc(LABEL[s.id] || s.id) + "</b> <span class=\"mut\">" + esc(s.who) + "</span>" + (s.ms ? ' <span class="mut">· ' + clock(s.ms) + "</span>" : on ? ' <span class="mut">· en curso</span>' : "") + (s.done && !s.skipped ? '<div class="small">' + esc(s.usage ? usageText(s.usage) : s.usageLine || usageText(null)) + "</div>" : "") + "</li>";
           }).join("");
           var pre = m("l"), stick = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30; pre.textContent = log; if (stick) pre.scrollTop = pre.scrollHeight;
         },
@@ -77,25 +93,37 @@
 
     function push(line) {
       line = String(line); log += line + "\n";
+      if (line === "Cancelando…") cancelling = true;
       var m;
       if (o.plain) { var tl = line.trim(); if (tl) last = tl.slice(0, 70); paint(); return; }
       if ((m = /^== (\w+): (.+)$/.exec(line))) {
         if (cur && !cur.done) { cur.done = true; cur.ms = Date.now() - cur.t; }
-        cur = { id: m[1], who: m[2], t: Date.now(), done: false, usage: null, ms: 0 }; stages.push(cur); last = "arranca " + (LABEL[cur.id] || cur.id);
+        var skipped = m[2].startsWith("omitida");
+        var stage = { id: m[1], who: m[2], t: Date.now(), done: skipped, skipped: skipped, usage: null, ms: 0 };
+        stages.push(stage);
+        cur = skipped ? null : stage;
+        last = skipped ? (LABEL[stage.id] || stage.id) + " · " + stage.who : "arranca " + (LABEL[stage.id] || stage.id);
       } else if ((m = /^\s+ai: (.+)$/.exec(line)) && cur) { steps++; last = m[1].slice(0, 70); }
       else if (/^\s+uso: /.test(line) && cur) { cur.usageLine = line.replace(/^\s+uso: /, ""); }
       else if (/^validation found/.test(line)) last = "validando lo generado";
+      else if (!cur && line.trim()) last = line.trim().slice(0, 90);
       paint();
     }
-    function finish(st, result) {
-      ended = true; status = st; clearInterval(tick);
+    function finish(st, result, finishedAt) {
+      ended = true; status = st; t1 = finishedAt || Date.now(); clearInterval(tick);
       if (cur && !cur.done) { cur.done = true; cur.ms = Date.now() - cur.t; }
       runs = (result && result.runs) || [];
       // El consumo exacto de cada etapa llega en el resultado (en el mismo orden en que se ejecutaron).
-      runs.forEach(function (r, i) { if (stages[i]) stages[i].usage = r.usage; });
+      var executed = stages.filter(function (s) { return !s.skipped; });
+      runs.forEach(function (r, i) {
+        if (executed[i] && executed[i].id === r.stage) {
+          executed[i].usage = r.usage;
+          executed[i].ms = r.ms;
+        }
+      });
       if (host.isConnected) mount(host); else paint();
     }
-    return { push: push, finish: finish, open: openModal, attach: function (h) { if (h) mount(h); } };
+    return { push: push, finish: finish, setCancel: setCancel, open: openModal, attach: function (h) { if (h) mount(h); } };
   }
   window.ChipRun = { start: start, usageText: usageText };
 })();

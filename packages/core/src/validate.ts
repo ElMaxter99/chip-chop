@@ -1,8 +1,9 @@
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { basename, join, relative } from "node:path";
-import { schemasDir, chipDir } from "./paths.js";
-import { exists, listFiles, readStructured } from "./fsutil.js";
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, join, relative, resolve, sep } from "node:path";
+import { parseDocument, isMap } from "yaml";
+import { schemasDir, chipDir, canonicalProjectPath } from "./paths.js";
+import { exists, listFiles, readStructured, writeJson, writeText } from "./fsutil.js";
 import { findFirst } from "./catalog.js";
 import type { Config, Flow, Mock, State, StatesCatalog } from "./types.js";
 
@@ -61,6 +62,35 @@ function describe(fn: ValidateFn): string[] {
 export function validateAgainst(kind: Kind, data: unknown): string[] {
   const fn = validators().validators[kind];
   return fn(data) ? [] : describe(fn);
+}
+
+/** Complete descriptive metadata during preparation, before spending an AI repair attempt. */
+export function validatePreparedCatalog(appDir: string, log: (line: string) => void): Issue[] {
+  const issues = validateCatalogDir(appDir);
+  const files = new Set(issues.filter((issue) => issue.severity === "error" &&
+    issue.message === "(root): must have required property 'title'").map((issue) => issue.file));
+  if (!files.size) return issues;
+  const project = canonicalProjectPath(appDir);
+  const root = join(chipDir(project), "flows") + sep;
+  let changed = false;
+  for (const relativeFile of files) {
+    const file = resolve(project, relativeFile);
+    if (!file.startsWith(root) || !/\.flow\.(ya?ml|json)$/.test(file) || !exists(file) || realpathSync.native(file) !== file) continue;
+    const raw = readFileSync(file, "utf8");
+    const doc = file.endsWith(".json") ? undefined : parseDocument(raw);
+    const flow = doc ? doc.toJS() : JSON.parse(raw);
+    if ((doc && (!isMap(doc.contents) || doc.errors.length)) || typeof flow?.id !== "string" || Object.hasOwn(flow, "title")) continue;
+    const label = flow.id.replaceAll("-", " ");
+    const title = label.charAt(0).toUpperCase() + label.slice(1);
+    if (validateAgainst("flow", { ...flow, title }).length) continue;
+    if (doc) {
+      doc.set("title", title);
+      writeText(file, doc.toString());
+    } else writeJson(file, { ...flow, title });
+    changed = true;
+    log(`Título completado sin IA en ${relativeFile}.`);
+  }
+  return changed ? validateCatalogDir(appDir) : issues;
 }
 
 /** Validates one app's .chipchop folder: schemas first, then cross-references. */

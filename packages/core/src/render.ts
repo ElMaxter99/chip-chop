@@ -26,56 +26,75 @@ function mermaidFor(report: Report, graph: Graph | undefined): string {
   });
 }
 
-function card(s: StateResult): string {
+const REPORT_LABEL: Record<StateResult["status"], string> = {
+  identical: "Sin cambios",
+  "visual-only": "Cambio visual",
+  structural: "Cambio en la interfaz o su comportamiento",
+  added: "Pantalla nueva",
+  removed: "Pantalla retirada",
+  failed: "Captura incompleta",
+};
+
+function figure(label: string, image?: string, size?: { width: number; height: number }): string {
+  const dimensions = size ? ` · ${size.width} × ${size.height} px` : "";
+  return `<figure><figcaption>${esc(label)}${dimensions}</figcaption>${image
+    ? `<a href="${esc(image)}" target="_blank" rel="noopener"><img class="evidence" loading="lazy" src="${esc(image)}" alt="${esc(label)}"${size ? ` width="${size.width}" height="${size.height}"` : ""}></a><p class="missing" hidden>No se pudo cargar el archivo de la captura.</p>`
+    : '<p class="missing">Sin captura disponible</p>'}</figure>`;
+}
+
+function card(s: StateResult, report: Report): string {
   const v = s.visual ?? {};
-  const pct = v.diffRatio !== undefined ? ` · ${(v.diffRatio * 100).toFixed(2)}% pixels` : "";
-  let body = "";
-  if (s.error) body += `<p class="err">${esc(s.error)}</p>`;
+  const pct = v.diffRatio !== undefined ? `${(v.diffRatio * 100).toFixed(2)} % de píxeles distintos` : "";
+  const items: string[] = [];
+  let label = REPORT_LABEL[s.status];
   if (s.structural) {
     const st = s.structural;
-    const items: string[] = [];
-    if (st.ariaChanged) items.push("Accessibility tree changed");
-    for (const r of st.requestsAdded ?? []) items.push(`New request: <code>${esc(r)}</code>`);
-    for (const r of st.requestsRemoved ?? []) items.push(`Request no longer made: <code>${esc(r)}</code>`);
-    for (const e of st.newConsoleErrors ?? []) items.push(`New console error: <code>${esc(e)}</code>`);
-    body += `<ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>`;
-  }
-  if (v.baseImage && v.headImage) {
-    body += `<details${s.status === "identical" ? "" : " open"}><summary>Compare</summary>
-<div class="views">
-  <figure><figcaption>Base</figcaption><img loading="lazy" src="${esc(v.baseImage)}"></figure>
-  <figure><figcaption>Head</figcaption><img loading="lazy" src="${esc(v.headImage)}"></figure>
-  ${v.diffImage ? `<figure><figcaption>Diff</figcaption><img loading="lazy" src="${esc(v.diffImage)}"></figure>` : ""}
-</div>
-<div class="slider" style="--pos:50%">
-  <img loading="lazy" src="${esc(v.headImage)}"><img class="top" loading="lazy" src="${esc(v.baseImage)}">
-  <input type="range" min="0" max="100" value="50" aria-label="Slide between base and head" oninput="this.parentNode.style.setProperty('--pos',this.value+'%')">
-</div></details>`;
-  } else if (v.headImage) {
-    body += `<details open><summary>Head</summary><figure><img loading="lazy" src="${esc(v.headImage)}"></figure></details>`;
-  } else if (v.baseImage) {
-    body += `<details open><summary>Base</summary><figure><img loading="lazy" src="${esc(v.baseImage)}"></figure></details>`;
+    if (st.ariaChanged) items.push("Cambió el árbol de accesibilidad.");
+    for (const r of st.requestsAdded ?? []) items.push(`Solicitud nueva <code>${esc(r)}</code>`);
+    for (const r of st.requestsRemoved ?? []) items.push(`Solicitud retirada <code>${esc(r)}</code>`);
+    for (const e of st.newConsoleErrors ?? []) items.push(`Error nuevo de consola <code>${esc(e)}</code>`);
+    if (st.compatibilityUnverified) {
+      if (!items.length) label = "Comparación sin verificar";
+      items.push("Las condiciones de captura cambiaron entre ramas.");
+    }
   }
   return `<section class="card" data-status="${s.status}">
-<h3>${esc(s.id)} <small>[${esc(s.viewport)}]</small> <span class="badge ${s.status}">${LABEL[s.status]}</span><small>${pct}</small></h3>${body}</section>`;
+<h3>${esc(s.id)} <small>[${esc(s.viewport)}]</small></h3>
+<p class="state-result"><span class="badge ${s.status}">${label}</span>${pct ? ` <small>${pct}</small>` : ""}</p>
+${s.error ? `<p class="err">${esc(s.error)}</p>` : ""}
+<div class="views">
+${figure(`Base · ${report.base.name}`, v.baseImage, v.baseSize)}
+${figure(`Comparada · ${report.head.name}`, v.headImage, v.headSize)}
+</div>
+${v.diffImage ? `<details><summary>Ver mapa de cambios</summary>${figure("Diferencias resaltadas", v.diffImage)}</details>` : ""}
+${v.baseImage && v.headImage && s.status !== "identical" ? `<details><summary>Superponer capturas</summary><div class="slider" style="--pos:50%">
+  <img loading="lazy" src="${esc(v.headImage)}" alt=""><img class="top" loading="lazy" src="${esc(v.baseImage)}" alt="">
+  <input type="range" min="0" max="100" value="50" aria-label="Deslizar entre las dos capturas">
+</div></details>` : ""}
+${items.length ? `<details><summary>Ver cambios de comportamiento</summary><ul>${items.map((item) => `<li>${item}</li>`).join("")}</ul></details>` : ""}
+</section>`;
 }
 
 export function renderHtml(report: Report, graphs: { baseGraph?: Graph; headGraph?: Graph }): string {
   const s = report.summary;
+  const pairs = report.states.filter(({ visual }) => visual?.baseImage && visual.headImage).length;
   const counts: [StateResult["status"] | "all", string, number][] = [
-    ["all", "All", report.states.length],
-    ["identical", "Identical", s.identical],
-    ["visual-only", "Visual only", s.visualOnly],
-    ["structural", "Structural", s.structural],
-    ["added", "Added", s.added],
-    ["removed", "Removed", s.removed],
-    ["failed", "Failed", s.failed],
+    ["all", "Todas", report.states.length],
+    ["visual-only", "Solo cambios visuales", s.visualOnly],
+    ["structural", "Estructura y verificación", s.structural],
+    ["identical", "Sin cambios", s.identical],
+    ["added", "Nuevas", s.added],
+    ["removed", "Retiradas", s.removed],
+    ["failed", "Incompletas", s.failed],
   ];
+  const order: StateResult["status"][] = ["visual-only", "structural", "added", "removed", "identical", "failed"];
+  const states = [...report.states].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status)
+    || (b.visual?.diffRatio ?? 0) - (a.visual?.diffRatio ?? 0));
   const fg = report.flowGraph ?? {};
   const unmocked = report.unmockedRequests ?? [];
   const mermaid = mermaidFor(report, graphs.headGraph);
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(report.app)}: ${esc(report.base.name)} vs ${esc(report.head.name)}</title>
 <style>
 :root{--bg:#f7f7f8;--fg:#1b1b1f;--mut:#6b6b76;--card:#fff;--bd:#e3e3e8}
@@ -90,34 +109,57 @@ h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:24px 0 8px}h3{font-siz
 .badge{font-size:11px;padding:2px 8px;border-radius:99px;margin-left:6px;font-weight:600}
 .identical{background:#dcfce7;color:#166534}.visual-only{background:#e0e7ff;color:#3730a3}.structural{background:#fef3c7;color:#92400e}
 .added{background:#d1fae5;color:#065f46}.removed{background:#fee2e2;color:#991b1b}.failed{background:#fecaca;color:#7f1d1d}
-.views{display:flex;gap:12px;flex-wrap:wrap}.views figure{margin:0;flex:1 1 280px;min-width:0}figcaption{font-size:12px;color:var(--mut)}
-img{max-width:100%;border:1px solid var(--bd);display:block}
+.views{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:16px}
+figure{margin:0;min-width:0}figcaption{font-weight:600;margin-bottom:6px;overflow-wrap:anywhere}
+img{max-width:100%;height:auto;border:1px solid var(--bd);display:block}
+.evidence{width:100%;background:var(--bg)}.state-result{margin:0 0 12px}.badge{margin-left:0}
+.missing{color:var(--mut);padding:14px;border:1px dashed var(--bd);border-radius:8px;margin:0}
+details{margin-top:12px}summary{cursor:pointer}.err{white-space:pre-line;overflow-wrap:anywhere}
+.overview{margin:12px 0}.overview a{color:inherit}
 .slider{position:relative;margin-top:12px;max-width:100%}.slider .top{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--pos)) 0 0);border:0}
 .slider input{width:100%;margin-top:6px}.err{color:#b91c1c}pre{background:var(--card);border:1px solid var(--bd);padding:10px;border-radius:8px;overflow:auto}
 table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--bd);padding:4px 8px;text-align:left}
 </style></head><body>
 <header>
 <h1>${esc(report.app)}</h1>
-<div class="mut">${esc(report.base.name)}${report.base.commit ? ` (${esc(report.base.commit)})` : ""} → ${esc(report.head.name)}${report.head.commit ? ` (${esc(report.head.commit)})` : ""} · mode <b>${report.mode}</b> · ${esc(report.generatedAt)}</div>
-<div class="filters">${counts.map(([k, l, n]) => `<button data-f="${k}" class="${k === "all" ? "on" : ""}">${l} (${n})</button>`).join("")}</div>
+<div class="mut">${esc(report.base.name)}${report.base.commit ? ` (${esc(report.base.commit)})` : ""} → ${esc(report.head.name)}${report.head.commit ? ` (${esc(report.head.commit)})` : ""} · ${esc(report.generatedAt)}</div>
+<p class="overview"><strong>${pairs === 1 ? "1 par de capturas comparable" : `${pairs} pares de capturas comparables`}</strong>${s.failed ? ` · <a href="#capturas" data-show-failed>${s.failed === 1 ? "1 comparación incompleta" : `${s.failed} comparaciones incompletas`}</a>` : ""}</p>
+<div class="filters" aria-label="Filtrar pantallas">${counts.filter(([key, , count]) => key === "all" || count > 0).map(([key, label, count]) => `<button data-f="${key}" aria-pressed="${key === "all"}" class="${key === "all" ? "on" : ""}">${label} (${count})</button>`).join("")}</div>
 </header>
 <main>
-${(fg.addedStates?.length || fg.removedStates?.length || fg.addedTransitions?.length || fg.removedTransitions?.length) ? `<h2>Flow changes</h2><ul>
-${(fg.addedStates ?? []).map((n) => `<li>New state <code>${esc(n)}</code></li>`).join("")}
-${(fg.removedStates ?? []).map((n) => `<li>State gone <code>${esc(n)}</code></li>`).join("")}
-${(fg.addedTransitions ?? []).map((e) => `<li>New transition <code>${esc(e.from)}</code> → <code>${esc(e.to)}</code>${e.via ? ` <span class="mut">(${esc(e.via)})</span>` : ""}</li>`).join("")}
-${(fg.removedTransitions ?? []).map((e) => `<li>Transition gone <code>${esc(e.from)}</code> → <code>${esc(e.to)}</code></li>`).join("")}
+<h2 id="capturas">Capturas por pantalla</h2>
+${states.map((state) => card(state, report)).join("\n")}
+${report.compatibilityWarnings?.length ? `<h2>Avisos de compatibilidad</h2><ul>${report.compatibilityWarnings.map((warning) => `<li>${esc(warning)}</li>`).join("")}</ul>` : ""}
+${(fg.addedStates?.length || fg.removedStates?.length || fg.addedTransitions?.length || fg.removedTransitions?.length) ? `<h2>Cambios en los flujos</h2><ul>
+${(fg.addedStates ?? []).map((n) => `<li>Pantalla nueva <code>${esc(n)}</code></li>`).join("")}
+${(fg.removedStates ?? []).map((n) => `<li>Pantalla retirada <code>${esc(n)}</code></li>`).join("")}
+${(fg.addedTransitions ?? []).map((e) => `<li>Transición nueva <code>${esc(e.from)}</code> → <code>${esc(e.to)}</code>${e.via ? ` <span class="mut">(${esc(e.via)})</span>` : ""}</li>`).join("")}
+${(fg.removedTransitions ?? []).map((e) => `<li>Transición retirada <code>${esc(e.from)}</code> → <code>${esc(e.to)}</code></li>`).join("")}
 </ul>` : ""}
-${unmocked.length ? `<h2>Requests without a mock</h2><table><tr><th>Ref</th><th>State</th><th>Request</th></tr>${unmocked.map((u) => `<tr><td>${u.ref}</td><td>${esc(u.state)}</td><td><code>${esc(u.method)} ${esc(u.url)}</code></td></tr>`).join("")}</table>` : ""}
-<h2>States</h2>
-${report.states.map(card).join("\n")}
-${mermaid ? `<h2>Flow graph (head)</h2><p class="mut">Mermaid source. Paste it into any Mermaid renderer. Green: new, red: removed.</p><pre>${esc(mermaid)}</pre>` : ""}
+${unmocked.length ? `<details><summary>Solicitudes sin mock (${unmocked.length})</summary><table><tr><th>Rama</th><th>Pantalla</th><th>Solicitud</th></tr>${unmocked.map((u) => `<tr><td>${esc(u.ref === "base" ? report.base.name : report.head.name)}</td><td>${esc(u.state)}</td><td><code>${esc(u.method)} ${esc(u.url)}</code></td></tr>`).join("")}</table></details>` : ""}
+${mermaid ? `<details><summary>Diagrama de flujos · Mermaid</summary><pre>${esc(mermaid)}</pre></details>` : ""}
 </main>
 <script>
-document.querySelectorAll('.filters button').forEach(function(b){b.addEventListener('click',function(){
-  document.querySelectorAll('.filters button').forEach(function(x){x.classList.remove('on')});b.classList.add('on');
-  var f=b.getAttribute('data-f');document.querySelectorAll('.card').forEach(function(c){c.style.display=(f==='all'||c.getAttribute('data-status')===f)?'':'none'});
-});});
+const buttons = [...document.querySelectorAll('.filters button')];
+function filter(status) {
+  buttons.forEach(button => {
+    const active = button.dataset.f === status;
+    button.classList.toggle('on', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  document.querySelectorAll('.card').forEach(card => { card.hidden = status !== 'all' && card.dataset.status !== status; });
+}
+buttons.forEach(button => button.addEventListener('click', () => filter(button.dataset.f)));
+document.querySelector('[data-show-failed]')?.addEventListener('click', () => filter('failed'));
+document.querySelectorAll('.slider input').forEach(input => input.addEventListener('input', () => input.parentElement.style.setProperty('--pos', input.value + '%')));
+document.querySelectorAll('.evidence').forEach(img => {
+  const unavailable = () => {
+    img.parentElement.nextElementSibling.hidden = false;
+    img.parentElement.hidden = true;
+  };
+  img.addEventListener('error', unavailable);
+  if (img.complete && !img.naturalWidth) unavailable();
+});
 </script>
 </body></html>`;
 }
@@ -148,6 +190,8 @@ export function renderMarkdown(report: Report, graphs: { headGraph?: Graph }): s
   return `# ${report.app}: ${report.base.name} → ${report.head.name}
 
 Mode: **${report.mode}** · ${report.generatedAt}
+
+${list("Compatibility warnings", report.compatibilityWarnings ?? [])}
 
 | Identical | Visual only | Structural | Added | Removed | Failed |
 |---|---|---|---|---|---|

@@ -58,12 +58,12 @@ export function parseCopilotModels(help: string): string[] {
   return out;
 }
 
-export function helpText(path: string, topic?: string): Promise<string> {
+export function helpText(path: string, topic?: string, signal?: AbortSignal): Promise<string> {
   const args = topic ? ["help", topic] : ["help"];
   return new Promise((resolve) => {
     const cb = (_e: Error | null, stdout: string | Buffer): void => resolve(stdout.toString());
-    if (needsShell(path)) execFile(quoteForCmd(path), args, { timeout: 20000, shell: true, windowsHide: true }, cb);
-    else execFile(path, args, { timeout: 20000, windowsHide: true }, cb);
+    if (needsShell(path)) execFile(quoteForCmd(path), args, { timeout: 20000, shell: true, windowsHide: true, signal }, cb);
+    else execFile(path, args, { timeout: 20000, windowsHide: true, signal }, cb);
   });
 }
 
@@ -80,9 +80,9 @@ export function parseModelAliases(help: string): string[] {
 }
 
 /** Modelos de la cuenta, tal como los devuelve la API de Anthropic. */
-async function anthropicModels(key: string): Promise<ModelOption[]> {
+async function anthropicModels(key: string, signal?: AbortSignal): Promise<ModelOption[]> {
   try {
-    const res = await fetch("https://api.anthropic.com/v1/models?limit=100", { headers: { "x-api-key": key, "anthropic-version": "2023-06-01" }, signal: AbortSignal.timeout(8000) });
+    const res = await fetch("https://api.anthropic.com/v1/models?limit=100", { headers: { "x-api-key": key, "anthropic-version": "2023-06-01" }, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000) });
     if (!res.ok) return [];
     const j = (await res.json()) as { data?: { id: string; display_name?: string }[] };
     return (j.data ?? []).map((m) => ({ value: m.id, label: m.display_name ?? m.id }));
@@ -94,33 +94,42 @@ async function anthropicModels(key: string): Promise<ModelOption[]> {
 const cache = new Map<string, { at: number; info: ProviderInfo }>();
 
 /** Para cada proveedor: dónde está instalado, su versión y los modelos que se pueden elegir. */
-export async function aiInfo(cfg: ReturnType<typeof loadAiConfig>, force = false): Promise<Record<string, ProviderInfo>> {
+export async function aiInfo(cfg: ReturnType<typeof loadAiConfig>, force = false, signal?: AbortSignal): Promise<Record<string, ProviderInfo>> {
   const out: Record<string, ProviderInfo> = {};
   await Promise.all(
     Object.entries(cfg.providers).map(async ([name, p]) => {
       const command = p.command ?? p.type;
       const key = `${p.type}|${command}`;
+      const standard = p.type !== "custom" && command === p.type;
       const hit = cache.get(key);
       if (hit && !force && Date.now() - hit.at < 120000) return void (out[name] = hit.info);
       const found = (await resolveCommand(command)) ?? null;
-      const version = found ? await versionOf(found.path) : undefined;
+      if (!standard) {
+        out[name] = { type: p.type, command, found, models: { options: [], source: "none", note: "El ejecutable personalizado se comprueba al autorizar una prueba o generación." } };
+        return;
+      }
+      signal?.throwIfAborted();
+      const versionCheck = found ? versionOf(found.path, ["--version"], signal) : undefined;
       let models: ModelList = { options: [], source: "none", note: "No se pudo leer la lista de modelos. Déjalo en «Predeterminado» o elige «Otro…» y escribe el nombre exacto que acepte tu herramienta." };
       if (!found) models = { options: [], source: "none", note: `No se encuentra «${command}»: instálala para ver sus modelos.` };
       else if (p.type === "claude") {
         // Claude Code no tiene un comando que liste modelos: sus alias salen de `claude --help` y, si hay clave de API, la lista completa de /v1/models.
-        const aliases = parseModelAliases(await helpText(found.path));
-        const key = p.env?.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY;
-        const api = key ? await anthropicModels(key) : [];
+        const aliases = parseModelAliases(await helpText(found.path, undefined, signal));
+        const key = (signal && p.env?.ANTHROPIC_API_KEY) ?? process.env.ANTHROPIC_API_KEY;
+        const api = key ? await anthropicModels(key, signal) : [];
         if (api.length) models = { options: [...aliases.map((a) => ({ value: a, label: a, hint: "alias: siempre el último" })), ...api], source: "api", note: "Lista pedida a la API de Anthropic con tu clave." };
         else if (aliases.length) models = { options: aliases.map((a) => ({ value: a, label: a, hint: "alias: siempre el último" })), source: "partial", note: "Solo los alias que documenta Claude Code. Para un modelo concreto, elige «Otro…» y escribe su nombre, o define ANTHROPIC_API_KEY para ver la lista completa." };
       } else if (p.type === "copilot") {
-        const names = [...new Set([...parseCopilotModels(await helpText(found.path)), ...parseCopilotConfigModels(await helpText(found.path, "config"))])];
+        const [help, config] = await Promise.all([helpText(found.path, undefined, signal), helpText(found.path, "config", signal)]);
+        const names = [...new Set([...parseCopilotModels(help), ...parseCopilotConfigModels(config)])];
         if (names.length) models = { options: names.map((n) => ({ value: n, label: n })), source: "cli", note: "Lista leída de tu Copilot CLI. Según tu plan puede que algún modelo no esté habilitado." };
         else models = { options: [], source: "none", note: "Tu Copilot CLI no publica la lista de modelos. Déjalo en «Predeterminado» o elige «Otro…» y escribe el nombre exacto (puedes verlo con /model dentro de copilot)." };
       } else if (p.type === "codex") {
         models = { options: [], source: "none", note: "Codex no publica su lista de modelos. Déjalo en «Predeterminado» (usa tu ~/.codex/config.toml) o elige «Otro…» y escribe el nombre exacto (-m)." };
       }
+      const version = await versionCheck;
       const info: ProviderInfo = { type: p.type, command, found, ...(version ? { version } : {}), models };
+      signal?.throwIfAborted();
       cache.set(key, { at: Date.now(), info });
       out[name] = info;
     }),
@@ -157,15 +166,16 @@ export function aiProblems(cfg: ReturnType<typeof loadAiConfig>, info: Record<st
 const flagCache = new Map<string, { at: number; flags: Set<string> }>();
 
 /** Flags que el CLI documenta en su ayuda. Solo se pasan al CLI los que aparecen aquí: si una versión no los tiene, no se rompe. */
-export async function supportedFlags(path: string): Promise<Set<string>> {
+export async function supportedFlags(path: string, signal?: AbortSignal): Promise<Set<string>> {
   const hit = flagCache.get(path);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.flags;
   const flags = new Set<string>();
-  for (const text of [await helpText(path).catch(() => ""), await new Promise<string>((r) => {
+  for (const text of [await helpText(path, undefined, signal).catch(() => ""), await new Promise<string>((r) => {
     const cb = (_e: Error | null, out: string | Buffer): void => r(out.toString());
-    if (needsShell(path)) execFile(quoteForCmd(path), ["--help"], { timeout: 20000, shell: true, windowsHide: true }, cb);
-    else execFile(path, ["--help"], { timeout: 20000, windowsHide: true }, cb);
+    if (needsShell(path)) execFile(quoteForCmd(path), ["--help"], { timeout: 20000, shell: true, windowsHide: true, signal }, cb);
+    else execFile(path, ["--help"], { timeout: 20000, windowsHide: true, signal }, cb);
   })]) for (const m of text.matchAll(/(?<![\w-])--[a-z][a-z0-9-]*/g)) flags.add(m[0]);
+  signal?.throwIfAborted();
   flagCache.set(path, { at: Date.now(), flags });
   return flags;
 }

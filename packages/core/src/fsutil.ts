@@ -48,5 +48,17 @@ export function listFiles(dir: string): string[] {
 }
 
 export function safeLabel(value: string): string {
-  return value.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "run";
+  const label = value.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "run";
+  if (label === "." || label === "..") throw new Error("Run label must name a child directory");
+  return label;
+}
+
+export function assertCaptureIdentifier(value: string, kind: "state ID" | "viewport name"): void {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) throw new Error(`Invalid ${kind} for capture output`);
+}
+
+export function captureFileName(id: string, viewport: string): string {
+  assertCaptureIdentifier(id, "state ID");
+  assertCaptureIdentifier(viewport, "viewport name");
+  return `${id}.${viewport}`;
 }

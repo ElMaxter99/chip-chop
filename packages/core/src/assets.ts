@@ -58,7 +58,7 @@ export interface CachedAsset {
 }
 
 /** Downloads a URL once and replays it from `<assetsDir>/external/` afterwards. */
-export async function downloadCached(assetsDir: string, url: string): Promise<CachedAsset> {
+export async function downloadCached(assetsDir: string, url: string, signal?: AbortSignal): Promise<CachedAsset> {
   const dir = join(assetsDir, "external");
   const hash = createHash("sha1").update(url).digest("hex").slice(0, 16);
   const metaPath = join(dir, `${hash}.json`);
@@ -67,7 +67,8 @@ export async function downloadCached(assetsDir: string, url: string): Promise<Ca
     const meta = readStructured<{ status: number; contentType: string }>(metaPath);
     return { status: meta.status, contentType: meta.contentType, body: readFileSync(bodyPath) };
   }
-  const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  const timeout = AbortSignal.timeout(20000);
+  const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
   const body = Buffer.from(await res.arrayBuffer());
   const contentType = res.headers.get("content-type") ?? "application/octet-stream";
   if (res.ok) {

@@ -138,8 +138,7 @@ test("update --check: stable ignores the rc and the draft; latest takes the rc",
   const sb = sandbox();
   const s = await chipchop(sb.env, "update", "--check", "--channel", "stable");
   assert.equal(s.status, 10, s.stdout + s.stderr); // 10 = update available
-  assert.match(s.stdout, new RegExp(`${currentVersion().replace(/\./g, "\\.")} -> ${STABLE.replace(/\./g, "\\.")}\\b`));
-  assert.doesNotMatch(s.stdout, /release candidate|rc\.1|101\.0\.0/);
+  assert.equal(s.stdout.split(/\r?\n/, 1)[0], `update available: ${currentVersion()} -> ${STABLE}`);
   const l = await chipchop(sb.env, "update", "--check", "--channel", "latest");
   assert.equal(l.status, 10, l.stdout + l.stderr);
   assert.match(l.stdout, new RegExp(`-> ${RC.replace(/\./g, "\\.")} \\(release candidate\\)`));

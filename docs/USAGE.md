@@ -36,7 +36,27 @@ powershell -ExecutionPolicy Bypass -File .\chip-chop-<version>-windows\install.p
 Open a new terminal afterwards. Linux and Windows are the validated platforms.
 
 **macOS (untested):** a `chip-chop-<version>-macos.tar.gz` bundle is published too (`tar xzf … && ./chip-chop-*-macos/install.sh`, then add `~/.local/bin` to `~/.zshrc`'s PATH). Nobody has run chip-chop on a real Mac yet; CI only checks that it installs and starts on a macOS runner (informational, it never blocks a release). Expect to find rough edges and report them.
-`build.nodeVersion` (running a legacy build under another Node) only works on Linux through nvm; on Windows start chip-chop under that Node version instead.
+Set `build.nodeVersion` to select the Node version for a legacy build. Without that setting, Chip Chop reads each branch's `.nvmrc` in the build directory or project root. On macOS and Linux, Chip Chop can select an installed version from nvm. On Windows, activate the requested version before launching Chip Chop. If the desktop environment omits npm from its PATH, Chip Chop also checks the normal installation paths.
+
+After confirming the initial project configuration, open **Configuración → Configuración de ejecución**.
+Choose **Todo el proyecto** for defaults or select a specific Git ref to customize Node, the build directory,
+the install and build commands, or the capture server. An unchecked branch section inherits the defaults.
+These settings are stored in `.chipchop/config.yaml`; the `branchOverrides` keys match the selected refs exactly.
+Build overrides inherit individual fields and a server override supplies its own full `serve` section.
+
+![Execution settings for a specific Git branch](screenshots/ui-ejecucion.png)
+
+Open **Espacios de trabajo → Nuevo espacio** to name a comparison and choose its two refs.
+The workspace shows what is ready and what will run next. **Preparar y generar informe** creates the shared
+project catalog if needed, runs both branches, and saves an HTML report. If a branch moves, **Actualizar y continuar**
+can keep the other branch's compatible captures. Each report stays in the space's history with both commit IDs.
+The desktop header keeps **Proyectos**, **IA**, **Ajustes**, and the installed version available while you work inside a project. Reopen the project to continue in the same workspace. Use **Configuración del proyecto → Preparación avanzada** for the traditional project controls.
+Automatic execution inspects the checkout for each ref separately and uses its declared npm
+scripts or local Gulp task. If the build leaves several plausible entry pages, the configured AI provider
+may receive the names of those pages and bounded excerpts of the build configuration. The provider can
+pick an existing page, and Chip Chop checks that the server responds before starting Chromium.
+With the CLI, `--ai-runtime` opts into that consultation. Projects with custom launchers can keep an
+explicit build or server recipe in **Configuración de ejecución**.
 
 (The plain `chip-chop-<version>.tgz` is also attached: `npm install -g ./chip-chop-<version>.tgz` and `npx playwright install chromium`.)
 
@@ -55,15 +75,27 @@ This creates `.chipchop/` with a config, a starter state and flow, `ai.yaml` and
 (`.chipchop/ai/`). Then let your AI CLI read the source and write the rest:
 
 ```bash
-chip-chop ai test claude --model haiku   # confirms the CLI answers
-chip-chop ai run                         # discover -> flows -> mocks, then validate and repair
+chip-chop ai test claude --model haiku --authorize   # confirms the CLI answers
+chip-chop ai run --authorize             # discover -> flows -> mocks, then validate and repair
 ```
 
-Or do the same from the browser with `chip-chop ui` (tab *AI* to choose provider and model per stage,
+Or do the same from the browser with `chip-chop ui` (tab *IA* to choose the provider and model per stage,
 tab *Run* to start it). Review what the AI wrote: states, flows and mocks are plain YAML/JSON.
+The *IA* tab shows the saved choices while it checks the installed tools. Use *Actualizar modelos* to check again or *Probar* to send a small request with the current selection.
 
 Things to check by hand in `.chipchop/config.yaml` for an old AngularJS app: the build and serve commands,
 the Node version the build needs (`build.nodeVersion`), and the external image hosts.
+
+For static build output, set `serve.staticDir` to the directory that contains `index.html`
+and use `serve.url: http://localhost:{port}`. Chip Chop serves these files on loopback.
+Keep `serve.command` for dev servers and server-rendered apps.
+With the legacy `npx --yes http-server . -p {port} -s` recipe, Chip Chop checks for
+`index.html` at the root after the build and can then use a single match inside a
+conventional output directory such as `dist`, `build` or `www`. If the build uses a
+custom directory, Chip Chop can also select a single `index.html` created or updated
+by the build. When it cannot choose, the log lists possible entry pages found in the
+checkout. Set `serve.staticDir` explicitly when there are multiple candidates. For an
+entry with a different filename, set `serve.readyPath` and use that page in the catalog.
 
 AngularJS notes (the reference is `examples/angularjs-demo`, run in CI):
 
@@ -79,18 +111,21 @@ AngularJS notes (the reference is `examples/angularjs-demo`, run in CI):
   `<a>` without `href` has no button/link role either: use `selector` or `text`.
 - Animations are frozen from the first paint (not only before the screenshot), so `ngAnimate` modals finish at once.
 
+`--authorize` is the explicit opt-in for unattended runs that invoke a provider or may install, build or serve project code. Interactive runs ask for approval. A checkout makes a separate copy for capture. Project scripts still run with the app user's permissions.
+
+The comparison checks the recorded browser, system, capture settings, inventory and mock responses, including fixture files. For an intentional difference, use **Permitir capturas incompatibles** or `--allow-incompatible`. The report lists the differences. Captures without compatibility metadata should be regenerated. Cancelled captures stay in `.chipchop/runs/` with a cancelled manifest and cannot be reused for a comparison.
+
 ## The local app
 
 `chip-chop ui` opens the app in your browser (it only listens on 127.0.0.1 and needs the link it prints).
-Tabs: **Proyecto** (create `.chipchop`, generate with AI, validate, environment check), **IA** (provider and
-model per stage, with a *Probar* button), **Comparar** (pick two branches, live log, result, open report),
-**Informes** and **Actualizar** (version button, top right). The interface is in Spanish for now.
+Tabs: **Espacios de trabajo** (guided comparison), **Informes** (all saved reports), and **Configuración**
+(framework, runtime, AI and manual comparison). Use the version button for **Actualizar**.
 
 ## 3. Compare
 
 ```bash
-chip-chop compare --base develop --head my-branch              # restyle: only pixels may change
-chip-chop compare --base develop --head my-branch --mode flow-audit   # new flows are expected
+chip-chop compare --base develop --head my-branch --authorize  # restyle: only pixels may change
+chip-chop compare --base develop --head my-branch --mode flow-audit --authorize   # new flows are expected
 ```
 
 Each ref is checked out into a temporary git worktree, built, served and captured; nothing in your

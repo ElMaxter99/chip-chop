@@ -171,29 +171,37 @@ function scanFile(rel: string, text: string, out: { routes: ScanRoute[]; modals:
     out.modals.push({ templateUrl: str(body, "templateUrl"), controller: ident(body, "controller"), file: rel, via: `${m[1]}.${m[2]}` });
   }
 
-  // Red: $http.get('/x'), $http({ method, url }), $resource('/x/:id'), fetch, axios
-  const addEndpoint = (method: string, url: string, after: string): void => {
+  // Keep the call offsets even when the URL is computed, so planning can send those files to the mocks stage.
+  const detectedCalls = new Set<number>();
+  const addEndpoint = (method: string, url: string, after: string, index: number): void => {
     const resolved = !/\$\{/.test(url) && !/^\s*[+]/.test(after);
+    detectedCalls.add(index);
     out.endpoints.push({ method: method.toUpperCase(), url, file: rel, resolved });
     if (!resolved) out.unresolved.push(`${rel}: URL calculada (${method.toUpperCase()} ${url}…)`);
     hasNetwork = true;
   };
-  for (const m of text.matchAll(/\$http\.(get|post|put|patch|delete|head|jsonp)\(\s*(['"`])([^'"`]*)\2/g)) addEndpoint(m[1] === "jsonp" ? "GET" : m[1]!, m[3]!, text.slice(m.index! + m[0].length, m.index! + m[0].length + 6));
-  for (const m of text.matchAll(/(?:axios|http|api|this\.http)\.(get|post|put|patch|delete)\(\s*(['"`])(\/?[^'"`]*)\2/g)) if (/^\/|^https?:/.test(m[3]!)) addEndpoint(m[1]!, m[3]!, text.slice(m.index! + m[0].length, m.index! + m[0].length + 6));
-  for (const m of text.matchAll(/\$http\(\s*(\{)/g)) {
+  const clients = /(?:\$http|\baxios|\bhttp|\bapi|\bthis\.http)\.(get|post|put|patch|delete|head|jsonp)\s*\(\s*(['"`])([^'"`]*)\2/g;
+  for (const m of text.matchAll(clients)) {
+    if (!m[0].startsWith("$http") && !/^(?:\/|https?:)/.test(m[3]!)) continue;
+    addEndpoint(m[1] === "jsonp" ? "GET" : m[1]!, m[3]!, text.slice(m.index! + m[0].length), m.index!);
+  }
+  for (const m of text.matchAll(/\$http\s*\(\s*(\{)/g)) {
     const body = balanced(text, m.index! + m[0].length - 1);
     const url = str(body, "url");
-    if (url !== undefined) addEndpoint(str(body, "method") ?? "GET", url, "");
-    else {
-      hasNetwork = true;
-      out.unresolved.push(`${rel}: llamada $http con URL dinámica`);
-    }
+    if (url !== undefined) addEndpoint(str(body, "method") ?? "GET", url, "", m.index!);
   }
-  for (const m of text.matchAll(/\$resource\(\s*(['"`])([^'"`]*)\1/g)) {
+  for (const m of text.matchAll(/\$resource\s*\(\s*(['"`])([^'"`]*)\1/g)) {
+    for (const method of ["GET", "POST", "PUT", "DELETE"]) addEndpoint(method, m[2]!, "", m.index!);
+  }
+  for (const m of text.matchAll(/\bfetch\s*\(\s*(['"`])((?:\/|https?:)[^'"`]*)\1(\s*\+)?(?:\s*,\s*\{[^}]*method\s*:\s*['"](\w+)['"])?/g)) {
+    addEndpoint(m[4] ?? "GET", m[2]!, m[3] ?? "", m.index!);
+  }
+  const calls = /(?:\$http|\$resource|\bfetch|\baxios|\$\.ajax|(?:\$http|\baxios|\bhttp|\bapi|\bthis\.http)\.(?:get|post|put|patch|delete|head|jsonp|request))\s*\(/g;
+  for (const call of text.matchAll(calls)) {
+    if (detectedCalls.has(call.index!)) continue;
     hasNetwork = true;
-    for (const method of ["GET", "POST", "PUT", "DELETE"]) addEndpoint(method, m[2]!, "");
+    out.unresolved.push(`${rel}: llamada de red con URL o método sin resolver (${call[0].slice(0, -1).trim()})`);
   }
-  for (const m of text.matchAll(/\bfetch\(\s*(['"`])(\/[^'"`]*)\1(?:\s*,\s*\{[^}]*method\s*:\s*['"](\w+)['"])?/g)) addEndpoint(m[3] ?? "GET", m[2]!, "");
   return { hasRoutes, hasNetwork };
 }
 

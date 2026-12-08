@@ -3,8 +3,8 @@
 // proceso y la muestra en la misma ventana. Sin Node ni terminal.
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell } from "electron";
 import electronUpdater from "electron-updater";
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -17,7 +17,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const coreDir = process.env.CHIPCHOP_CORE || (app.isPackaged ? path.join(process.resourcesPath, "core") : path.join(here, "..", "packages", "core"));
 const requireCore = createRequire(path.join(coreDir, "package.json"));
 const statePath = () => path.join(app.getPath("userData"), "state.json");
-const HOME_GO = "chipchop-home:";
+const homeUrls = new Map([
+  ["chipchop-home://go", "proyectos"],
+  ["chipchop-home://ia", "ia"],
+  ["chipchop-home://ajustes", "ajustes"],
+]);
 
 const SMOKE = process.env.CHIPCHOP_SMOKE === "1";
 if (SMOKE) app.setPath("userData", mkdtempSync(path.join(tmpdir(), "cc-smoke-data-"))); // la prueba automática no toca el estado real
@@ -26,9 +30,12 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 let win = null;
 let ui = null;
+const projectServers = new Map();
+const removingProjects = new Set();
 let core = null;
 let installingChromium = false;
 let runningJobs = 0;
+let userPath = Promise.resolve();
 
 // ───────── Ventana: recordar tamaño y posición ─────────
 function restoredBounds() {
@@ -56,12 +63,12 @@ const saveWindowSoon = () => {
 };
 
 // ───────── Avisos del sistema al terminar un trabajo largo ─────────
-const JOB_NAMES = { capture: "La captura", compare: "La comparación", ai: "La generación con IA" };
+const JOB_NAMES = { validate: "La validación de capturas", capture: "La captura", compare: "La comparación", ai: "La generación con IA" };
 function onJob({ title, state }) {
   if (state === "start") return void runningJobs++;
   runningJobs = Math.max(0, runningJobs - 1);
   const name = JOB_NAMES[title];
-  if (!name || !Notification.isSupported() || (win && !win.isDestroyed() && win.isFocused())) return;
+  if (state === "cancelled" || !name || !Notification.isSupported() || (win && !win.isDestroyed() && win.isFocused())) return;
   const n = new Notification({ title: state === "done" ? `${name} ha terminado` : `${name} ha fallado`, body: state === "done" ? "Vuelve a Chip Chop para ver el resultado." : "Abre Chip Chop para ver el error.", silent: false });
   n.on("click", () => {
     if (!win || win.isDestroyed()) return;
@@ -128,11 +135,13 @@ function fixPath() {
     } catch {
       return resolve();
     }
-    const timer = setTimeout(() => { child.kill(); resolve(); }, 4000);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill(); resolve(); }, 4000);
     child.stdout.on("data", (d) => (out += d));
     child.on("error", () => { clearTimeout(timer); resolve(); });
-    child.on("close", () => {
+    child.on("close", (code) => {
       clearTimeout(timer);
+      if (timedOut || code !== 0) return resolve();
       const p = out.trim().split("\n").pop();
       if (p && p.includes("/")) process.env.PATH = p;
       resolve();
@@ -142,8 +151,8 @@ function fixPath() {
 
 async function loadCore() {
   const url = (f) => pathToFileURL(path.join(coreDir, "dist", f)).href;
-  const [server, updater, ai, doctor, init, aiInfo] = await Promise.all([import(url("server.js")), import(url("updater.js")), import(url("ai.js")), import(url("doctor.js")), import(url("init.js")), import(url("aiInfo.js"))]);
-  return { startUi: server.startUi, checkForUpdate: updater.checkForUpdate, getChannel: updater.getChannel, setChannel: updater.setChannel, currentVersion: updater.currentVersion, loadAiConfig: ai.loadAiConfig, globalAiPath: ai.globalAiPath, doctor: doctor.doctor, aiInfo: aiInfo.aiInfo, aiProblems: aiInfo.aiProblems, initProject: init.initProject };
+  const [server, updater, ai, doctor, init, aiInfo, framework, paths] = await Promise.all([import(url("server.js")), import(url("updater.js")), import(url("ai.js")), import(url("doctor.js")), import(url("init.js")), import(url("aiInfo.js")), import(url("framework.js")), import(url("paths.js"))]);
+  return { startUi: server.startUi, checkForUpdate: updater.checkForUpdate, getChannel: updater.getChannel, setChannel: updater.setChannel, currentVersion: updater.currentVersion, loadAiConfig: ai.loadAiConfig, globalAiPath: ai.globalAiPath, systemChecks: doctor.systemChecks, aiInfo: aiInfo.aiInfo, aiProblems: aiInfo.aiProblems, initProject: init.initProject, detectFramework: framework.detectFramework, canonicalProjectPath: paths.canonicalProjectPath, removeProjectData: paths.removeProjectData, hasHtmlReport: paths.hasHtmlReport, projectDataDir: paths.projectDataDir };
 }
 
 // ───────── Chromium (Playwright): se descarga la primera vez, desde la pantalla de Inicio ─────────
@@ -182,10 +191,25 @@ function installChromium() {
 
 // ───────── Proyectos + servidor local ─────────
 async function openProject(appDir, tab) {
+  await userPath;
+  appDir = core.canonicalProjectPath(appDir);
+  if (removingProjects.has(appDir)) throw new Error("Se están eliminando los datos del proyecto.");
   if (!chromiumInstalled()) throw new Error("Falta el navegador de capturas: espera a que termine la descarga.");
-  if (ui) await ui.close().catch(() => {});
-  ui = await core.startUi(appDir, 0, { installUpdate, onJob });
-  const list = projects().filter((p) => p.path !== appDir);
+  if (!projectServers.has(appDir)) {
+    const entry = {};
+    entry.pending = core.startUi(appDir, 0, { installUpdate, onJob }).then((server) => {
+      entry.server = server;
+      return server;
+    }, (error) => {
+      projectServers.delete(appDir);
+      throw error;
+    });
+    projectServers.set(appDir, entry);
+  }
+  const server = await projectServers.get(appDir).pending;
+  if (removingProjects.has(appDir)) throw new Error("Se están eliminando los datos del proyecto.");
+  ui = server;
+  const list = projects().filter((p) => core.canonicalProjectPath(p.path) !== appDir);
   list.unshift({ path: appDir, lastOpened: Date.now() });
   saveProjects(list);
   win.setTitle(`Chip Chop · ${path.basename(appDir)}`);
@@ -199,22 +223,41 @@ async function showUiTab(tab) {
   return win.webContents.executeJavaScript(`(function(){var b=document.querySelector('[data-tab="${tab}"]');if(!b)return false;b.click();return true})()`).catch(() => false);
 }
 
-async function goHome() {
+async function goHome(tab = "proyectos") {
   if (!win || win.isDestroyed()) createWindow();
-  if (ui) {
-    await ui.close().catch(() => {});
-    ui = null;
-  }
+  ui = null;
   win.setTitle("Chip Chop");
-  await win.loadFile(path.join(here, "home", "index.html"));
+  await win.loadFile(path.join(here, "home", "index.html"), { query: { tab } });
+}
+
+async function removeProject(dir) {
+  if (!projects().some((p) => p.path === dir)) throw new Error("Proyecto desconocido");
+  const key = core.canonicalProjectPath(dir);
+  if (removingProjects.has(key)) throw new Error("Se están eliminando los datos del proyecto.");
+  removingProjects.add(key);
+  try {
+    const entry = projectServers.get(key);
+    if (entry) {
+      const server = await entry.pending.catch(() => undefined);
+      if (server) {
+        if (ui === server) await goHome();
+        await server.close();
+      }
+      projectServers.delete(key);
+    }
+    await core.removeProjectData(key);
+    const remaining = projects().filter((p) => core.canonicalProjectPath(p.path) !== key);
+    writeState({ projects: remaining, appDir: undefined, setupDone: true });
+  } finally { removingProjects.delete(key); }
 }
 
 function createWindow() {
   const rb = restoredBounds();
   win = new BrowserWindow({ width: rb.width, height: rb.height, ...(rb.x !== undefined ? { x: rb.x, y: rb.y } : {}), minWidth: 900, minHeight: 600, autoHideMenuBar: process.platform !== "darwin", backgroundColor: "#F1DFB8", title: "Chip Chop", icon: path.join(here, "build", "icon.png"), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(here, "preload.cjs") } });
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(HOME_GO)) {
-      goHome();
+    const homeTab = homeUrls.get(url.replace(/\/$/, ""));
+    if (homeTab) {
+      void goHome(homeTab).catch((error) => console.error("No se pudo abrir Inicio:", error));
       return { action: "deny" };
     }
     if (ui && url.startsWith(new URL(ui.url).origin)) return { action: "allow" }; // los informes se abren en otra ventana
@@ -228,18 +271,14 @@ function createWindow() {
       shell.openExternal(url);
     }
   });
-  // En la interfaz de un proyecto se añade un botón para volver al Inicio.
-  win.webContents.on("did-finish-load", () => {
-    if (!ui || !win.webContents.getURL().startsWith(new URL(ui.url).origin)) return;
-    win.webContents.executeJavaScript(`(function(){var t=document.querySelector('.top-in');if(!t||document.getElementById('cc-home'))return;var b=document.createElement('button');b.id='cc-home';b.className='ver';b.textContent='‹ Inicio';b.onclick=function(){window.open('${HOME_GO}//go')};t.prepend(b)})()`).catch(() => {});
-  });
   if (rb.maximized) win.maximize();
   for (const ev of ["resize", "move", "maximize", "unmaximize"]) win.on(ev, saveWindowSoon);
   win.on("close", (e) => {
     saveWindowState();
-    if (runningJobs > 0 && process.env.CHIPCHOP_SMOKE !== "1") {
-      const r = dialog.showMessageBoxSync(win, { type: "warning", buttons: ["Seguir esperando", "Cerrar y cancelar"], defaultId: 0, cancelId: 0, title: "Hay un trabajo en marcha", message: "Hay una captura, comparación o generación en curso.", detail: "Si cierras ahora se cancelará y tendrás que repetirla." });
+    if (!quitting && !quitApproved && runningJobs > 0 && process.env.CHIPCHOP_SMOKE !== "1") {
+      const r = dialog.showMessageBoxSync(win, { type: "warning", buttons: ["Seguir esperando", "Cerrar y cancelar"], defaultId: 0, cancelId: 0, title: "Hay un trabajo en marcha", message: "Hay una captura, comparación o generación en curso.", detail: "Si cierras ahora se cancelará y se conservarán las capturas parciales." });
       if (r === 0) e.preventDefault();
+      else quitApproved = true;
     }
   });
   win.on("closed", () => (win = null));
@@ -301,6 +340,7 @@ function lastReport(dir) {
   let best = null;
   try {
     for (const d of readdirSync(root)) {
+      if (!core.hasHtmlReport(dir, d)) continue;
       try {
         const r = JSON.parse(readFileSync(path.join(root, d, "report.json"), "utf8"));
         const at = Date.parse(r.generatedAt);
@@ -319,56 +359,18 @@ function lastReport(dir) {
   return best && { ...best, generatedAt: best.at, at: undefined };
 }
 
-/** Elige el marco por las dependencias del package.json; si no se reconoce, «other». */
-function guessFramework(dir) {
-  try {
-    const pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
-    const d = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
-    if (d["@angular/core"]) return "angular";
-    if (d.angular) return "angularjs";
-    if (d.react || d.next) return "react";
-  } catch {
-    /* sin package.json legible */
-  }
-  return "other";
-}
-
-function gitCheck() {
-  const r = spawnSync("git", ["--version"], { encoding: "utf8", timeout: 8000 });
-  const v = r.error || r.status !== 0 ? "" : String(r.stdout).trim();
-  return { name: "git", ok: !!v, detail: v || "not found on PATH", required: true };
-}
-
-async function homeState(refreshAi = false) {
-  let checks = [];
-  let aiError = "";
-  // doctor (git, navegador, herramientas) y la lectura de modelos de la IA tardan: se lanzan a la vez.
-  let cfg0 = null;
-  try {
-    cfg0 = core.loadAiConfig(app.getPath("userData"));
-  } catch {
-    /* el error se explica más abajo */
-  }
-  const infoP = cfg0 ? core.aiInfo(cfg0, refreshAi).catch(() => ({})) : null;
-  try {
-    checks = await core.doctor(app.getPath("userData"));
-  } catch (e) {
-    // doctor lee el ai.yaml global: si está roto no hay lista de herramientas, pero git sí se puede comprobar
-    aiError = String(e?.message ?? e);
-    checks = [gitCheck()];
-  }
+function homeState() {
   let ai = { providers: {}, stages: {}, globalPath: core.globalAiPath(), error: "" };
   try {
     const cfg = core.loadAiConfig(app.getPath("userData"));
-    ai = { providers: cfg.providers, stages: cfg.stages, globalPath: core.globalAiPath(), error: "", info: {}, problems: [] };
-    ai.info = (await infoP) ?? (await core.aiInfo(cfg, refreshAi).catch(() => ({})));
-    ai.problems = core.aiProblems(cfg, ai.info);
+    ai = { ...ai, providers: cfg.providers, stages: cfg.stages };
   } catch (e) {
-    ai.error = String(e?.message ?? e) || aiError; // el ai.yaml global está mal escrito: la pantalla de IA lo explica
+    ai.error = String(e?.message ?? e);
   }
+  const savedProjects = projects();
   return {
     smoke: SMOKE,
-    setupDone: SMOKE || Boolean(readState().setupDone) || projects().length > 0,
+    setupDone: SMOKE || Boolean(readState().setupDone) || savedProjects.length > 0,
     os: process.platform,
     version: app.getVersion(),
     platform: `${process.platform} ${process.arch}`,
@@ -377,10 +379,9 @@ async function homeState(refreshAi = false) {
     cssHref: pathToFileURL(path.join(coreDir, "ui", "style.css")).href,
     aiEditorHref: pathToFileURL(path.join(coreDir, "ui", "ai-editor.js")).href,
     updateModalHref: pathToFileURL(path.join(coreDir, "ui", "update-modal.js")).href,
-    logoHref: pathToFileURL(path.join(here, "build", "icon.png")).href,
+    logoHref: pathToFileURL(path.join(coreDir, "ui", "favicon.svg")).href,
     chromium: { installed: chromiumInstalled() },
-    projects: projects().map((p) => ({ path: p.path, name: path.basename(p.path), lastOpened: p.lastOpened || 0, exists: existsSync(p.path), initialized: existsSync(path.join(p.path, ".chipchop")), framework: guessFramework(p.path), lastReport: lastReport(p.path) })),
-    checks: checks.filter((c) => c.name !== "chromium"),
+    projects: savedProjects.map((p) => ({ path: p.path, name: path.basename(p.path), lastOpened: p.lastOpened || 0, exists: existsSync(p.path), initialized: existsSync(path.join(p.path, ".chipchop")), framework: core.detectFramework(p.path).framework, task: projectServers.get(core.canonicalProjectPath(p.path))?.server?.task(), lastReport: lastReport(p.path) })),
     ai,
   };
 }
@@ -411,7 +412,7 @@ function initProjectIn(dir, framework) {
   if (!projects().some((p) => p.path === dir)) throw new Error("Proyecto desconocido");
   if (!existsSync(dir)) throw new Error("La carpeta ya no existe");
   if (existsSync(path.join(dir, ".chipchop"))) throw new Error("Este proyecto ya está inicializado");
-  const fw = framework === undefined ? guessFramework(dir) : framework;
+  const fw = framework === undefined ? core.detectFramework(dir).framework : framework;
   if (!FRAMEWORKS.includes(fw)) throw new Error("Marco no válido");
   const r = core.initProject(dir, { framework: fw });
   return { created: r.created, skipped: r.skipped, framework: fw };
@@ -419,8 +420,18 @@ function initProjectIn(dir, framework) {
 
 function registerIpc() {
   ipcMain.handle("home:finishSetup", () => writeState({ setupDone: true }));
-  ipcMain.handle("home:aiInfo", async () => { const cfg = core.loadAiConfig(app.getPath("userData")); const info = await core.aiInfo(cfg, true); return { info, problems: core.aiProblems(cfg, info) }; });
-  ipcMain.handle("home:state", (_e, opts) => homeState(Boolean(opts && opts.refreshAi)));
+  ipcMain.handle("home:aiInfo", async (_e, refresh) => {
+    await userPath;
+    const cfg = core.loadAiConfig(app.getPath("userData"));
+    const info = await core.aiInfo(cfg, Boolean(refresh));
+    return { info, problems: core.aiProblems(cfg, info) };
+  });
+  ipcMain.handle("home:systemChecks", async () => {
+    await userPath;
+    return core.systemChecks();
+  });
+  ipcMain.handle("home:state", () => homeState());
+  ipcMain.handle("home:tasks", () => projects().map(({ path }) => ({ path, task: projectServers.get(core.canonicalProjectPath(path))?.server?.task() })));
   ipcMain.handle("home:addProject", async () => {
     const r = await dialog.showOpenDialog(win, { title: "Elige la carpeta del proyecto (la app que quieres auditar)", properties: ["openDirectory", "createDirectory"] });
     if (r.canceled) return null;
@@ -441,7 +452,14 @@ function registerIpc() {
     await openProject(dir);
     return dir;
   });
-  ipcMain.handle("home:removeProject", (_e, dir) => saveProjects(projects().filter((p) => p.path !== dir)));
+  ipcMain.handle("home:removeProject", (event, dir, confirmed) => {
+    const page = new URL(event.senderFrame.url);
+    page.search = "";
+    if (confirmed !== true || event.sender !== win?.webContents || page.href !== pathToFileURL(path.join(here, "home", "index.html")).href) {
+      throw new Error("Confirma la eliminación desde Tus proyectos.");
+    }
+    return removeProject(dir);
+  });
   ipcMain.handle("home:checkUpdate", () => core.checkForUpdate().catch((e) => ({ error: e.message, channel: core.getChannel(), available: false })));
   ipcMain.handle("home:installUpdate", () => installUpdate(send));
   ipcMain.handle("home:setChannel", (_e, c) => {
@@ -474,27 +492,39 @@ app.on("second-instance", (_e, argv, cwd) => {
   }
 });
 app.on("window-all-closed", () => app.quit());
-app.on("before-quit", () => {
-  ui?.close().catch(() => {});
+let quitting = false;
+let quitApproved = false;
+app.on("before-quit", (event) => {
+  if (quitting || !projectServers.size) return;
+  event.preventDefault();
+  if (runningJobs > 0 && !quitApproved) {
+    const choice = dialog.showMessageBoxSync(...(win ? [win] : []), {
+      type: "warning", buttons: ["Seguir trabajando", "Cancelar tareas y salir"], defaultId: 0, cancelId: 0,
+      title: "Hay tareas en curso", message: "Si sales, se cancelarán las tareas y se conservarán las capturas parciales.",
+    });
+    if (choice === 0) return;
+  }
+  quitting = true;
+  Promise.allSettled([...projectServers.values()].map(({ pending }) => pending.then((server) => server.close()))).then(() => app.quit());
 });
 
 app.whenReady().then(async () => {
   // La ventana sale ya, con el logo animado, y va contando qué está haciendo mientras arranca el resto.
   createWindow();
   await win.loadFile(path.join(here, "home", "splash.html")).catch(() => {});
-  const boot = (m) => win?.webContents.executeJavaScript(`window.__boot&&window.__boot(${JSON.stringify(m)})`).catch(() => {});
+  const boot = (message, detail) => win?.webContents.executeJavaScript(
+    `window.__boot?.(${JSON.stringify(message)}, ${JSON.stringify(detail)})`
+  ).catch(() => {});
   const t0 = Date.now();
   const lap = (what) => console.log(`[arranque] ${what}: ${Date.now() - t0} ms`);
   buildMenu();
   try {
-    await boot("Preparando el entorno y tus herramientas…");
-    await fixPath();
-    lap("PATH del usuario");
-    await boot("Cargando el motor de chip-chop…");
+    await boot("Cargando el motor de capturas…", "Estamos cargando el código que abre y compara tus proyectos.");
+    userPath = fixPath().then(() => lap("PATH del usuario"));
     core = await loadCore();
     registerIpc();
     lap("motor cargado");
-    await boot("Abriendo la pantalla de inicio…");
+    await boot("Abriendo la pantalla de Inicio…", "A continuación se cargarán tus proyectos y el estado del navegador de capturas.");
     await goHome();
     lap("pantalla de inicio cargada");
     if (SMOKE) {
@@ -521,7 +551,12 @@ app.whenReady().then(async () => {
       // 2) último informe
       const rep = path.join(proj, ".chipchop", "reports", "main__vs__rama");
       mkdirSync(rep, { recursive: true });
-      writeFileSync(path.join(rep, "report.json"), JSON.stringify({ app: "x", base: { name: "main" }, head: { name: "rama" }, mode: "restyle", generatedAt: "2026-01-15T10:00:00Z", summary: { identical: 2, visualOnly: 1, structural: 0, added: 0, removed: 0, failed: 0 }, states: [] }));
+      const report = { app: "x", base: { name: "main" }, head: { name: "rama" }, mode: "restyle", generatedAt: "2026-01-15T10:00:00Z", summary: { identical: 2, visualOnly: 1, structural: 0, added: 0, removed: 0, failed: 0 }, states: [] };
+      writeFileSync(path.join(rep, "report.json"), JSON.stringify(report));
+      writeFileSync(path.join(rep, "report.html"), "<h1>Informe de prueba</h1>");
+      const orphan = path.join(proj, ".chipchop", "reports", "incompleto");
+      mkdirSync(orphan);
+      writeFileSync(path.join(orphan, "report.json"), JSON.stringify({ ...report, generatedAt: "2026-02-01T10:00:00Z" }));
       writeFileSync(path.join(proj, ".chipchop", "reports", "roto.json"), "{");
       st = await run('window.chipchop.invoke("home:state")');
       const lr = st.projects[0].lastReport;
@@ -530,25 +565,106 @@ app.whenReady().then(async () => {
       await win.loadFile(path.join(here, "home", "index.html"));
       const dom = await run(`new Promise((ok)=>{var n=0;(function w(){var t=document.getElementById("proyectos");if(t&&t.querySelector(".proj")||n++>100)return ok({tabs:document.querySelectorAll('[role=tab]').length,sel:document.querySelectorAll('[role=tab][aria-selected=true]').length,rep:/3 estados/.test(t.textContent)&&/cambios/.test(t.textContent),btn:!!t.querySelector("[data-reports]"),init:!!t.querySelector("[data-init]")});setTimeout(w,50)})()})`);
       must(dom.tabs === 3 && dom.sel === 1 && dom.rep && dom.btn && !dom.init, `DOM de Inicio ${JSON.stringify(dom)}`);
+      must(await run(`(() => {
+        const brand = document.getElementById("cc-home");
+        document.getElementById("tab-ajustes").click();
+        brand.querySelector("img").click();
+        return brand === document.querySelector(".top-in").firstElementChild &&
+          brand.querySelector("img").src.endsWith("/favicon.svg") &&
+          document.getElementById("tab-proyectos").getAttribute("aria-selected") === "true";
+      })()`), "la marca de Inicio debe abrir Proyectos");
       // 4) ai.yaml global roto: la pantalla de IA lo dice (y git se sigue comprobando)
       const home = mkdtempSync(path.join(tmpdir(), "cc-smoke-home-"));
       const prev = process.env.CHIPCHOP_HOME;
       process.env.CHIPCHOP_HOME = home;
       writeFileSync(path.join(home, "ai.yaml"), "stages: [\n  : :");
       const broken = await homeState();
-      must(broken.ai.error && broken.checks.some((c) => c.name === "git"), "ai.yaml roto debe informar");
+      must(broken.ai.error && (await run('window.chipchop.invoke("home:systemChecks")')).some((c) => c.name === "git"), "ai.yaml roto debe informar");
       await win.loadFile(path.join(here, "home", "index.html"));
+      await run(`new Promise((resolve) => {
+        function openAi() {
+          if (document.getElementById("boot")) return setTimeout(openAi, 25);
+          document.getElementById("tab-ia").click();
+          resolve();
+        }
+        openAi();
+      })`);
       const ai = await run(`new Promise((ok)=>{var n=0;(function w(){var t=document.getElementById("ia");if(t&&t.querySelector("[data-ai-error]")||n++>100)return ok(!!(t&&t.querySelector("[data-ai-error]")&&!t.querySelector("#saveAi")));setTimeout(w,50)})()})`);
       must(ai === true, "la pantalla de IA debe mostrar el error del ai.yaml");
       if (prev === undefined) delete process.env.CHIPCHOP_HOME;
       else process.env.CHIPCHOP_HOME = prev;
       const st2 = `${st.version} ${st.projects.length}`;
       await ui?.close();
+      const removalHome = mkdtempSync(path.join(tmpdir(), "cc-smoke-removal-"));
+      process.env.CHIPCHOP_HOME = removalHome;
       ui = await core.startUi(proj, 0, { installUpdate });
+      const smokeServer = ui;
       await win.loadURL(ui.url);
       must(await showUiTab("informes"), "no se pudo abrir la pestaña Informes del proyecto");
       const uiTitle = await win.webContents.executeJavaScript("document.title");
       const api = await win.webContents.executeJavaScript('fetch("/api/project").then(r=>r.json()).then(j=>"ok")').catch((e) => `ERR ${e}`);
+      must(await run(`(() => {
+        const brand = document.querySelector(".top-in").firstElementChild;
+        return brand.id === "cc-home" && brand.querySelector("img").src.endsWith("/favicon.svg") &&
+          brand.querySelector(".brand").textContent === "chip-chop";
+      })()`), "la cabecera de proyecto debe empezar por el logo y el nombre");
+      const navLabels = '[...document.querySelectorAll(".app-nav button")].map(b => b.textContent).join(" · ")';
+      const projectNav = await run(navLabels);
+      must(projectNav === "Proyectos · IA · Ajustes", "secciones comunes en el proyecto");
+      for (const [selector, tab] of [["[data-home=ia]", "ia"], ["[data-home=ajustes]", "ajustes"], ["#ver", "ajustes"], ["[data-home=proyectos]", "proyectos"], ["#cc-home .brand", "proyectos"]]) {
+        await win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(selector)}).click()`, true).catch(() => {});
+        for (let attempt = 0; attempt < 100 && !win.webContents.getURL().startsWith("file:"); attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        must(win.webContents.getURL().startsWith("file:"), `${selector} abre Inicio`);
+        must(await run(`new Promise((resolve) => {
+          let attempts = 0;
+          function waitForTab() {
+            const tab = document.querySelector("#tab-${tab}[aria-selected=true]");
+            if (tab && document.querySelector("#ver")?.textContent !== "v…") return resolve(true);
+            if (++attempts >= 100) return resolve(false);
+            setTimeout(waitForTab, 50);
+          }
+          waitForTab();
+        })`), `${selector} selecciona ${tab}`);
+        must(await run(navLabels) === projectNav, "Inicio y Proyecto deben mostrar las mismas secciones");
+        await win.loadURL(smokeServer.url);
+      }
+      // 5) El modal cancela sin borrar, y al confirmar desaparecen los datos locales y el historial de ese proyecto.
+      const work = core.projectDataDir(proj);
+      mkdirSync(path.join(work, "workspaces"), { recursive: true });
+      writeFileSync(path.join(work, "base"), "develop");
+      writeFileSync(path.join(work, "workspaces", "0123456789abcdef.json"), "{}");
+      const source = path.join(proj, "index.html");
+      const globalSetting = path.join(removalHome, "preferences.txt");
+      writeFileSync(source, "<h1>Mi proyecto</h1>");
+      writeFileSync(globalSetting, "preferencias compartidas");
+      projectServers.set(core.canonicalProjectPath(proj), { pending: Promise.resolve(smokeServer), server: smokeServer });
+      await goHome();
+      const waitForRemove = `new Promise((resolve) => {
+        let attempts = 0;
+        const check = () => document.querySelector("[data-rm]") ? resolve(true) : ++attempts < 100 ? setTimeout(check, 50) : resolve(false);
+        check();
+      })`;
+      must(await run(waitForRemove), "debe aparecer Eliminar proyecto");
+      must(await run(`(() => {
+        document.querySelector("[data-rm]").click();
+        const d = document.querySelector("[role=alertdialog]");
+        const canCancel = document.activeElement?.textContent === "Cancelar";
+        const explains = d?.textContent.includes(".chipchop");
+        d.querySelector("button").click();
+        return canCancel && explains;
+      })()`), "el modal explica el borrado y selecciona Cancelar");
+      must(existsSync(rep) && existsSync(work), "Cancelar conserva los datos");
+      await run(`document.querySelector("[data-rm]").click(); document.querySelector("[role=alertdialog] .modal-f .p").click()`);
+      for (let attempt = 0; attempt < 100 && projects().length; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      must(projects().length === 0 && !existsSync(path.join(proj, ".chipchop")) && !existsSync(work), "confirmar elimina la lista y los datos guardados");
+      must(!smokeServer.server.listening && existsSync(source) && existsSync(globalSetting), "cerrar el servidor y conservar el código y los ajustes comunes");
+      saveProjects([{ path: proj, lastOpened: 0 }]);
+      const fresh = await homeState();
+      must(!fresh.projects[0].initialized && !fresh.projects[0].lastReport && !fresh.projects[0].task, "al volver a añadir no reaparecen los datos borrados");
       console.log(`SMOKE_OK home=${title} state=${st2} init=${init.created.length} report=${lr.result} aiError=${broken.ai.error ? "ok" : "no"} ui=${uiTitle} project=${api} app=${app.getVersion()}`);
       app.exit(0);
     }

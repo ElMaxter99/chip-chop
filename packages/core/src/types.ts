@@ -1,3 +1,5 @@
+import type { CaptureCompatibility } from "./compatibility.js";
+
 // TypeScript view of the JSON Schemas in packages/schemas.
 // The schemas are the source of truth; keep these in sync with them.
 
@@ -20,8 +22,10 @@ export interface Viewport {
 export interface Config {
   app: string;
   framework: Framework;
+  executionMode?: "auto" | "manual";
   build?: { install?: string; command?: string; cwd?: string; nodeVersion?: string };
-  serve: { command: string; url: string; readyPath?: string; timeoutMs?: number };
+  serve: ({ command: string; staticDir?: never } | { staticDir: string; command?: never }) & { url: string; readyPath?: string; timeoutMs?: number };
+  branchOverrides?: Record<string, { build?: Config["build"]; serve?: Config["serve"] }>;
   viewports?: Viewport[];
   determinism?: {
     fixedTime?: string;
@@ -124,6 +128,11 @@ export interface Mock {
 
 export type StateStatus = "identical" | "visual-only" | "structural" | "added" | "removed" | "failed";
 
+export interface ImageSize {
+  width: number;
+  height: number;
+}
+
 export interface StateResult {
   id: string;
   viewport: string;
@@ -132,11 +141,14 @@ export interface StateResult {
     diffPixels?: number;
     diffRatio?: number;
     baseImage?: string;
+    baseSize?: ImageSize;
     headImage?: string;
+    headSize?: ImageSize;
     diffImage?: string;
   };
   structural?: {
     ariaChanged?: boolean;
+    compatibilityUnverified?: boolean;
     requestsAdded?: string[];
     requestsRemoved?: string[];
     newConsoleErrors?: string[];
@@ -150,6 +162,7 @@ export interface Report {
   head: { name: string; commit?: string };
   mode: "restyle" | "flow-audit";
   generatedAt: string;
+  compatibilityWarnings?: string[];
   summary: {
     identical: number;
     visualOnly: number;
@@ -226,6 +239,10 @@ export interface GraphEdge {
 }
 
 export interface RunInfo {
+  compatibility?: CaptureCompatibility;
+  cancelled?: boolean;
+  startedAt?: string;
+  elapsedMs?: number;
   label: string;
   ref?: string;
   commit?: string;

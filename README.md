@@ -84,13 +84,13 @@ Después ves **Inicio**: tus proyectos, el uso de IA y los ajustes. Al principio
 
 ![Inicio vacío](docs/screenshots/home-vacio.png)
 
-Cada proyecto es la carpeta de una app web. La lista muestra si está configurado, cuándo lo abriste y el resultado de su último informe.
+Cada proyecto es la carpeta de una app web. La lista muestra su nombre, ruta, estado de configuración y último informe. Al abrirlo, la cabecera muestra el nombre de la carpeta. Sitúa el cursor encima para ver la ruta completa.
 
 ![Inicio con proyectos](docs/screenshots/home-proyectos.png)
 
 ### 1. Inicializa el proyecto
 
-En un proyecto *sin inicializar* pulsa **Inicializar** (o ejecuta `chip-chop init` en la carpeta). Crea `.chipchop/` con `config.yaml`, un catálogo inicial y las guías para la IA. No toca el código de tu app ni pisa nada que ya exista. Detecta el framework; puedes forzarlo con `--framework angularjs|angular|react|other`.
+Abre un proyecto sin configurar y confirma el framework propuesto. Chip Chop detecta Angular, AngularJS, React y otras tecnologías web a partir de sus archivos de configuración y dependencias. Para un framework sin guía específica, usa la configuración general. Puedes corregir la propuesta antes de confirmar. Se crea `.chipchop/` con la configuración de partida, el catálogo inicial y las guías para la IA. También puedes usar `chip-chop init` desde la terminal.
 
 Abre `.chipchop/config.yaml` y revisa **cómo se compila y se sirve tu app** (comando de build, directorio de salida o servidor, puerto, viewports). Es lo único que casi siempre hay que tocar a mano.
 
@@ -108,7 +108,13 @@ Después ejecuta `chip-chop validate`: comprueba configuración, estados, flujos
 
 ### 3. Revisa el estado del proyecto
 
+La barra superior de la app de escritorio mantiene **Proyectos**, **IA**, **Ajustes** y la versión en cualquier vista. Debajo tienes **Espacios de trabajo**, **Informes** y **Configuración del proyecto**. Al volver a abrir un proyecto, recuperas el espacio de trabajo que estabas usando.
+
+Desde **Proyectos → Eliminar proyecto…** puedes quitar un proyecto y borrar sus datos de Chip Chop. La confirmación indica que se eliminarán `.chipchop/`, sus espacios de trabajo y su historial de informes. La carpeta del repositorio y su historial de Git se conservan.
+
 En **Proyecto** («Preparar la app»), elige la rama base y la rama a comparar. La IA recibe ambas referencias al generar el catálogo compartido de `.chipchop`. Tras generar, chip-chop levanta ambas ramas, prueba el catálogo en Chromium y muestra los pares de capturas comparables, los fallos y una imagen de muestra por rama. Puedes repetir la prueba con **Validar**. La pestaña **Comparar** conserva las referencias elegidas y usa ese mismo catálogo para el informe.
+
+Puedes volver a **Inicio** mientras se genera el catálogo, se validan capturas o se comparan ramas. La tarjeta del proyecto indica el estado de la tarea. Al volver al proyecto puedes ver el registro y el resultado. Mantén Chip Chop abierto para que la tarea siga en marcha. **Cancelar tarea** detiene el trabajo y conserva en `.chipchop/runs/` las capturas que ya se guardaron. La app pide autorización antes de ejecutar el proveedor de IA o los comandos del proyecto. Si la IA cambia la configuración de compilación o arranque, revisa y vuelve a autorizar esos comandos en **Validar capturas**. Si esperas llamadas de login o de datos y el catálogo tiene cero mocks, usa **Revisar mocks**.
 
 ![Proyecto en la app local](docs/screenshots/ui-proyecto.png)
 
@@ -121,7 +127,7 @@ Pestaña **Comparar**: elige **Base** y **Cabeza** y el modo (`restyle` o `audit
 Equivale a:
 
 ```bash
-chip-chop compare --base develop --head restyle-nuevo --mode restyle
+chip-chop compare --base develop --head restyle-nuevo --mode restyle --authorize
 ```
 
 Si ya capturaste, `--reuse` salta la captura. `capture` captura una sola rama (`--ref`, `--label`, `--only a,b`, `--viewport mobile`).
@@ -136,13 +142,13 @@ Cada estado sale con una etiqueta:
 
 | Etiqueta | Significa |
 |---|---|
-| **Identical** | Idéntico en píxeles, ARIA y peticiones. |
-| **Visual only** | Solo cambian los píxeles (lo esperado en un `restyle`). |
-| **Structural** | Cambia el árbol de accesibilidad, las peticiones o hay errores nuevos de consola. En `restyle` es lo que hay que investigar. |
-| **Added / Removed** | El estado solo existe en una rama (lo esperado en `flow-audit`). |
-| **Failed** | No se pudo capturar en alguna rama. |
+| **Sin cambios** | Coinciden los píxeles y las comprobaciones de accesibilidad y peticiones. |
+| **Cambio visual** | Solo cambian los píxeles. |
+| **Cambio en la interfaz o su comportamiento** | Revisa el detalle de accesibilidad, peticiones, errores de consola o condiciones de captura. |
+| **Pantalla nueva / Pantalla retirada** | El estado solo existe en una rama. |
+| **Captura incompleta** | Alguna rama quedó sin captura. El informe conserva la imagen de la otra rama si está disponible. |
 
-Abre **Compare** en cada estado para ver *Base*, *Head* y el *Diff*; arriba están los cambios de flujo (estados y transiciones nuevos).
+Las capturas de las ramas aparecen juntas. Pulsa una imagen para verla a tamaño completo o abre **Ver mapa de cambios** para ver los píxeles que cambiaron. Después de las capturas puedes consultar las transiciones nuevas o retiradas y las solicitudes sin mock.
 
 ![Ejemplo de diff](docs/screenshots/diff-example.png)
 

@@ -8,9 +8,11 @@
 body{visibility:hidden}
 .hero{display:flex;align-items:center;gap:16px}
 .hero img{width:56px;height:56px}
-.proj{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
-.proj:first-of-type{border-top:0}
-.proj .nm{font-weight:800;font-size:16px}
+.project-list{display:grid;gap:10px}
+.proj{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--sf)}
+.proj:focus-within{border-color:var(--ac)}
+.proj-icon{flex:none;display:grid;place-items:center;width:44px;height:44px;align-self:flex-start;border-radius:8px;background:var(--acs);color:var(--ac);font-size:23px}
+.proj .nm{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-weight:800;font-size:17px;overflow-wrap:anywhere}
 .proj .pt{font:12px "JetBrains Mono",ui-monospace,Consolas,monospace;color:var(--mu);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .empty{padding:24px;border:2px dashed var(--ink);border-radius:8px;text-align:center}
 .ghost{background:transparent;box-shadow:none;border-color:transparent;text-decoration:underline;height:36px}
@@ -19,7 +21,10 @@ body{visibility:hidden}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}}
 .stack{display:flex;flex-direction:column;gap:12px;margin:0 0 16px}.stack:empty{display:none}
 .acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.proj>.grow{display:flex;flex-direction:column;gap:4px;min-width:240px}
+.proj>.grow{display:flex;flex-direction:column;gap:4px;min-width:0}
+.project-task:empty{display:none}
+.project-task-detail{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:760px){.proj .acts{flex-basis:100%}}
 .steps{list-style:none;margin:16px auto 0;padding:0;max-width:560px;text-align:left;display:flex;flex-direction:column;gap:14px}
 .steps li{display:flex;gap:12px;align-items:flex-start}.steps .num{flex:none}
 .skip{position:absolute;left:8px;top:-60px;z-index:10;background:var(--sf);color:var(--ink);border:2px solid var(--ink);border-radius:6px;padding:8px 14px;font-weight:800}
@@ -34,11 +39,11 @@ body:not(.setup) #setup{display:none}body.setup #tabs,body.setup #browser,body.s
 <link rel="stylesheet" href="boot.css">
 </head>
 <body>
-<div id="boot" role="status" aria-live="polite"><svg class="boot-logo" xmlns="http://www.w3.org/2000/svg" width="112" height="112" viewBox="0 0 64 64" aria-hidden="true"><defs><clipPath id="bu"><polygon points="-10,-10 74,-10 74,13 -10,48"/></clipPath><clipPath id="bd"><polygon points="-10,48 74,13 74,74 -10,74"/></clipPath></defs><g clip-path="url(#bu)"><g class="bl-up" fill="#2B1B0E"><path d="M10 30C10 15 22 9 32 9S54 15 54 30Z"/><rect x="29.5" y="3" width="5" height="8" rx="2"/><path d="M15 32H49C49 47 41 58 32 61 23 58 15 47 15 32Z"/></g></g><g clip-path="url(#bd)"><g class="bl-dn" fill="#B8400F"><path d="M10 30C10 15 22 9 32 9S54 15 54 30Z"/><rect x="29.5" y="3" width="5" height="8" rx="2"/><path d="M15 32H49C49 47 41 58 32 61 23 58 15 47 15 32Z"/></g></g><path class="bl-cut" d="M22 44L42 34M24 51L40 43" stroke="#fff" stroke-opacity=".85" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg><h1 class="boot-name">chip-chop</h1><div class="boot-dots" aria-hidden="true"><i></i><i></i><i></i></div><p class="boot-msg">Arrancando…</p><p class="boot-sub"></p></div>
+<div id="boot" role="status" aria-live="polite"><svg class="boot-logo" xmlns="http://www.w3.org/2000/svg" width="112" height="112" viewBox="0 0 64 64" aria-hidden="true"><defs><clipPath id="bu"><polygon points="-10,-10 74,-10 74,13 -10,48"/></clipPath><clipPath id="bd"><polygon points="-10,48 74,13 74,74 -10,74"/></clipPath></defs><g clip-path="url(#bu)"><g class="bl-up" fill="#2B1B0E"><path d="M10 30C10 15 22 9 32 9S54 15 54 30Z"/><rect x="29.5" y="3" width="5" height="8" rx="2"/><path d="M15 32H49C49 47 41 58 32 61 23 58 15 47 15 32Z"/></g></g><g clip-path="url(#bd)"><g class="bl-dn" fill="#B8400F"><path d="M10 30C10 15 22 9 32 9S54 15 54 30Z"/><rect x="29.5" y="3" width="5" height="8" rx="2"/><path d="M15 32H49C49 47 41 58 32 61 23 58 15 47 15 32Z"/></g></g><path class="bl-cut" d="M22 44L42 34M24 51L40 43" stroke="#fff" stroke-opacity=".85" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg><h1 class="boot-name">chip-chop</h1><div class="boot-dots" aria-hidden="true"><i></i><i></i><i></i></div><p class="boot-msg">Abriendo Chip Chop…</p><p class="boot-sub">Preparando la ventana de la aplicación.</p></div>
 <a class="skip" href="#main">Saltar al contenido</a>
 <header class="top"><div class="top-in">
-  <strong class="brand">chip-chop</strong>
-  <nav id="tabs" role="tablist" aria-label="Secciones"><button role="tab" id="tab-proyectos" data-tab="proyectos" aria-controls="proyectos" aria-selected="true" class="on">Proyectos</button><button role="tab" id="tab-ia" data-tab="ia" aria-controls="ia" aria-selected="false" tabindex="-1">IA</button><button role="tab" id="tab-ajustes" data-tab="ajustes" aria-controls="ajustes" aria-selected="false" tabindex="-1">Ajustes</button></nav>
+  <button id="cc-home" class="brand-home" type="button" aria-label="Chip Chop · Volver a proyectos"><img id="brandLogo" width="38" height="38" alt=""><span class="brand">chip-chop</span></button>
+  <nav id="tabs" class="app-nav" role="tablist" aria-label="Secciones"><button role="tab" id="tab-proyectos" data-tab="proyectos" aria-controls="proyectos" aria-selected="true" class="on">Proyectos</button><button role="tab" id="tab-ia" data-tab="ia" aria-controls="ia" aria-selected="false" tabindex="-1">IA</button><button role="tab" id="tab-ajustes" data-tab="ajustes" aria-controls="ajustes" aria-selected="false" tabindex="-1">Ajustes</button></nav>
   <button id="ver" class="ver" data-tab="ajustes" aria-label="Versión instalada; abrir Ajustes">v…</button>
 </div></header>
 <main id="main" tabindex="-1">

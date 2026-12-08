@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { planAi } from "./ai.js";
 import { concretePath, generateCatalog, scanApp, scanContext } from "./scan.js";
 import { initProject } from "./init.js";
 import { validateCatalogDir } from "./validate.js";
@@ -120,6 +121,21 @@ test("generateCatalog: el flujo generado carga los mocks del estado (si no, las 
     writeFileSync(join(dir, ".chipchop/states.yaml"), "states:\n  - id: contact\n    title: Contact\n    kind: page\n    route: /contact\n    mocks: [contact/form]\n");
     generateCatalog(dir, scanApp(dir));
     assert.match(readFileSync(join(dir, ".chipchop/flows/contact.flow.yaml"), "utf8"), /mocks:\n\s+- contact\/form/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("computed login and data URLs are included in the mock discovery context", () => {
+  const dir = mkdtempSync(join(tmpdir(), "chipchop-dynamic-network-"));
+  try {
+    writeFileSync(join(dir, "package.json"), '{"dependencies":{"angular":"1.8.3"}}');
+    writeFileSync(join(dir, "client.js"), 'angular.module("app").config(function($routeProvider) { $routeProvider.when("/login", { templateUrl: "login.html" }); }).service("client", function($http) { this.login = (user) => $http.post(loginUrl, user); this.data = () => fetch(endpoints.accounts); });');
+    const scan = scanApp(dir);
+    assert.equal(scan.endpoints.length, 0);
+    assert.deepEqual(scan.networkFiles, ["client.js"]);
+    assert.equal(scan.unresolved.filter((entry) => entry.includes("llamada de red")).length, 2);
+    assert.equal(planAi(dir).stages.find((stage) => stage.stage === "mocks")?.willRun, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

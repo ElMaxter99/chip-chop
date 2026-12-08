@@ -38,6 +38,17 @@ test("Copilot JSONL: respuesta, AI credits y premium requests", () => {
   assert.match(formatUsage(r.usage), /6\.76 AI credits.*1 premium request$/);
 });
 
+test("Copilot JSONL: an explicit provider error survives the result event", () => {
+  const error = { type: "session.error", data: { message: "Selected model is not available" } };
+  const out = L(error, { type: "result", exitCode: 1, usage: { premiumRequests: 0 } });
+  assert.deepEqual(describeEvent("copilot", JSON.stringify(error)), ["error de Copilot: Selected model is not available"]);
+  const result = parseOutput("copilot", out);
+  assert.equal(result.isError, true);
+  assert.equal(result.error, "Selected model is not available");
+  assert.equal(result.usage?.premiumRequests, 0);
+  assert.equal(parseOutput("copilot", L(error, { type: "result", exitCode: 0 })).isError, false);
+});
+
 test("Codex --json: tokens de turn.completed y texto del agente", () => {
   const out = L(
     { type: "item.completed", item: { type: "command_execution", command: "ls -la" } },

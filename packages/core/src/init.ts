@@ -1,5 +1,5 @@
 import { cpSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { chipDir, skillsDir } from "./paths.js";
 import { ensureDir, exists, writeText } from "./fsutil.js";
 import type { Framework } from "./types.js";
@@ -16,20 +16,16 @@ const FRAMEWORK_HINT: Record<Framework, string> = {
   other: "Any other web app. Follow the general method in ai/guides/states-and-flows.md.",
 };
 
-function configTemplate(framework: Framework): string {
+function configTemplate(framework: Framework, name: string): string {
   return `# chip-chop configuration. Edit the TODO lines, or let the AI fill them in
 # (\`chip-chop ai run\` or the "Generate" tab in \`chip-chop ui\`).
 # ${FRAMEWORK_HINT[framework]}
-app: My App            # TODO: app name shown in reports
+app: ${JSON.stringify(name)}
 framework: ${framework}
-
-build:
-  install: npm ci      # TODO: how to install dependencies (leave empty if already installed)
-  command: npm run build   # TODO: how to build the app
-  # nodeVersion: "14"  # legacy builds: needs nvm available on this machine
+executionMode: auto   # Inspects each branch independently. Use build.nodeVersion only when needed.
 
 serve:
-  command: npx --yes http-server dist -p {port} -s   # TODO: serve the build output
+  staticDir: .
   url: http://localhost:{port}
   readyPath: /
   timeoutMs: 120000
@@ -80,28 +76,9 @@ steps:
   - capture: home
 `;
 
-const AI_TEMPLATE = `# Which AI CLI runs each stage, and with which model.
-# Model names are free text: they are passed to the CLI untouched.
-providers:
-  claude:
-    type: claude
-    command: claude
-  copilot:
-    type: copilot
-    command: copilot
-  codex:
-    type: codex
-    command: codex
-
-stages:
-  discover: { provider: claude, model: sonnet }   # routes and overlays -> states.yaml
-  flows:    { provider: claude, model: haiku }    # journeys -> flows/
-  mocks:    { provider: claude, model: sonnet }   # typed API responses -> mocks/
-  repair:   { provider: claude, model: sonnet }   # fixes validation errors
-
-settings:
-  maxRepairs: 3
-  # promptsDir: .chipchop/ai/prompts
+const AI_TEMPLATE = `# This project inherits the global AI settings.
+# Use the IA tab to select different providers or models for this project.
+{}
 `;
 
 export function initProject(appDir: string, opts: InitOptions): { created: string[]; skipped: string[] } {
@@ -119,7 +96,7 @@ export function initProject(appDir: string, opts: InitOptions): { created: strin
     created.push(rel);
   };
 
-  put("config.yaml", configTemplate(opts.framework));
+  put("config.yaml", configTemplate(opts.framework, basename(resolve(appDir)) || "My App"));
   put("states.yaml", STATES_TEMPLATE);
   put("flows/home.flow.yaml", FLOW_TEMPLATE);
   put("mocks/.gitkeep", "");

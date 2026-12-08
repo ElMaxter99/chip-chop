@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { stopChildTree } from "./process-tree.js";
 import { needsShell, quoteForCmd, resolveCommand } from "./tools.js";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -8,7 +9,7 @@ import type { AiLimits, AiSettings, ProviderConfig, StageConfig, StageName } fro
 import { createHash } from "node:crypto";
 import { supportedFlags } from "./aiInfo.js";
 import { generateCatalog, scanApp, scanContext, type ScanResult } from "./scan.js";
-import { formatIssues, validateAgainst, validateCatalogDir } from "./validate.js";
+import { formatIssues, validateAgainst, validatePreparedCatalog } from "./validate.js";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { describeEvent, formatUsage, parseOutput, recordRun, type AiUsage, type ParserKind, type StageRun } from "./aiUsage.js";
 
@@ -112,21 +113,23 @@ export function buildInvocation(p: ProviderConfig, stage: StageConfig, prompt: s
   return { command: p.command, args, ...(viaStdin ? { stdin: prompt } : {}), env, timeoutMs };
 }
 
-export async function execInvocation(inv: Invocation, cwd: string, log: (l: string) => void): Promise<{ code: number; stdout: string; stderr: string; usage: AiUsage | null; isError: boolean }> {
+export async function execInvocation(inv: Invocation, cwd: string, log: (l: string) => void, signal?: AbortSignal): Promise<{ code: number; stdout: string; stderr: string; usage: AiUsage | null; isError: boolean; providerError?: string }> {
   // Localiza el ejecutable aunque no esté en el PATH de esta app (instalador nativo de Claude Code, npm, winget…).
   const found = await resolveCommand(inv.command);
+  signal?.throwIfAborted();
   const exe = found?.path ?? inv.command;
   const shell = needsShell(exe);
   return new Promise((resolve, reject) => {
     const child = shell
-      ? spawn(quoteForCmd(exe), inv.args.map(quoteForCmd), { cwd, env: { ...process.env, ...inv.env }, stdio: ["pipe", "pipe", "pipe"], shell: true, windowsHide: true })
-      : spawn(exe, inv.args, { cwd, env: { ...process.env, ...inv.env }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+      ? spawn(quoteForCmd(exe), inv.args.map(quoteForCmd), { cwd, detached: process.platform !== "win32", env: { ...process.env, ...inv.env }, stdio: ["pipe", "pipe", "pipe"], shell: true, windowsHide: true })
+      : spawn(exe, inv.args, { cwd, detached: process.platform !== "win32", env: { ...process.env, ...inv.env }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     let out = "";
     let err = "";
-    const timer = setTimeout(() => {
-      child.kill("SIGTERM");
-      reject(new Error(`${inv.command} timed out after ${Math.round(inv.timeoutMs / 1000)}s`));
-    }, inv.timeoutMs);
+    let killing: Promise<void> | undefined;
+    let timedOut = false;
+    const abort = () => { killing ??= stopChildTree(child); };
+    signal?.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(() => { timedOut = true; abort(); }, inv.timeoutMs);
     // Con eventos JSON se enseñan pasos legibles («lee x», «escribe y»); si el CLI no los emite, la línea tal cual.
     let pending = "";
     const show = (line: string): void => {
@@ -152,11 +155,16 @@ export async function execInvocation(inv: Invocation, cwd: string, log: (l: stri
       clearTimeout(timer);
       reject(new Error(`could not start "${inv.command}": ${e.message}. Is it installed? chip-chop also looks in the usual install folders; you can set the full path in "command:" of ai.yaml.`));
     });
-    child.on("close", (code) => {
+    child.on("close", async (code) => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      await killing;
+      if (timedOut && !signal?.aborted) {
+        return reject(new Error(`${inv.command} timed out after ${Math.round(inv.timeoutMs / 1000)}s`));
+      }
       show(pending);
       const parsed = inv.parser ? parseOutput(inv.parser, out) : null;
-      resolve({ code: code ?? 1, stdout: parsed?.parsed ? parsed.text : out, stderr: err, usage: parsed?.usage ?? null, isError: parsed?.isError ?? false });
+      resolve({ code: code ?? 1, stdout: parsed?.parsed ? parsed.text : out, stderr: err, usage: parsed?.usage ?? null, isError: parsed?.isError ?? false, ...(parsed?.error ? { providerError: parsed.error } : {}) });
     });
     if (inv.stdin !== undefined) child.stdin.end(inv.stdin);
     else child.stdin.end();
@@ -164,6 +172,7 @@ export async function execInvocation(inv: Invocation, cwd: string, log: (l: stri
 }
 
 const SCOPE = "Read only the files named here; never read node_modules, bower_components, vendor, dist, build or minified files, and do not explore the rest of the repo. Do not re-read a file you already read. Do not run shell commands.";
+const KEEP_RUNTIME = "Preserve build.nodeVersion and branchOverrides in .chipchop/config.yaml. When executionMode is auto, preserve executionMode, build and serve exactly: Chip Chop detects these independently for each branch.";
 
 /** Con el escáner de código ya hecho, la IA solo completa lo que el código estático no ve. */
 const SCANNED_PROMPTS: Record<StageName, string> = {
@@ -171,16 +180,19 @@ const SCANNED_PROMPTS: Record<StageName, string> = {
 and .chipchop/states.yaml already has one page per route. Read the guide for this app's framework in .chipchop/ai/guides/ (SKILL.md only if something is unclear).
 Your job is only what a static scan cannot see: add the modals, drawers and tabs (kind modal|drawer|tab, with opensFrom and via), improve titles, add ready/mask where a page needs it,
 and fix .chipchop/config.yaml (build/serve/node) from package.json. Items in "unresolved" are the only routes you may have to find yourself.
-Keep existing state ids. ${SCOPE} Stop as soon as the catalog validates.
+Add a ready selector only if the corresponding template renders it when opened with the recorded route and fixture. A form hidden by a login or data guard requires that setup before capture.
+Keep existing state ids. ${KEEP_RUNTIME} ${SCOPE} Stop as soon as the catalog validates.
 {{extra}}`,
   flows: `Deterministic flows already exist (one goto + capture per page). Read .chipchop/ai/guides/states-and-flows.md, .chipchop/states.yaml and .chipchop/ai/scan.json.
 Write .chipchop/flows/<id>.flow.yaml ONLY for journeys that need interaction (open a modal, fill a form, switch a tab), using only state ids that exist.
+Every flow must include id, title and steps. Keep the existing titles when editing flows.
+Start by opening the page using the exact route in states.yaml, including any hash prefix. Then establish the required session or data, run the actions and capture after they make the target visible.
 Do not duplicate the existing flows. ${SCOPE} {{extra}}`,
-  mocks: `Read .chipchop/ai/guides/mocks.md and .chipchop/mocks/scan/endpoints.mock.json: a skeleton with every network call chip-chop found in the code.
-Read ONLY the files in "networkFiles" of .chipchop/ai/scan.json to infer each response. Fill response and responseSchema for each entry (keep the match),
-and add scenario files (empty, error) only for endpoints a state actually uses. Do not invent endpoints that are not in the code. ${SCOPE} {{extra}}`,
+  mocks: `Read .chipchop/ai/guides/mocks.md and .chipchop/ai/scan.json. If .chipchop/mocks/scan/endpoints.mock.json exists, fill its response and responseSchema entries without changing their matches.
+Read the files in "networkFiles" to resolve dynamic URLs, identify login/data requests and infer the response shape. Create mocks for calls you can substantiate in code and attach them to the states or flows that need them.
+If "networkFiles" is empty and this stage was requested, inspect the route files and their directly referenced client or service modules, as well as requests listed in the latest capture manifests if present. A login form alone does not establish an API endpoint. Do not invent endpoints. ${SCOPE} {{extra}}`,
   repair: `chip-chop validate reported these problems in .chipchop/. Fix the files, not the schemas. Edit only the files named in the problems and do not re-read the rest of the catalog.
-If a problem cannot be fixed, say which and stop. Problems:
+${KEEP_RUNTIME} If a problem cannot be fixed, say which and stop. Problems:
 {{problems}}
 {{extra}}`,
 };
@@ -189,10 +201,10 @@ If a problem cannot be fixed, say which and stop. Problems:
 const DEFAULT_PROMPTS: Record<StageName, string> = {
   discover: `Read .chipchop/ai/SKILL.md and the guide for this app's framework in .chipchop/ai/guides/.
 Then read the source code and write .chipchop/config.yaml (fix build/serve/node settings) and .chipchop/states.yaml
-with every capturable state (pages, modals, drawers, tabs). Keep existing state ids. ${SCOPE} Stop as soon as the catalog validates.
+with every capturable state (pages, modals, drawers, tabs). Use a ready selector only if the template renders it with the recorded route and fixture. Keep existing state ids. ${KEEP_RUNTIME} ${SCOPE} Stop as soon as the catalog validates.
 {{extra}}`,
   flows: `Read .chipchop/ai/guides/states-and-flows.md and .chipchop/states.yaml.
-Write one .chipchop/flows/<id>.flow.yaml per user journey, using only state ids that exist. {{extra}}`,
+Write one .chipchop/flows/<id>.flow.yaml per user journey, using only state ids that exist. Every flow must include id, title and steps. Begin by opening the exact page route from states.yaml, including any hash prefix. {{extra}}`,
   mocks: `Read .chipchop/ai/guides/mocks.md, .chipchop/states.yaml and .chipchop/flows/.
 Read the source code that performs network calls and write typed .chipchop/mocks/**/<id>.mock.json files,
 each with a responseSchema inferred from the code and a matching response. ${SCOPE} {{extra}}`,
@@ -217,6 +229,7 @@ export interface AiRunOptions {
   extra?: string;
   log?: (l: string) => void;
   dryRun?: boolean;
+  signal?: AbortSignal;
   /** ejecuta las etapas aunque nada haya cambiado desde la última vez */
   force?: boolean;
 }
@@ -314,7 +327,7 @@ function decide(stage: StageName, scan: ScanResult, explicit: boolean, appDir: s
     })();
     if (!states.some((s) => s.kind !== "page") && !scan.modals.length) return { run: false, reason: "los flujos por página ya los genera el código; no hay modales ni pestañas que recorrer" };
   }
-  if (stage === "mocks" && scanned && !scan.endpoints.length && !scan.unresolved.some((u) => /\$http|URL/i.test(u))) return { run: false, reason: "no se detectaron llamadas de red" };
+  if (stage === "mocks" && scanned && !scan.networkFiles.length) return { run: false, reason: "el análisis no encontró llamadas de red; puedes revisar los mocks desde Proyecto" };
   return { run: true, reason: scanned ? "completa lo que el código no ve" : "sin análisis previo: la IA descubre" };
 }
 
@@ -346,6 +359,7 @@ function stageKey(stage: StageName, scan: ScanResult, sc: StageConfig | undefine
 /** discover -> flows -> mocks, validando tras cada etapa y reparando solo si hace falta. */
 export async function runAi(opts: AiRunOptions): Promise<{ ok: boolean; issues: string; runs: StageRun[]; warnings: string[] }> {
   const log = opts.log ?? (() => {});
+  opts.signal?.throwIfAborted();
   const cfg = loadAiConfig(opts.appDir);
   const explicit = !!opts.stages;
   const stages = opts.stages ?? (["discover", "flows", "mocks"] as StageName[]);
@@ -376,7 +390,7 @@ export async function runAi(opts: AiRunOptions): Promise<{ ok: boolean; issues: 
   const flagsFor = async (provider: ProviderConfig): Promise<Set<string>> => {
     if (provider.type === "custom") return new Set();
     const cmd = (await resolveCommand(provider.command ?? provider.type))?.path ?? provider.command ?? provider.type;
-    return (flags[cmd] ??= await supportedFlags(cmd).catch(() => new Set<string>()));
+    return (flags[cmd] ??= await supportedFlags(cmd, opts.signal).catch(() => new Set<string>()));
   };
 
   const spend = (): { credits: number; usd: number } => ({
@@ -404,14 +418,19 @@ export async function runAi(opts: AiRunOptions): Promise<{ ok: boolean; issues: 
     }
     if (provider.type === "copilot" && !sc.model) log("  aviso: sin modelo elegido, Copilot usa el predeterminado de tu cuenta (puede ser caro)");
     const t0 = Date.now();
-    const r = await execInvocation(inv, opts.appDir, log);
-    const rec: StageRun = { at: new Date().toISOString(), stage, provider: sc.provider, model: sc.model ?? "", ms: Date.now() - t0, ok: r.code === 0 && !r.isError, usage: r.usage };
+    const r = await execInvocation(inv, opts.appDir, log, opts.signal);
+    const rec: StageRun = { at: new Date().toISOString(), stage, provider: sc.provider, model: sc.model ?? "", ms: Date.now() - t0, ok: !opts.signal?.aborted && r.code === 0 && !r.isError, usage: r.usage };
     runs.push(rec);
     recordRun(opts.appDir, rec);
     log(`  uso: ${formatUsage(r.usage)} · ${(rec.ms / 1000).toFixed(0)} s`);
-    if (r.code !== 0) throw new Error(`${stage} stage failed (exit ${r.code})`);
+    opts.signal?.throwIfAborted();
+    if (r.code !== 0) {
+      const stderr = r.stderr.trim().split(/\r?\n/).find((line) => /(?:^|\s)error\b/i.test(line)) ?? r.stderr.trim();
+      const detail = r.providerError || stderr.slice(0, 500) || (provider.type === "copilot" ? "Copilot no indicó el motivo. En IA, usa «Probar» en la etapa para comprobar la sesión y el modelo." : "");
+      throw new Error(`${stage} stage failed (exit ${r.code})${detail ? `: ${detail}` : ""}`);
+    }
     // Con exit 0 pero error informado (API caída, límite alcanzado) no se sigue pagando etapas.
-    if (r.isError) throw new Error(`${stage} stage reported an error: ${r.stdout.trim().slice(0, 300) || "(sin detalle)"}`);
+    if (r.isError) throw new Error(`${stage} stage reported an error: ${r.providerError || r.stdout.trim().slice(0, 300) || "(sin detalle)"}`);
   };
 
   /** Valida y repara; devuelve los errores que quedan (vacío = catálogo bueno). Cada intento va solo con lo que falla. */
@@ -420,7 +439,8 @@ export async function runAi(opts: AiRunOptions): Promise<{ ok: boolean; issues: 
   let lastIssues = "";
   const settle = async (): Promise<string> => {
     for (;;) {
-      const errors = validateCatalogDir(opts.appDir).filter((x) => x.severity === "error");
+      opts.signal?.throwIfAborted();
+      const errors = validatePreparedCatalog(opts.appDir, log).filter((x) => x.severity === "error");
       if (errors.length === 0) return "";
       const text = formatIssues(errors);
       if (opts.dryRun || repairsUsed >= maxRepairs) return text;
@@ -456,13 +476,14 @@ export async function runAi(opts: AiRunOptions): Promise<{ ok: boolean; issues: 
 
   let aiRan = false;
   for (const s of stages) {
+    opts.signal?.throwIfAborted();
     if (s === "repair") {
       if (opts.dryRun) await run(s, { extra: opts.extra });
       continue;
     }
     const sc = cfg.stages[s];
     const prompt = promptFor(s, opts.appDir, { scanned }, cfg.settings.promptsDir);
-    const key = stageKey(s, scan, sc, prompt, opts.appDir);
+    let key = stageKey(s, scan, sc, prompt, opts.appDir);
     const d = decide(s, scan, explicit, opts.appDir, key, cache, !!opts.force);
     if (!d.run && !opts.dryRun) {
       log(`== ${s}: omitida — ${d.reason}`);
@@ -478,6 +499,7 @@ export async function runAi(opts: AiRunOptions): Promise<{ ok: boolean; issues: 
         log(`  ${warnings[warnings.length - 1]}`);
         return { ok: false, issues: warnings.join("\n"), runs, warnings };
       }
+      if (s !== "discover") key = stageKey(s, scan, sc, prompt, opts.appDir);
     }
     const h0 = catalogHash(opts.appDir);
     await run(s, { extra: opts.extra });

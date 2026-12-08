@@ -15,7 +15,7 @@ function put(dir: string, rel: string, text: string): void {
 }
 
 /** App AngularJS mínima + un `claude` falso que anota cada llamada y se comporta según FAKE_MODE. */
-function setup(mode: string, settings = ""): { dir: string; log: () => { args: string[]; prompt: string }[] } {
+function setup(mode: string, settings = "", maxRepairs = 3): { dir: string; log: () => { args: string[]; prompt: string }[] } {
   const dir = mkdtempSync(join(tmpdir(), "cc-budget-"));
   process.env.CHIPCHOP_HOME = join(dir, "home");
   put(dir, "package.json", JSON.stringify({ dependencies: { angular: "^1.8.0" } }));
@@ -27,18 +27,21 @@ angular.module('a').factory('S',function($http,$uibModal){return {l:function(){r
   writeFileSync(
     fake,
     `#!${process.execPath}
-const { appendFileSync, readFileSync } = require("node:fs");
+const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 if (args[0] === "help" || args.includes("--help")) { console.log("Options:\\n  --model <m>\\n  --max-turns <n>\\n  --max-budget-usd <n>\\n  --strict-mcp-config"); process.exit(0); }
 const prompt = readFileSync(0, "utf8");
 appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, prompt }) + "\\n");
 const mode = process.env.FAKE_MODE;
+if (mode === "untitled" && prompt.startsWith("Deterministic flows")) {
+  writeFileSync(".chipchop/flows/delete-operation.flow.yaml", "# Keep this comment\\nid: delete-operation\\nsteps: [{ capture: x }]\\n");
+}
 const res = { type: "result", subtype: "success", is_error: mode === "iserr", result: mode === "iserr" ? "boom" : "ok", total_cost_usd: mode === "pricey" ? 10 : 0.01, num_turns: 2, modelUsage: {} };
 console.log(JSON.stringify(res));
 `,
   );
   chmodSync(fake, 0o755);
-  writeText(join(dir, ".chipchop/ai.yaml"), `providers:\n  claude: { type: claude, command: ${JSON.stringify(fake)}, env: { FAKE_MODE: ${mode} } }\nsettings: { maxRepairs: 3${settings} }\n`);
+  writeText(join(dir, ".chipchop/ai.yaml"), `providers:\n  claude: { type: claude, command: ${JSON.stringify(fake)}, env: { FAKE_MODE: ${mode} } }\nsettings: { maxRepairs: ${maxRepairs}${settings} }\n`);
   return { dir, log: () => { try { return readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } } };
 }
 
@@ -102,6 +105,17 @@ test("pipeline: un error informado con exit 0 corta la generación", { skip, tim
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("pipeline: un flujo sin título se completa antes de mocks sin recurrir a repair", { skip }, async () => {
+  const { dir } = setup("untitled", "", 0);
+  try {
+    const result = await runAi({ appDir: dir });
+    assert.equal(result.ok, true, result.issues);
+    assert.deepEqual(result.runs.map((run) => run.stage), ["discover", "flows", "mocks"]);
+    assert.match(readFileSync(join(dir, ".chipchop/flows/delete-operation.flow.yaml"), "utf8"), /# Keep this comment[\s\S]*title: Delete operation/);
+    assert.deepEqual((await runAi({ appDir: dir })).runs, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("pipeline: el tope de coste de la generación frena la siguiente etapa", { skip, timeout: 60000 }, async () => {

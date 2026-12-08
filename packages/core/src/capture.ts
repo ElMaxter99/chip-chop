@@ -12,7 +12,9 @@ import {
 import { angularJsStableInPage } from "./angularjs.js";
 import { downloadCached, matchGlob, placeholderPng, placeholderSize } from "./assets.js";
 import type { Catalog } from "./catalog.js";
-import { ensureDir, writeJson, writeText } from "./fsutil.js";
+import { captureCompatibility, fixturePath } from "./compatibility.js";
+import { assertCaptureIdentifier, ensureDir, writeJson, writeText } from "./fsutil.js";
+import { isUniformPng } from "./imagediff.js";
 import { findMock } from "./mocks.js";
 import type { PreparedTarget } from "./runner.js";
 import type { CaptureResult, FlowStep, GraphEdge, Mock, RunInfo, State, Target, Viewport } from "./types.js";
@@ -37,6 +39,7 @@ export interface CaptureOptions {
   only?: string[];
   viewport?: string;
   headed?: boolean;
+  signal?: AbortSignal;
   log: (line: string) => void;
 }
 
@@ -50,6 +53,7 @@ interface Session {
   mocks: Mock[];
   requests: Set<string>;
   consoleErrors: string[];
+  loadErrors: Set<string>;
   inflight: number;
   label: string;
 }
@@ -90,11 +94,13 @@ export function resolveTarget(page: Page, t: Target): Locator {
 }
 
 export async function capture(opts: CaptureOptions): Promise<RunInfo> {
+  const startedAt = Date.now();
   const { target, outDir, assetsDir, log } = opts;
   const catalog: Catalog = target.catalog;
   const config = catalog.config;
   const baseUrl = target.baseUrl;
-  const appOrigin = new URL(baseUrl).origin;
+  const appUrl = new URL(baseUrl);
+  const appOrigin = appUrl.origin;
 
   const statesById = new Map<string, State>(catalog.states.map((s) => [s.id, s]));
   const mocksById = new Map<string, Mock>(catalog.mocks.map((m) => [m.id, m]));
@@ -102,6 +108,8 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
 
   const viewports = config.viewports.filter((v) => !opts.viewport || v.name === opts.viewport);
   if (viewports.length === 0) throw new Error(`viewport "${opts.viewport}" is not defined in config.yaml`);
+  for (const { id } of catalog.states) assertCaptureIdentifier(id, "state ID");
+  for (const { name } of viewports) assertCaptureIdentifier(name, "viewport name");
 
   ensureDir(outDir);
   const results = new Map<string, CaptureResult>();
@@ -116,7 +124,15 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
     if (!isOk(id, vp)) results.set(key(id, vp), { id, viewport: vp, ok: false, error });
   };
 
+  const { signal } = opts;
+  signal?.throwIfAborted();
   const browser: Browser = await chromium.launch({ headless: !opts.headed });
+  const compatibility = captureCompatibility(catalog, viewports, browser.version(), !!opts.headed, assetsDir);
+  let closing: Promise<void> | undefined;
+  const closeBrowser = () => (closing ??= browser.close().catch((error) => {
+    if (!signal?.aborted) throw error;
+  }));
+  signal?.addEventListener("abort", closeBrowser, { once: true });
 
   const seedScript = (seed: number): void => {
     let s = seed >>> 0;
@@ -162,7 +178,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
       body = r.text;
       headers["content-type"] ??= "text/plain; charset=utf-8";
     } else if (r.file) {
-      body = readFileSync(join(assetsDir, r.file));
+      body = readFileSync(fixturePath(assetsDir, r.file));
       headers["content-type"] ??= "application/octet-stream";
     }
     const origin = new URL(request.url()).origin;
@@ -194,7 +210,13 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
       await context.addInitScript(storageScript, { local: storage.localStorage ?? {}, session: storage.sessionStorage ?? {} });
     }
     if (storage?.cookies?.length) {
-      await context.addCookies(storage.cookies.map((c) => ({ name: c.name, value: c.value, url: baseUrl, path: c.path ?? "/" })));
+      await context.addCookies(storage.cookies.map((cookie) => ({
+        name: cookie.name,
+        value: cookie.value,
+        domain: appUrl.hostname,
+        path: cookie.path ?? "/",
+        secure: appUrl.protocol === "https:",
+      })));
     }
 
     const mocks: Mock[] = [];
@@ -203,7 +225,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
       if (m && !mocks.includes(m)) mocks.push(m);
     }
     const page = await context.newPage();
-    const session: Session = { context, page, vp, mocks, requests: new Set(), consoleErrors: [], inflight: 0, label };
+    const session: Session = { context, page, vp, mocks, requests: new Set(), consoleErrors: [], loadErrors: new Set(), inflight: 0, label };
 
     page.on("request", (req) => {
       session.inflight++;
@@ -217,7 +239,21 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
       }
     });
     page.on("requestfinished", () => void (session.inflight = Math.max(0, session.inflight - 1)));
-    page.on("requestfailed", () => void (session.inflight = Math.max(0, session.inflight - 1)));
+    const noteLoadError = (request: Request, reason: string): void => {
+      const { pathname, origin } = new URL(request.url());
+      const type = request.resourceType();
+      if (["document", "script", "stylesheet"].includes(type) || ((type === "xhr" || type === "fetch") && origin === appOrigin && isStaticPath(pathname, config.passthrough))) {
+        session.loadErrors.add(`${reason} ${origin === appOrigin ? "" : origin}${pathname}`);
+      }
+    };
+    page.on("requestfailed", (request) => {
+      session.inflight = Math.max(0, session.inflight - 1);
+      const reason = request.failure()?.errorText;
+      if (reason && reason !== "net::ERR_ABORTED") noteLoadError(request, reason);
+    });
+    page.on("response", (response) => {
+      if (response.status() >= 400) noteLoadError(response.request(), `HTTP ${response.status()}`);
+    });
     page.on("console", (msg) => {
       if (msg.type() === "error") session.consoleErrors.push(msg.text());
     });
@@ -247,7 +283,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
           const mode = config.externalAssets.mode;
           if (mode === "block") return await route.abort("blockedbyclient");
           if (mode === "download") {
-            const a = await downloadCached(assetsDir, url);
+            const a = await downloadCached(assetsDir, url, signal);
             return await route.fulfill({ status: a.status, headers: { "content-type": a.contentType }, body: a.body });
           }
           const { width, height } = placeholderSize(config, url);
@@ -257,7 +293,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
         const other = config.externalAssets.other;
         if (other === "passthrough") return await route.continue();
         if (other === "block") return await route.abort("blockedbyclient");
-        const a = await downloadCached(assetsDir, url);
+        const a = await downloadCached(assetsDir, url, signal);
         return await route.fulfill({ status: a.status, headers: { "content-type": a.contentType, "access-control-allow-origin": "*" }, body: a.body });
       } catch (e) {
         assetFailures.push({ url, error: (e as Error).message });
@@ -297,9 +333,32 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
     await sleep(config.ready.settleMs);
   }
 
+  async function navigate(s: Session, path: string): Promise<void> {
+    s.loadErrors.clear();
+    const destination = new URL(path, baseUrl);
+    const response = await s.page.goto(destination.href, { waitUntil: "load", timeout: 30000 });
+    if (response && response.status() >= 400) throw new Error(`La página respondió con HTTP ${response.status()}`);
+    if (config.framework !== "angularjs" || !destination.hash.startsWith("#/")) return;
+    const actual = new URL(s.page.url());
+    const wrapped = /^#!\/?#(.*)$/.exec(actual.hash);
+    if (!wrapped || actual.origin !== destination.origin || actual.pathname !== destination.pathname ||
+      actual.search !== destination.search || wrapped[1] !== encodeURIComponent(destination.hash.slice(1))) return;
+    // AngularJS with the default hashbang treats the legacy hash as part of the route.
+    // Retry only when the running app actually made that rewrite.
+    destination.hash = "#!" + destination.hash.slice(1);
+    s.loadErrors.clear();
+    s.consoleErrors.length = 0;
+    await s.page.goto(destination.href, { waitUntil: "load", timeout: 30000 });
+  }
+
+  function failureDetail(s: Session, error: unknown): string {
+    const evidence = [...s.loadErrors, ...new Set(s.consoleErrors)].slice(0, 3).map((line) => line.split("\n")[0]!.slice(0, 240));
+    return [errorDetail(error, s.page.url()), ...evidence].join(" · ");
+  }
+
   async function runStep(s: Session, step: FlowStep): Promise<void> {
     if ("goto" in step) {
-      await s.page.goto(new URL(step.goto, baseUrl).toString(), { waitUntil: "load", timeout: 30000 });
+      await navigate(s, step.goto);
     } else if ("click" in step) {
       await resolveTarget(s.page, step.click).click({ timeout: 10000 });
     } else if ("fill" in step) {
@@ -320,6 +379,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
   }
 
   async function takeCapture(s: Session, state: State): Promise<void> {
+    if (s.page.url() === "about:blank") throw new Error("El flujo no abrió una página antes de capturar");
     await waitReady(s, state);
     await s.page.evaluate(() => {
       if (document.getElementById("__chipchop_style")) return;
@@ -330,6 +390,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
     });
     const masks = (state.mask ?? []).map((m) => resolveTarget(s.page, m));
     const png = await s.page.screenshot({ fullPage: true, animations: "disabled", caret: "hide", mask: masks, maskColor: "#ff00ff" });
+    if (isUniformPng(png)) throw new Error("La pantalla quedó en blanco o de un solo color");
     const aria = await s.page.locator("body").ariaSnapshot();
     const base = join(outDir, `${state.id}.${s.vp.name}`);
     writeFileSync(`${base}.png`, png);
@@ -361,11 +422,13 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
   const only = opts.only && opts.only.length > 0 ? new Set(opts.only) : undefined;
 
   try {
+    signal?.throwIfAborted();
     // ---- 1) flows
     if (!only) {
       const flows = [...catalog.flows].sort((a, b) => a.id.localeCompare(b.id));
       for (const flow of flows) {
         for (const vp of viewports) {
+          signal?.throwIfAborted();
           if (flow.viewports && !flow.viewports.includes(vp.name)) continue;
           log(`flow ${flow.id} [${vp.name}]`);
           const session = await openSession(vp, [...(flow.mocks ?? []), ...(authMock ? [authMock] : [])], `flow:${flow.id}`);
@@ -374,12 +437,14 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
           let index = 0;
           try {
             for (const step of flow.steps) {
+              signal?.throwIfAborted();
               index++;
               if ("capture" in step) {
                 const state = statesById.get(step.capture);
                 if (!state) throw new Error(`unknown state "${step.capture}"`);
                 if (!vpAllowed(state, vp)) continue;
                 session.label = state.id;
+                if (session.page.url() === "about:blank" && state.kind === "page" && state.route) await navigate(session, state.route);
                 if (!isOk(state.id, vp.name)) await takeCapture(session, state);
                 else await waitReady(session, state);
                 if (prev) addEdge(prev, state.id, via);
@@ -387,11 +452,18 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
                 via = [];
               } else {
                 via.push(describeStep(step));
-                await runStep(session, step);
+                const next = flow.steps.slice(index).find((candidate) => "capture" in candidate || "goto" in candidate);
+                const pageRoute = next && "capture" in next ? statesById.get(next.capture)?.route : undefined;
+                // Generated AngularJS flows sometimes use an HTML5 path where the catalog
+                // records a hash route for that exact page. Keep the explicit page route.
+                const hashPath = pageRoute?.split("#")[1]?.replace(/^!/, "");
+                const corrected = config.framework === "angularjs" && "goto" in step && pageRoute && step.goto === hashPath;
+                await runStep(session, corrected ? { goto: pageRoute } : step);
               }
             }
           } catch (e) {
-            const message = `flow "${flow.id}" failed at step ${index} (${describeStepAt(flow, index)}): ${errorDetail(e, session.page.url())}`;
+            signal?.throwIfAborted();
+            const message = `flow "${flow.id}" failed at step ${index} (${describeStepAt(flow, index)}): ${failureDetail(session, e)}`;
             log(`  ${message}`);
             flow.steps.slice(index - 1).forEach((st) => {
               if ("capture" in st) fail(st.capture, vp.name, message);
@@ -407,6 +479,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
     const wanted = catalog.states.filter((s) => !only || only.has(s.id));
     for (const state of wanted) {
       for (const vp of viewports) {
+        signal?.throwIfAborted();
         if (!vpAllowed(state, vp) || isOk(state.id, vp.name)) continue;
         const chain: State[] = [];
         for (let cur: State | undefined = state; cur; cur = cur.opensFrom ? statesById.get(cur.opensFrom) : undefined) {
@@ -422,8 +495,8 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
         const mockIds = [...chain.slice().reverse().flatMap((s) => s.mocks ?? []), ...(authMock ? [authMock] : [])];
         const session = await openSession(vp, mockIds, state.id);
         try {
-          await session.page.goto(new URL(root.route, baseUrl).toString(), { waitUntil: "load", timeout: 30000 });
-          await waitReady(session, root);
+          await navigate(session, root.route);
+          if (chain.length > 1) await waitReady(session, root);
           for (let i = 1; i < chain.length; i++) {
             const via = (chain[i]!.via ?? []).filter((st) => !("capture" in st));
             for (const step of via) await runStep(session, step);
@@ -431,7 +504,8 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
           }
           await takeCapture(session, state);
         } catch (e) {
-          const message = errorDetail(e, session.page.url());
+          signal?.throwIfAborted();
+          const message = failureDetail(session, e);
           log(`  failed: ${message}`);
           fail(state.id, vp.name, message);
         } finally {
@@ -439,12 +513,19 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
         }
       }
     }
+  } catch (error) {
+    if (!signal?.aborted) throw error;
   } finally {
-    await browser.close();
+    signal?.removeEventListener("abort", closeBrowser);
+    await closeBrowser();
   }
 
   const info: RunInfo = {
     label: target.label,
+    compatibility,
+    startedAt: new Date(startedAt).toISOString(),
+    elapsedMs: Date.now() - startedAt,
+    ...(signal?.aborted ? { cancelled: true } : {}),
     ...(target.ref ? { ref: target.ref } : {}),
     ...(target.commit ? { commit: target.commit } : {}),
     baseUrl,
