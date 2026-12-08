@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { open, readdir, realpath, stat } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 
 const mime: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript",
@@ -18,12 +18,85 @@ function inside(root: string, file: string): boolean {
   return sub !== ".." && !sub.startsWith(".." + sep) && !isAbsolute(sub);
 }
 
-export async function serveStatic(appDir: string, staticDir: string, port: number, entryFile = "index.html", historyFallback = false): Promise<() => Promise<void>> {
+const internalUrl = "http://localhost";
+
+function publicPath(path: string): boolean {
+  return !path.includes("\\") && !path.split("/").some((part) => part.startsWith("."));
+}
+
+async function localEntry(root: string, path: string): Promise<string | undefined> {
+  const file = await realpath(resolve(root, "." + path)).catch(() => undefined);
+  if (file && inside(root, file) && publicPath(relative(root, file).split(sep).join("/"))) return file;
+}
+
+async function entryMounts(app: string, root: string, entryFile: string) {
+  const mounts = new Map<string, Set<string>>();
+  const entry = await localEntry(root, "/" + entryFile);
+  if (!entry || !(await stat(entry)).isFile()) return [];
+  const source = await open(entry, "r");
+  let html: string;
+  try {
+    const bytes = Buffer.alloc(128 * 1024);
+    const { bytesRead } = await source.read(bytes, 0, bytes.length, 0);
+    html = bytes.toString("utf8", 0, bytesRead).replace(/<!--[\s\S]*?-->/g, "");
+  } finally { await source.close(); }
+  const attribute = (tag: string, name: string) =>
+    new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag)?.slice(1).find((part) => part !== undefined);
+  const baseTag = /<base\b[^>]*>/i.exec(html)?.[0];
+  const base = URL.parse(baseTag ? attribute(baseTag, "href") ?? "/" : "/", internalUrl);
+  if (base?.origin !== internalUrl) return [];
+
+  const assets = new Set<string>();
+  for (const [tag, kind] of [...html.matchAll(/<(script|link)\b[^>]*>/gi)].slice(0, 100)) {
+    const value = attribute(tag, kind?.toLowerCase() === "script" ? "src" : "href");
+    const url = value && URL.parse(value, base);
+    if (url && url.origin === internalUrl && /\.(?:css|m?js)$/i.test(url.pathname) && /^\/[\w./-]+$/.test(url.pathname) && publicPath(url.pathname)) {
+      assets.add(url.pathname);
+    }
+  }
+  const roots = [root];
+  for (let dir = root; dir !== app && roots.length < 6;) {
+    dir = dirname(dir);
+    roots.push(dir);
+  }
+
+  async function findMount(path: string): Promise<[string, string] | undefined> {
+    const parts = path.slice(1).split("/");
+    if (parts.length < 2 || await localEntry(root, path)) return;
+    for (const from of roots) {
+      // Match the declared file after stripping up to two deployment path segments.
+      // For assets outside the output directory, mount their subdirectory only.
+      for (let drop = 0; drop <= Math.min(2, parts.length - 1); drop++) {
+        const remaining = parts.slice(drop);
+        const subdirectory = remaining.length > 1 ? 1 : 0;
+        if (!subdirectory && from !== root) continue;
+        const depth = drop + subdirectory;
+        const directory = subdirectory ? resolve(from, remaining[0]!) : from;
+        const file = await localEntry(directory, "/" + remaining.slice(subdirectory).join("/"));
+        if (file && (await stat(file)).isFile()) return ["/" + parts.slice(0, depth).join("/"), directory];
+      }
+    }
+  }
+  for (const path of assets) {
+    const found = await findMount(path);
+    if (!found) continue;
+    const [prefix, directory] = found;
+    if (!mounts.has(prefix)) mounts.set(prefix, new Set());
+    mounts.get(prefix)!.add(directory);
+  }
+  return [...mounts].flatMap(([prefix, directories]) => [...directories].map((directory) => ({ prefix, directory })))
+    .sort((a, b) => b.prefix.length - a.prefix.length
+      || Number(inside(root, b.directory)) - Number(inside(root, a.directory)));
+}
+
+export async function serveStatic(appDir: string, staticDir: string, port: number, entryFile = "index.html", historyFallback = false, log: (line: string) => void = () => {}): Promise<() => Promise<void>> {
   const app = await realpath(appDir);
   const root = await realpath(resolve(app, staticDir)).catch(() => undefined);
   if (!root || !inside(app, root) || !(await stat(root)).isDirectory()) {
     throw new Error(`No se puede servir «${staticDir}». Debe ser una carpeta generada por el build dentro del proyecto.`);
   }
+  const mounts = await entryMounts(app, root, entryFile);
+  for (const { prefix, directory } of mounts) log(`Recursos estáticos: ${prefix}/ → «${relative(app, directory) || "."}».`);
 
   const server = createServer(async (req, res) => {
     try {
@@ -36,11 +109,23 @@ export async function serveStatic(appDir: string, staticDir: string, port: numbe
         return;
       }
       const pathname = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname);
-      if (pathname.includes("\\") || pathname.split("/").some((part) => part.startsWith("."))) {
+      if (!publicPath(pathname)) {
         res.writeHead(404).end();
         return;
       }
       let file = await realpath(resolve(root, "." + pathname)).catch(() => undefined);
+      let servedRoot = root;
+      if (!file && Object.hasOwn(mime, extname(pathname).toLowerCase())) {
+        for (const mount of mounts) {
+          if (!pathname.startsWith(mount.prefix + "/")) continue;
+          const asset = await localEntry(mount.directory, pathname.slice(mount.prefix.length));
+          if (asset && (await stat(asset)).isFile()) {
+            file = asset;
+            servedRoot = mount.directory;
+            break;
+          }
+        }
+      }
       if (!file && historyFallback && !extname(pathname) && req.headers.accept?.includes("text/html")) {
         file = await realpath(resolve(root, entryFile)).catch(() => undefined);
       }
@@ -48,7 +133,7 @@ export async function serveStatic(appDir: string, staticDir: string, port: numbe
         res.writeHead(404).end();
         return;
       }
-      if (!inside(root, file)) {
+      if (!inside(servedRoot, file)) {
         res.writeHead(404).end();
         return;
       }
@@ -62,7 +147,7 @@ export async function serveStatic(appDir: string, staticDir: string, port: numbe
         file = await realpath(resolve(file, pathname === "/" ? entryFile : "index.html"));
       }
       const fileStat = await stat(file);
-      if (!inside(root, file) || relative(root, file).split(sep).some((part) => part.startsWith(".")) || !fileStat.isFile()) {
+      if (!inside(servedRoot, file) || !publicPath(relative(servedRoot, file).split(sep).join("/")) || !fileStat.isFile()) {
         res.writeHead(404).end();
         return;
       }

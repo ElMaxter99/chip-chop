@@ -103,7 +103,7 @@ export class Workspaces {
       const commit = refs.get(ref);
       const override = input?.config.branchOverrides;
       const recipe = [input?.config.framework, input?.config.executionMode, input?.config.build, input?.config.serve, override && Object.hasOwn(override, ref) ? override[ref] : undefined];
-      const key = commit && hash([ref, commit, input?.capture, recipe, "non-blank-captures"]);
+      const key = commit && hash([ref, commit, input?.capture, recipe, "static-resource-mounts"]);
       return { side, ref, commit, key };
     });
   }

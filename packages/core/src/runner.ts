@@ -336,7 +336,7 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
         throw new Error("serve.staticDir necesita serve.url: http://localhost:{port}");
       }
       log(`Sirviendo «${staticDir}» con el servidor local de Chip Chop`);
-      stopStatic = await serveStatic(appDir, staticDir, port, entryFile, runtime.historyFallback);
+      stopStatic = await serveStatic(appDir, staticDir, port, entryFile, runtime.historyFallback, log);
       await waitForUrl(readyUrl, Math.min(config.serve.timeoutMs ?? 120000, 5000), () => undefined, true, signal);
     } else {
       const serveCmd = (fallbackCommand ?? config.serve.command)?.replace(/\{port\}/g, String(port));
