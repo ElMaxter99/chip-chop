@@ -38,6 +38,8 @@ interface WorkspaceReport {
   generatedAt: string;
   mode: Mode;
   keys: [string, string];
+  pairs?: number;
+  failed?: number;
 }
 
 export interface Workspace {
@@ -101,7 +103,7 @@ export class Workspaces {
       const commit = refs.get(ref);
       const override = input?.config.branchOverrides;
       const recipe = [input?.config.framework, input?.config.executionMode, input?.config.build, input?.config.serve, override && Object.hasOwn(override, ref) ? override[ref] : undefined];
-      const key = commit && hash([ref, commit, input?.capture, recipe]);
+      const key = commit && hash([ref, commit, input?.capture, recipe, "non-blank-captures"]);
       return { side, ref, commit, key };
     });
   }
@@ -211,7 +213,13 @@ export class Workspaces {
     const [base, head] = captures;
     if (!base || !head) throw new Error(errors.join("\n") || "Faltan capturas de una de las ramas.");
     const keys = new Set(base.run.results.filter((r) => r.ok).map((r) => JSON.stringify([r.id, r.viewport])));
-    if (!head.run.results.some((r) => r.ok && keys.has(JSON.stringify([r.id, r.viewport])))) throw new Error("No hay pares de capturas comparables. Revisa los estados y los fallos de ambas ramas.");
+    if (!head.run.results.some((r) => r.ok && keys.has(JSON.stringify([r.id, r.viewport])))) {
+      const firstFailures = [base.run, head.run].flatMap((run) => {
+        const first = run.results.find((result) => !result.ok);
+        return first ? [`${run.ref ?? run.label} · ${first.id} · ${first.error}`] : [];
+      });
+      throw new Error(["No hay pares de capturas comparables.", ...firstFailures].join("\n"));
+    }
     if (this.targets(workspace).some((target, i) => target.key !== captures[i]?.key)) throw new Error("Cambió la configuración o una de las ramas durante la captura. Vuelve a ejecutar para compararlas.");
     signal.throwIfAborted();
     log("== generando el informe");
@@ -225,10 +233,15 @@ export class Workspaces {
         appDir: this.appDir, appName: config.app, compare: config.compare, mode: workspace.mode,
         baseLabel: workspace.base, headLabel: workspace.head, baseDir: base.dir, headDir: head.dir, outputDir: temporary,
       });
+      const pairs = report.states.filter(({ visual }) => visual?.baseImage && visual.headImage).length;
       renameSync(temporary, join(reports, dir));
-      workspace.reports.unshift({ dir, base: workspace.base, head: workspace.head, baseCommit: base.run.commit!, headCommit: head.run.commit!, generatedAt: report.generatedAt, mode: workspace.mode, keys: [base.key, head.key] });
+      workspace.reports.unshift({
+        dir, base: workspace.base, head: workspace.head, baseCommit: base.run.commit!, headCommit: head.run.commit!,
+        generatedAt: report.generatedAt, mode: workspace.mode, keys: [base.key, head.key], pairs, failed: report.summary.failed,
+      });
       workspace.updatedAt = report.generatedAt;
       this.write(workspace);
+      log(`Informe guardado · ${pairs} pares de capturas · ${report.summary.failed} comparaciones incompletas.`);
       return { workspaceId: workspace.id, dir };
     } finally { rmSync(temporary, { recursive: true, force: true }); }
   }

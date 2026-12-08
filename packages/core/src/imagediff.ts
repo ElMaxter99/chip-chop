@@ -18,6 +18,15 @@ export function pngSize(png: Buffer): ImageSize {
   return { width, height };
 }
 
+export function isUniformPng(png: Buffer): boolean {
+  const { data } = PNG.sync.read(png);
+  const first = data.readUInt32BE(0);
+  for (let offset = 4; offset < data.length; offset += 4) {
+    if (data.readUInt32BE(offset) !== first) return false;
+  }
+  return true;
+}
+
 function crop(src: PNG, width: number, height: number): Buffer {
   if (src.width === width && src.height === height) return src.data;
   const data = Buffer.alloc(width * height * 4);

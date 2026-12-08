@@ -180,10 +180,12 @@ const SCANNED_PROMPTS: Record<StageName, string> = {
 and .chipchop/states.yaml already has one page per route. Read the guide for this app's framework in .chipchop/ai/guides/ (SKILL.md only if something is unclear).
 Your job is only what a static scan cannot see: add the modals, drawers and tabs (kind modal|drawer|tab, with opensFrom and via), improve titles, add ready/mask where a page needs it,
 and fix .chipchop/config.yaml (build/serve/node) from package.json. Items in "unresolved" are the only routes you may have to find yourself.
+Add a ready selector only if the corresponding template renders it when opened with the recorded route and fixture. A form hidden by a login or data guard requires that setup before capture.
 Keep existing state ids. ${KEEP_RUNTIME} ${SCOPE} Stop as soon as the catalog validates.
 {{extra}}`,
   flows: `Deterministic flows already exist (one goto + capture per page). Read .chipchop/ai/guides/states-and-flows.md, .chipchop/states.yaml and .chipchop/ai/scan.json.
 Write .chipchop/flows/<id>.flow.yaml ONLY for journeys that need interaction (open a modal, fill a form, switch a tab), using only state ids that exist.
+Start by opening the page using the exact route in states.yaml, including any hash prefix. Then establish the required session or data, run the actions and capture after they make the target visible.
 Do not duplicate the existing flows. ${SCOPE} {{extra}}`,
   mocks: `Read .chipchop/ai/guides/mocks.md and .chipchop/ai/scan.json. If .chipchop/mocks/scan/endpoints.mock.json exists, fill its response and responseSchema entries without changing their matches.
 Read the files in "networkFiles" to resolve dynamic URLs, identify login/data requests and infer the response shape. Create mocks for calls you can substantiate in code and attach them to the states or flows that need them.
@@ -198,10 +200,10 @@ ${KEEP_RUNTIME} If a problem cannot be fixed, say which and stop. Problems:
 const DEFAULT_PROMPTS: Record<StageName, string> = {
   discover: `Read .chipchop/ai/SKILL.md and the guide for this app's framework in .chipchop/ai/guides/.
 Then read the source code and write .chipchop/config.yaml (fix build/serve/node settings) and .chipchop/states.yaml
-with every capturable state (pages, modals, drawers, tabs). Keep existing state ids. ${KEEP_RUNTIME} ${SCOPE} Stop as soon as the catalog validates.
+with every capturable state (pages, modals, drawers, tabs). Use a ready selector only if the template renders it with the recorded route and fixture. Keep existing state ids. ${KEEP_RUNTIME} ${SCOPE} Stop as soon as the catalog validates.
 {{extra}}`,
   flows: `Read .chipchop/ai/guides/states-and-flows.md and .chipchop/states.yaml.
-Write one .chipchop/flows/<id>.flow.yaml per user journey, using only state ids that exist. {{extra}}`,
+Write one .chipchop/flows/<id>.flow.yaml per user journey, using only state ids that exist. Begin by opening the exact page route from states.yaml, including any hash prefix. {{extra}}`,
   mocks: `Read .chipchop/ai/guides/mocks.md, .chipchop/states.yaml and .chipchop/flows/.
 Read the source code that performs network calls and write typed .chipchop/mocks/**/<id>.mock.json files,
 each with a responseSchema inferred from the code and a matching response. ${SCOPE} {{extra}}`,

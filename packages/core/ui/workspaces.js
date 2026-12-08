@@ -8,12 +8,12 @@
     }
     function sha(commit) { return '<code>' + esc(commit ? commit.slice(0, 7) : "Sin resolver") + '</code>'; }
     function date(value) { return new Date(value).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" }); }
-    function count(value, unit) { return value + " " + unit + (value === 1 ? "" : "s"); }
+    function count(value, unit, plural) { return value + " " + (value === 1 ? unit : plural || unit + "s"); }
     function label(item) {
       if (tasks.some(function (t) { return t.workspaceId === item.id && t.status === "running"; })) return ["En curso", "in"];
       if (item.branches.some(function (b) { return b.state === "unavailable"; })) return ["Rama no disponible", "er"];
       if (item.branches.some(function (b) { return b.state === "outdated"; })) return ["Requiere actualización", "wa"];
-      if (item.report) return ["Informe disponible", "ok"];
+      if (item.report) return item.report.failed > 0 ? ["Informe parcial", "wa"] : ["Informe disponible", "ok"];
       if (item.branches.some(function (b) { return b.state === "failed"; })) return ["Requiere atención", "wa"];
       return ["Pendiente", ""];
     }
@@ -50,6 +50,10 @@
         return b.last.error ? [b.ref + " · " + b.last.error] : b.last.failed ? [b.ref + " · " + b.last.failed + " estados fallidos"] : [];
       });
       var latest = item.report || item.reports[0];
+      var partial = item.report && item.report.failed > 0;
+      var coverage = latest && latest.pairs !== undefined
+        ? count(latest.pairs, "par de capturas", "pares de capturas") + (latest.failed ? " · " + count(latest.failed, "comparación incompleta", "comparaciones incompletas") : "")
+        : "";
       var rerun = item.report ? "Generar otro informe" : stale.length ? "Actualizar y continuar" : "Preparar y generar informe";
       var complete = function (title, copy, text, kind) {
         return '<li><div><h3>' + title + '</h3><p>' + copy + '</p>' + status(text, kind) + '</div></li>';
@@ -58,13 +62,13 @@
         '<div class="ws-heading"><div><h1>' + esc(item.name) + '</h1><p class="sub">' + (item.mode === "flow-audit" ? "Auditoría de flujos" : "Comparación visual") + '</p></div><button class="btn" data-ws-action="edit">Editar espacio</button></div>' +
         '<div class="ws-branches">' + item.branches.map(branchLine).join('<span class="ws-arrow" aria-hidden="true">→</span>') + '</div>' +
         (stale.length ? '<div class="banner wa ws-drift"><div><b>Hay resultados desactualizados</b>' + stale.map(function (b) {
-          return '<p>' + esc(b.ref) + ' · ' + (b.last.commit !== b.commit ? sha(b.last.commit) + ' → ' + sha(b.commit) : "Cambió la configuración o el catálogo desde la última captura.") + '</p>';
+          return '<p>' + esc(b.ref) + ' · ' + (b.last.commit !== b.commit ? sha(b.last.commit) + ' → ' + sha(b.commit) : "Cambió la configuración, el catálogo o el motor de captura.") + '</p>';
         }).join("") + '</div></div>' : '') +
         '<div class="ws-guide"><div class="card"><h2>Camino al informe</h2><ol class="ws-timeline">' +
         complete("Preparar las ramas", prepared ? "Las dos ramas ya arrancaron con la configuración actual." : blocked ? "Edita el espacio para elegir las ramas disponibles." : "Chip Chop detectará cómo compilar y arrancar cada rama.", blocked ? "Rama no disponible" : prepared ? "Listas" : stale.length ? "Por actualizar" : "Pendiente", blocked ? "er" : prepared ? "ok" : stale.length ? "wa" : "") +
         complete("Completar estados y mocks", known ? count(item.catalog.states, "estado") + " · " + count(item.catalog.flows, "flujo") + " · " + count(item.catalog.mocks, "mock") + " en el catálogo del proyecto." + (missingMocks ? " Hay " + missingMocks + " peticiones sin mock en las últimas capturas." : "") : "La IA preparará el catálogo para las capturas.", missingMocks ? "Revisar mocks" : !known ? "Pendiente" : ready ? "Verificados en captura" : "Por verificar", missingMocks ? "wa" : ready && known ? "ok" : "") +
         complete("Validar las capturas", item.branches.map(function (b) { return esc(b.ref) + " · " + (b.state === "ready" ? b.last.captures + " capturas" : b.state === "outdated" ? "Desactualizadas" : b.state === "failed" ? "Revisar ejecución" : "En espera"); }).join("<br>"), ready ? "Verificadas" : failures.length ? "Requiere atención" : "En espera", ready ? "ok" : failures.length ? "wa" : "") +
-        complete("Generar el informe", item.report ? "Informe guardado con los commits actuales." : "Compara los pares de capturas y conserva el resultado en el historial.", item.report ? "Disponible" : "En espera", item.report ? "ok" : "") +
+        complete("Generar el informe", item.report ? coverage || "Informe guardado con los commits actuales." : "Compara los pares de capturas y conserva el resultado en el historial.", partial ? "Informe parcial" : item.report ? "Disponible" : "En espera", partial ? "wa" : item.report ? "ok" : "") +
         '</ol>' + (branchErrors.length ? '<details class="ws-failures"><summary>Ver fallos de la última ejecución</summary><pre class="log">' + esc(branchErrors.join("\n")) + '</pre></details>' : "") + '</div>' +
         '<div class="ws-next"><div class="card ws-next-card"><h2>Qué se ejecutará ahora</h2>' +
         (blocked ? '<p class="mut">Edita las ramas del espacio para continuar.</p>' : '<ol>' + (!known ? '<li>Generar los estados, flujos y mocks.</li>' : '') + '<li>' +

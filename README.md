@@ -138,13 +138,13 @@ Cada estado sale con una etiqueta:
 
 | Etiqueta | Significa |
 |---|---|
-| **Identical** | Idéntico en píxeles, ARIA y peticiones. |
-| **Visual only** | Solo cambian los píxeles (lo esperado en un `restyle`). |
-| **Structural** | Cambia el árbol de accesibilidad, las peticiones o hay errores nuevos de consola. En `restyle` es lo que hay que investigar. |
-| **Added / Removed** | El estado solo existe en una rama (lo esperado en `flow-audit`). |
-| **Failed** | No se pudo capturar en alguna rama. |
+| **Sin cambios** | Coinciden los píxeles y las comprobaciones de accesibilidad y peticiones. |
+| **Cambio visual** | Solo cambian los píxeles. |
+| **Cambio en la interfaz o su comportamiento** | Revisa el detalle de accesibilidad, peticiones, errores de consola o condiciones de captura. |
+| **Pantalla nueva / Pantalla retirada** | El estado solo existe en una rama. |
+| **Captura incompleta** | Alguna rama quedó sin captura. El informe conserva la imagen de la otra rama si está disponible. |
 
-Abre **Compare** en cada estado para ver *Base*, *Head* y el *Diff*; arriba están los cambios de flujo (estados y transiciones nuevos).
+Las capturas de las ramas aparecen juntas. Pulsa una imagen para verla a tamaño completo o abre **Ver mapa de cambios** para ver los píxeles que cambiaron. Después de las capturas puedes consultar las transiciones nuevas o retiradas y las solicitudes sin mock.
 
 ![Ejemplo de diff](docs/screenshots/diff-example.png)
 

@@ -158,7 +158,11 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
       if (u.pathname.startsWith("/reports/")) {
         const file = resolve(reportsRoot, "." + decodeURIComponent(u.pathname.slice("/reports".length)));
         if (!file.startsWith(reportsRoot + sep) || !exists(file) || statSync(file).isDirectory()) return void send(res, 404, { error: "not found" });
-        res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
+        const type = extname(file);
+        const session = type === ".html" && u.searchParams.get("token") === token
+          ? { "set-cookie": `cc=${token}; HttpOnly; SameSite=Strict; Path=/`, "referrer-policy": "no-referrer" }
+          : {};
+        res.writeHead(200, { "content-type": MIME[type] ?? "application/octet-stream", ...session }).end(readFileSync(file));
         return;
       }
 

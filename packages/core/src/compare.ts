@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ResolvedConfig } from "./catalog.js";
 import { incompatibilities } from "./compatibility.js";
 import { captureFileName, ensureDir, readStructured, safeLabel, writeJson, writeText } from "./fsutil.js";
-import { diffPngs, pngSize } from "./imagediff.js";
+import { diffPngs, isUniformPng, pngSize } from "./imagediff.js";
 import { chipDir } from "./paths.js";
 import { renderHtml, renderMarkdown } from "./render.js";
 import type { GraphEdge, Report, RunInfo, StateResult } from "./types.js";
@@ -70,33 +70,44 @@ export function compareRuns(opts: CompareOptions): Report {
     const b = res(base, id, viewport);
     const h = res(head, id, viewport);
     const file = captureFileName(id, viewport);
-    const bPng = join(baseDir, `${file}.png`);
-    const hPng = join(headDir, `${file}.png`);
+    const readCapture = (result: typeof b, directory: string) => {
+      if (!result?.ok) return { error: result?.error ?? "No se obtuvo una captura" };
+      const path = join(directory, `${file}.png`);
+      if (!existsSync(path)) return { error: "Falta el archivo de la captura" };
+      const png = readFileSync(path);
+      if (isUniformPng(png)) return { error: "La captura quedó en blanco o de un solo color" };
+      return { png, path };
+    };
+    const baseCapture = readCapture(b, baseDir);
+    const headCapture = readCapture(h, headDir);
+    const needsBase = baseHas.has(id);
+    const needsHead = headHas.has(id);
+    const copyCapture = (capture: typeof baseCapture, side: "base" | "head") => {
+      if (!capture.path) return undefined;
+      const image = `images/${side}/${file}.png`;
+      copyFileSync(capture.path, join(out, image));
+      return image;
+    };
+    const baseImage = copyCapture(baseCapture, "base");
+    const headImage = copyCapture(headCapture, "head");
+    const errors = [
+      needsBase && baseCapture.error ? `${base.ref ?? base.label} · ${baseCapture.error}` : "",
+      needsHead && headCapture.error ? `${head.ref ?? head.label} · ${headCapture.error}` : "",
+    ].filter(Boolean);
+    if (errors.length || !baseCapture.png || !headCapture.png) {
+      states.push({
+        id, viewport,
+        status: errors.length ? "failed" : needsHead ? "added" : "removed",
+        ...(errors.length && { error: errors.join("\n") }),
+        visual: {
+          ...(baseImage && baseCapture.png && { baseImage, baseSize: pngSize(baseCapture.png) }),
+          ...(headImage && headCapture.png && { headImage, headSize: pngSize(headCapture.png) }),
+        },
+      });
+      continue;
+    }
 
-    if (!baseHas.has(id) && headHas.has(id)) {
-      if (h?.ok) {
-        copyFileSync(hPng, join(out, "images", "head", `${file}.png`));
-        states.push({ id, viewport, status: "added", visual: { headImage: `images/head/${file}.png`, headSize: pngSize(readFileSync(hPng)) } });
-      } else {
-        states.push({ id, viewport, status: "failed", error: `head: ${h?.error ?? "not captured"}` });
-      }
-      continue;
-    }
-    if (baseHas.has(id) && !headHas.has(id)) {
-      if (b?.ok) copyFileSync(bPng, join(out, "images", "base", `${file}.png`));
-      states.push({ id, viewport, status: "removed", ...(b?.ok ? { visual: { baseImage: `images/base/${file}.png`, baseSize: pngSize(readFileSync(bPng)) } } : {}) });
-      continue;
-    }
-    if (!b && !h) continue;
-    if (!b?.ok || !h?.ok) {
-      const why = [!b?.ok ? `base: ${b?.error ?? "not captured"}` : "", !h?.ok ? `head: ${h?.error ?? "not captured"}` : ""].filter(Boolean).join(" | ");
-      states.push({ id, viewport, status: "failed", error: why });
-      continue;
-    }
-
-    const diff = diffPngs(readFileSync(bPng), readFileSync(hPng), { threshold: cfg.pixelThreshold, ignoreAntialiasing: cfg.ignoreAntialiasing });
-    copyFileSync(bPng, join(out, "images", "base", `${file}.png`));
-    copyFileSync(hPng, join(out, "images", "head", `${file}.png`));
+    const diff = diffPngs(baseCapture.png, headCapture.png, { threshold: cfg.pixelThreshold, ignoreAntialiasing: cfg.ignoreAntialiasing });
     const visualChanged = diff.ratio > cfg.maxDiffPixelRatio || (cfg.maxDiffPixelRatio === 0 && diff.diffPixels > 0);
     if (visualChanged) writeFileSync(join(out, "diff", `${file}.png`), diff.diffPng);
 
@@ -119,9 +130,9 @@ export function compareRuns(opts: CompareOptions): Report {
       visual: {
         diffPixels: diff.diffPixels,
         diffRatio: Number(diff.ratio.toFixed(6)),
-        baseImage: `images/base/${file}.png`,
+        baseImage,
         baseSize: diff.baseSize,
-        headImage: `images/head/${file}.png`,
+        headImage,
         headSize: diff.headSize,
         ...(visualChanged ? { diffImage: `diff/${file}.png` } : {}),
       },
