@@ -9,7 +9,7 @@ import type { AiLimits, AiSettings, ProviderConfig, StageConfig, StageName } fro
 import { createHash } from "node:crypto";
 import { supportedFlags } from "./aiInfo.js";
 import { generateCatalog, scanApp, scanContext, type ScanResult } from "./scan.js";
-import { formatIssues, validateAgainst, validateCatalogDir } from "./validate.js";
+import { formatIssues, validateAgainst, validatePreparedCatalog } from "./validate.js";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { describeEvent, formatUsage, parseOutput, recordRun, type AiUsage, type ParserKind, type StageRun } from "./aiUsage.js";
 
@@ -185,6 +185,7 @@ Keep existing state ids. ${KEEP_RUNTIME} ${SCOPE} Stop as soon as the catalog va
 {{extra}}`,
   flows: `Deterministic flows already exist (one goto + capture per page). Read .chipchop/ai/guides/states-and-flows.md, .chipchop/states.yaml and .chipchop/ai/scan.json.
 Write .chipchop/flows/<id>.flow.yaml ONLY for journeys that need interaction (open a modal, fill a form, switch a tab), using only state ids that exist.
+Every flow must include id, title and steps. Keep the existing titles when editing flows.
 Start by opening the page using the exact route in states.yaml, including any hash prefix. Then establish the required session or data, run the actions and capture after they make the target visible.
 Do not duplicate the existing flows. ${SCOPE} {{extra}}`,
   mocks: `Read .chipchop/ai/guides/mocks.md and .chipchop/ai/scan.json. If .chipchop/mocks/scan/endpoints.mock.json exists, fill its response and responseSchema entries without changing their matches.
@@ -203,7 +204,7 @@ Then read the source code and write .chipchop/config.yaml (fix build/serve/node 
 with every capturable state (pages, modals, drawers, tabs). Use a ready selector only if the template renders it with the recorded route and fixture. Keep existing state ids. ${KEEP_RUNTIME} ${SCOPE} Stop as soon as the catalog validates.
 {{extra}}`,
   flows: `Read .chipchop/ai/guides/states-and-flows.md and .chipchop/states.yaml.
-Write one .chipchop/flows/<id>.flow.yaml per user journey, using only state ids that exist. Begin by opening the exact page route from states.yaml, including any hash prefix. {{extra}}`,
+Write one .chipchop/flows/<id>.flow.yaml per user journey, using only state ids that exist. Every flow must include id, title and steps. Begin by opening the exact page route from states.yaml, including any hash prefix. {{extra}}`,
   mocks: `Read .chipchop/ai/guides/mocks.md, .chipchop/states.yaml and .chipchop/flows/.
 Read the source code that performs network calls and write typed .chipchop/mocks/**/<id>.mock.json files,
 each with a responseSchema inferred from the code and a matching response. ${SCOPE} {{extra}}`,
@@ -438,7 +439,8 @@ export async function runAi(opts: AiRunOptions): Promise<{ ok: boolean; issues: 
   let lastIssues = "";
   const settle = async (): Promise<string> => {
     for (;;) {
-      const errors = validateCatalogDir(opts.appDir).filter((x) => x.severity === "error");
+      opts.signal?.throwIfAborted();
+      const errors = validatePreparedCatalog(opts.appDir, log).filter((x) => x.severity === "error");
       if (errors.length === 0) return "";
       const text = formatIssues(errors);
       if (opts.dryRun || repairsUsed >= maxRepairs) return text;
@@ -481,7 +483,7 @@ export async function runAi(opts: AiRunOptions): Promise<{ ok: boolean; issues: 
     }
     const sc = cfg.stages[s];
     const prompt = promptFor(s, opts.appDir, { scanned }, cfg.settings.promptsDir);
-    const key = stageKey(s, scan, sc, prompt, opts.appDir);
+    let key = stageKey(s, scan, sc, prompt, opts.appDir);
     const d = decide(s, scan, explicit, opts.appDir, key, cache, !!opts.force);
     if (!d.run && !opts.dryRun) {
       log(`== ${s}: omitida — ${d.reason}`);
@@ -497,6 +499,7 @@ export async function runAi(opts: AiRunOptions): Promise<{ ok: boolean; issues: 
         log(`  ${warnings[warnings.length - 1]}`);
         return { ok: false, issues: warnings.join("\n"), runs, warnings };
       }
+      if (s !== "discover") key = stageKey(s, scan, sc, prompt, opts.appDir);
     }
     const h0 = catalogHash(opts.appDir);
     await run(s, { extra: opts.extra });

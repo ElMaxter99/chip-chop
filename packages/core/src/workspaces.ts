@@ -13,7 +13,7 @@ import { chipDir, hasHtmlReport } from "./paths.js";
 import { runCapture } from "./pipeline.js";
 import { readConfigOnly, resolveCommit } from "./runner.js";
 import type { RunInfo } from "./types.js";
-import { formatIssues, validateCatalogDir } from "./validate.js";
+import { formatIssues, validatePreparedCatalog } from "./validate.js";
 
 const sides = ["base", "head"] as const;
 type Side = typeof sides[number];
@@ -166,7 +166,7 @@ export class Workspaces {
       if (before !== recipe()) throw new Error("La IA cambió la receta de ejecución. Revísala en Configuración antes de reintentar.");
     }
 
-    const issues = validateCatalogDir(this.appDir);
+    const issues = validatePreparedCatalog(this.appDir, log);
     if (issues.some((issue) => issue.severity === "error")) throw new Error(formatIssues(issues));
     const currentInputs = this.targets(workspace);
     const captures: ({ dir: string; run: RunInfo; key: string } | undefined)[] = [];
