@@ -31,6 +31,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 let win = null;
 let ui = null;
 const projectServers = new Map();
+const removingProjects = new Set();
 let core = null;
 let installingChromium = false;
 let runningJobs = 0;
@@ -150,8 +151,8 @@ function fixPath() {
 
 async function loadCore() {
   const url = (f) => pathToFileURL(path.join(coreDir, "dist", f)).href;
-  const [server, updater, ai, doctor, init, aiInfo, framework] = await Promise.all([import(url("server.js")), import(url("updater.js")), import(url("ai.js")), import(url("doctor.js")), import(url("init.js")), import(url("aiInfo.js")), import(url("framework.js"))]);
-  return { startUi: server.startUi, checkForUpdate: updater.checkForUpdate, getChannel: updater.getChannel, setChannel: updater.setChannel, currentVersion: updater.currentVersion, loadAiConfig: ai.loadAiConfig, globalAiPath: ai.globalAiPath, systemChecks: doctor.systemChecks, aiInfo: aiInfo.aiInfo, aiProblems: aiInfo.aiProblems, initProject: init.initProject, detectFramework: framework.detectFramework };
+  const [server, updater, ai, doctor, init, aiInfo, framework, paths] = await Promise.all([import(url("server.js")), import(url("updater.js")), import(url("ai.js")), import(url("doctor.js")), import(url("init.js")), import(url("aiInfo.js")), import(url("framework.js")), import(url("paths.js"))]);
+  return { startUi: server.startUi, checkForUpdate: updater.checkForUpdate, getChannel: updater.getChannel, setChannel: updater.setChannel, currentVersion: updater.currentVersion, loadAiConfig: ai.loadAiConfig, globalAiPath: ai.globalAiPath, systemChecks: doctor.systemChecks, aiInfo: aiInfo.aiInfo, aiProblems: aiInfo.aiProblems, initProject: init.initProject, detectFramework: framework.detectFramework, canonicalProjectPath: paths.canonicalProjectPath, removeProjectData: paths.removeProjectData, hasHtmlReport: paths.hasHtmlReport, projectDataDir: paths.projectDataDir };
 }
 
 // ───────── Chromium (Playwright): se descarga la primera vez, desde la pantalla de Inicio ─────────
@@ -191,6 +192,8 @@ function installChromium() {
 // ───────── Proyectos + servidor local ─────────
 async function openProject(appDir, tab) {
   await userPath;
+  appDir = core.canonicalProjectPath(appDir);
+  if (removingProjects.has(appDir)) throw new Error("Se están eliminando los datos del proyecto.");
   if (!chromiumInstalled()) throw new Error("Falta el navegador de capturas: espera a que termine la descarga.");
   if (!projectServers.has(appDir)) {
     const entry = {};
@@ -203,8 +206,10 @@ async function openProject(appDir, tab) {
     });
     projectServers.set(appDir, entry);
   }
-  ui = await projectServers.get(appDir).pending;
-  const list = projects().filter((p) => p.path !== appDir);
+  const server = await projectServers.get(appDir).pending;
+  if (removingProjects.has(appDir)) throw new Error("Se están eliminando los datos del proyecto.");
+  ui = server;
+  const list = projects().filter((p) => core.canonicalProjectPath(p.path) !== appDir);
   list.unshift({ path: appDir, lastOpened: Date.now() });
   saveProjects(list);
   win.setTitle(`Chip Chop · ${path.basename(appDir)}`);
@@ -223,6 +228,27 @@ async function goHome(tab = "proyectos") {
   ui = null;
   win.setTitle("Chip Chop");
   await win.loadFile(path.join(here, "home", "index.html"), { query: { tab } });
+}
+
+async function removeProject(dir) {
+  if (!projects().some((p) => p.path === dir)) throw new Error("Proyecto desconocido");
+  const key = core.canonicalProjectPath(dir);
+  if (removingProjects.has(key)) throw new Error("Se están eliminando los datos del proyecto.");
+  removingProjects.add(key);
+  try {
+    const entry = projectServers.get(key);
+    if (entry) {
+      const server = await entry.pending.catch(() => undefined);
+      if (server) {
+        if (ui === server) await goHome();
+        await server.close();
+      }
+      projectServers.delete(key);
+    }
+    await core.removeProjectData(key);
+    const remaining = projects().filter((p) => core.canonicalProjectPath(p.path) !== key);
+    writeState({ projects: remaining, appDir: undefined, setupDone: true });
+  } finally { removingProjects.delete(key); }
 }
 
 function createWindow() {
@@ -314,6 +340,7 @@ function lastReport(dir) {
   let best = null;
   try {
     for (const d of readdirSync(root)) {
+      if (!core.hasHtmlReport(dir, d)) continue;
       try {
         const r = JSON.parse(readFileSync(path.join(root, d, "report.json"), "utf8"));
         const at = Date.parse(r.generatedAt);
@@ -354,7 +381,7 @@ function homeState() {
     updateModalHref: pathToFileURL(path.join(coreDir, "ui", "update-modal.js")).href,
     logoHref: pathToFileURL(path.join(coreDir, "ui", "favicon.svg")).href,
     chromium: { installed: chromiumInstalled() },
-    projects: savedProjects.map((p) => ({ path: p.path, name: path.basename(p.path), lastOpened: p.lastOpened || 0, exists: existsSync(p.path), initialized: existsSync(path.join(p.path, ".chipchop")), framework: core.detectFramework(p.path).framework, task: projectServers.get(p.path)?.server?.task(), lastReport: lastReport(p.path) })),
+    projects: savedProjects.map((p) => ({ path: p.path, name: path.basename(p.path), lastOpened: p.lastOpened || 0, exists: existsSync(p.path), initialized: existsSync(path.join(p.path, ".chipchop")), framework: core.detectFramework(p.path).framework, task: projectServers.get(core.canonicalProjectPath(p.path))?.server?.task(), lastReport: lastReport(p.path) })),
     ai,
   };
 }
@@ -404,7 +431,7 @@ function registerIpc() {
     return core.systemChecks();
   });
   ipcMain.handle("home:state", () => homeState());
-  ipcMain.handle("home:tasks", () => projects().map(({ path }) => ({ path, task: projectServers.get(path)?.server?.task() })));
+  ipcMain.handle("home:tasks", () => projects().map(({ path }) => ({ path, task: projectServers.get(core.canonicalProjectPath(path))?.server?.task() })));
   ipcMain.handle("home:addProject", async () => {
     const r = await dialog.showOpenDialog(win, { title: "Elige la carpeta del proyecto (la app que quieres auditar)", properties: ["openDirectory", "createDirectory"] });
     if (r.canceled) return null;
@@ -425,7 +452,14 @@ function registerIpc() {
     await openProject(dir);
     return dir;
   });
-  ipcMain.handle("home:removeProject", (_e, dir) => saveProjects(projects().filter((p) => p.path !== dir)));
+  ipcMain.handle("home:removeProject", (event, dir, confirmed) => {
+    const page = new URL(event.senderFrame.url);
+    page.search = "";
+    if (confirmed !== true || event.sender !== win?.webContents || page.href !== pathToFileURL(path.join(here, "home", "index.html")).href) {
+      throw new Error("Confirma la eliminación desde Tus proyectos.");
+    }
+    return removeProject(dir);
+  });
   ipcMain.handle("home:checkUpdate", () => core.checkForUpdate().catch((e) => ({ error: e.message, channel: core.getChannel(), available: false })));
   ipcMain.handle("home:installUpdate", () => installUpdate(send));
   ipcMain.handle("home:setChannel", (_e, c) => {
@@ -517,7 +551,12 @@ app.whenReady().then(async () => {
       // 2) último informe
       const rep = path.join(proj, ".chipchop", "reports", "main__vs__rama");
       mkdirSync(rep, { recursive: true });
-      writeFileSync(path.join(rep, "report.json"), JSON.stringify({ app: "x", base: { name: "main" }, head: { name: "rama" }, mode: "restyle", generatedAt: "2026-01-15T10:00:00Z", summary: { identical: 2, visualOnly: 1, structural: 0, added: 0, removed: 0, failed: 0 }, states: [] }));
+      const report = { app: "x", base: { name: "main" }, head: { name: "rama" }, mode: "restyle", generatedAt: "2026-01-15T10:00:00Z", summary: { identical: 2, visualOnly: 1, structural: 0, added: 0, removed: 0, failed: 0 }, states: [] };
+      writeFileSync(path.join(rep, "report.json"), JSON.stringify(report));
+      writeFileSync(path.join(rep, "report.html"), "<h1>Informe de prueba</h1>");
+      const orphan = path.join(proj, ".chipchop", "reports", "incompleto");
+      mkdirSync(orphan);
+      writeFileSync(path.join(orphan, "report.json"), JSON.stringify({ ...report, generatedAt: "2026-02-01T10:00:00Z" }));
       writeFileSync(path.join(proj, ".chipchop", "reports", "roto.json"), "{");
       st = await run('window.chipchop.invoke("home:state")');
       const lr = st.projects[0].lastReport;
@@ -556,6 +595,8 @@ app.whenReady().then(async () => {
       else process.env.CHIPCHOP_HOME = prev;
       const st2 = `${st.version} ${st.projects.length}`;
       await ui?.close();
+      const removalHome = mkdtempSync(path.join(tmpdir(), "cc-smoke-removal-"));
+      process.env.CHIPCHOP_HOME = removalHome;
       ui = await core.startUi(proj, 0, { installUpdate });
       const smokeServer = ui;
       await win.loadURL(ui.url);
@@ -589,7 +630,41 @@ app.whenReady().then(async () => {
         must(await run(navLabels) === projectNav, "Inicio y Proyecto deben mostrar las mismas secciones");
         await win.loadURL(smokeServer.url);
       }
-      await smokeServer.close();
+      // 5) El modal cancela sin borrar, y al confirmar desaparecen los datos locales y el historial de ese proyecto.
+      const work = core.projectDataDir(proj);
+      mkdirSync(path.join(work, "workspaces"), { recursive: true });
+      writeFileSync(path.join(work, "base"), "develop");
+      writeFileSync(path.join(work, "workspaces", "0123456789abcdef.json"), "{}");
+      const source = path.join(proj, "index.html");
+      const globalSetting = path.join(removalHome, "preferences.txt");
+      writeFileSync(source, "<h1>Mi proyecto</h1>");
+      writeFileSync(globalSetting, "preferencias compartidas");
+      projectServers.set(core.canonicalProjectPath(proj), { pending: Promise.resolve(smokeServer), server: smokeServer });
+      await goHome();
+      const waitForRemove = `new Promise((resolve) => {
+        let attempts = 0;
+        const check = () => document.querySelector("[data-rm]") ? resolve(true) : ++attempts < 100 ? setTimeout(check, 50) : resolve(false);
+        check();
+      })`;
+      must(await run(waitForRemove), "debe aparecer Eliminar proyecto");
+      must(await run(`(() => {
+        document.querySelector("[data-rm]").click();
+        const d = document.querySelector("[role=alertdialog]");
+        const canCancel = document.activeElement?.textContent === "Cancelar";
+        const explains = d?.textContent.includes(".chipchop");
+        d.querySelector("button").click();
+        return canCancel && explains;
+      })()`), "el modal explica el borrado y selecciona Cancelar");
+      must(existsSync(rep) && existsSync(work), "Cancelar conserva los datos");
+      await run(`document.querySelector("[data-rm]").click(); document.querySelector("[role=alertdialog] .modal-f .p").click()`);
+      for (let attempt = 0; attempt < 100 && projects().length; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      must(projects().length === 0 && !existsSync(path.join(proj, ".chipchop")) && !existsSync(work), "confirmar elimina la lista y los datos guardados");
+      must(!smokeServer.server.listening && existsSync(source) && existsSync(globalSetting), "cerrar el servidor y conservar el código y los ajustes comunes");
+      saveProjects([{ path: proj, lastOpened: 0 }]);
+      const fresh = await homeState();
+      must(!fresh.projects[0].initialized && !fresh.projects[0].lastReport && !fresh.projects[0].task, "al volver a añadir no reaparecen los datos borrados");
       console.log(`SMOKE_OK home=${title} state=${st2} init=${init.created.length} report=${lr.result} aiError=${broken.ai.error ? "ok" : "no"} ui=${uiTitle} project=${api} app=${app.getVersion()}`);
       app.exit(0);
     }

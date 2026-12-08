@@ -1,6 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve, sep } from "node:path";
 import { loadAiConfig, planAi, runAi, testProvider } from "./ai.js";
 import { summarizeUsage } from "./aiUsage.js";
@@ -17,7 +17,7 @@ import { runCapture, runCompare, validateCaptures } from "./pipeline.js";
 import { listRefs, readConfigOnly } from "./runner.js";
 import { automaticRuntime } from "./runtime.js";
 import { Workspaces, WorkspaceReferenceError } from "./workspaces.js";
-import { chipDir, globalDir, uiDir } from "./paths.js";
+import { chipDir, hasHtmlReport, projectDataDir, uiDir } from "./paths.js";
 import type { StageName } from "./types.js";
 import { formatIssues, validateAgainst, validateCatalogDir } from "./validate.js";
 import { parseDocument, stringify } from "yaml";
@@ -68,9 +68,7 @@ export interface UiOptions {
 export async function startUi(appDir: string, port = 0, options: UiOptions = {}): Promise<UiServer> {
   const projectName = basename(resolve(appDir)) || resolve(appDir);
   const token = randomBytes(16).toString("hex");
-  const projectPath = exists(appDir) ? realpathSync.native(appDir) : resolve(appDir);
-  const projectKey = createHash("sha256").update(projectPath).digest("hex");
-  const selectionDir = join(globalDir(), "project-branches", projectKey);
+  const selectionDir = projectDataDir(appDir);
   const workspaces = new Workspaces(appDir, join(selectionDir, "workspaces"));
   const readBranch = (side: "base" | "head"): string | undefined => {
     const file = join(selectionDir, side);
@@ -79,6 +77,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
   const jobs = new Map<string, Job>();
   const recent = new Map<string, Job>();
   let current: Job | undefined;
+  let closing: Promise<void> | undefined;
 
   const send = (res: ServerResponse, code: number, body: unknown): void => {
     res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -94,6 +93,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
     for (const l of job.listeners) l.write(`id: ${job.lines.length}\ndata: ${JSON.stringify(line)}\n\n`);
   };
   const start = <T>(title: string, fn: (log: (l: string) => void, signal: AbortSignal) => Promise<T>, pair?: BranchPair, next?: (result: T) => void): Job => {
+    if (closing) throw new Error("Se está cerrando el proyecto.");
     if (current?.status === "running") throw new Error(`another job is still running (${current.title})`);
     const controller = new AbortController();
     const { signal } = controller;
@@ -139,6 +139,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
   const reportsRoot = join(chipDir(appDir), "reports");
   const server = createServer(async (req, res) => {
     try {
+      if (closing) return void send(res, 503, { error: "Se está cerrando el proyecto." });
       const u = new URL(req.url ?? "/", "http://localhost");
       // DNS-rebinding guard: only loopback host names are served.
       const host = (req.headers.host ?? "").replace(/:\d+$/, "");
@@ -174,7 +175,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
             return { branches: [], tags: [] };
           }
         })();
-        const reports = exists(reportsRoot) ? readdirSync(reportsRoot).filter((d) => exists(join(reportsRoot, d, "report.html"))) : [];
+        const reports = exists(reportsRoot) ? readdirSync(reportsRoot).filter((d) => hasHtmlReport(appDir, d)) : [];
         const counts = (() => {
           try {
             const c = loadCatalog(appDir);
@@ -288,6 +289,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
       }
       if (u.pathname === "/api/reports" && req.method === "GET") {
         const list = (exists(reportsRoot) ? readdirSync(reportsRoot) : [])
+          .filter((d) => hasHtmlReport(appDir, d))
           .map((d) => {
             try {
               const r = JSON.parse(readFileSync(join(reportsRoot, d, "report.json"), "utf8")) as Report;
@@ -452,10 +454,11 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
     token,
     task: () => current && jobSummary(current),
     url: `http://127.0.0.1:${p}/?token=${token}`,
-    close: async () => {
+    close: () => (closing ??= (async () => {
+      const stopped = new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections?.(); });
       current?.controller?.abort();
       await current?.settled;
-      await new Promise<void>((ok) => { server.closeAllConnections?.(); server.close(() => ok()); });
-    },
+      await stopped;
+    })()),
   };
 }

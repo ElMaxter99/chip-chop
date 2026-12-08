@@ -9,7 +9,7 @@ import { captureCompatibility } from "./compatibility.js";
 import { ensureDir, readStructured, writeJson } from "./fsutil.js";
 import { detectFramework } from "./framework.js";
 import { initProject } from "./init.js";
-import { chipDir } from "./paths.js";
+import { chipDir, hasHtmlReport } from "./paths.js";
 import { runCapture } from "./pipeline.js";
 import { readConfigOnly, resolveCommit } from "./runner.js";
 import type { RunInfo } from "./types.js";
@@ -111,13 +111,16 @@ export class Workspaces {
   view(workspace: Workspace, context = { input: this.fingerprints(), refs: new Map<string, string | undefined>() }) {
     const targets = this.targets(workspace, context);
     const branches = targets.map((target) => {
-      const last = workspace.branches[target.side];
+      const saved = workspace.branches[target.side];
+      const manifest = saved?.built && join(chipDir(this.appDir), "runs", "workspace-" + workspace.id, saved.key, "run.json");
+      const last = context.input && (!manifest || existsSync(manifest)) ? saved : undefined;
       const state = !target.key ? "unavailable" : !last ? "pending" : last.key !== target.key ? "outdated" : last.error || last.failed || !last.captures ? "failed" : "ready";
       return { ...target, last, state };
     });
-    const report = workspace.reports.find((item) => item.base === workspace.base && item.head === workspace.head && item.mode === workspace.mode &&
+    const reports = workspace.reports.filter((item) => hasHtmlReport(this.appDir, item.dir));
+    const report = reports.find((item) => item.base === workspace.base && item.head === workspace.head && item.mode === workspace.mode &&
       item.keys[0] === targets[0]?.key && item.keys[1] === targets[1]?.key);
-    return { ...workspace, catalog: context.input?.counts, branches, report };
+    return { ...workspace, catalog: context.input?.counts, branches, reports, report };
   }
 
   list() {

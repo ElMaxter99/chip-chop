@@ -389,6 +389,12 @@ test("guided workspaces persist, invalidate the moving branch, reuse the other a
     assert.notEqual(separate.id, created.id);
     assert.equal(separate.reports.length, 0);
     assert.equal((await workspaceList()).items.find((item: { id: string }) => item.id === created.id).reports.length, 2);
+    rmSync(join(dir, ".chipchop", "reports", second.reports[0].dir, "report.html"));
+    const restored = (await workspaceList()).items.find((item: { id: string }) => item.id === created.id);
+    assert.equal(restored.report, undefined);
+    assert.deepEqual(restored.reports.map((report: { dir: string }) => report.dir), [first.reports[0].dir]);
+    const available = await (await page.request.get(new URL("/api/reports?token=" + ui.token, ui.url).href)).json();
+    assert.deepEqual(available.map((report: { dir: string }) => report.dir), [first.reports[0].dir]);
   } finally {
     await browser.close();
     await ui.close();

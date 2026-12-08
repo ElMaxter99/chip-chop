@@ -19,7 +19,7 @@
       back.className = "modal-back";
       back.innerHTML = '<div class="modal ' + kind + '" role="alertdialog" aria-modal="true" aria-labelledby="mt" aria-describedby="mb"><div class="modal-h"><span class="modal-i" aria-hidden="true">' + (kind === "ok" ? "✓" : "!") + '</span><h2 id="mt">' + esc(o.title || "") + '</h2></div><div class="modal-b" id="mb">' + esc(o.message || "") + (o.detail ? '<div class="modal-d">' + esc(o.detail) + "</div>" : "") + '</div><div class="modal-f">' + btns.map(function (b, i) { return '<button class="btn' + (b.primary ? " p" : "") + '" data-i="' + i + '">' + esc(b.label) + "</button>"; }).join("") + "</div></div>";
       document.body.appendChild(back);
-      var all = back.querySelectorAll("button"), first = back.querySelector(".p") || all[0];
+      var all = back.querySelectorAll("button"), first = o.cancelByDefault ? all[0] : back.querySelector(".p") || all[0];
       function close(v) { document.removeEventListener("keydown", key, true); back.remove(); if (prev && prev.focus) prev.focus(); resolve(v); }
       function key(e) {
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(btns[btns.length > 1 ? 0 : 0].value); }
@@ -233,7 +233,7 @@
       var act = '<button class="btn p" data-open="' + i + '" aria-label="Abrir ' + n + '"' + (canOpen ? "" : " disabled") + ">Abrir</button>" +
         (p.exists && p.initialized && p.lastReport ? '<button class="btn" data-reports="' + i + '" aria-label="Ver informes de ' + n + '"' + (canOpen ? "" : " disabled") + ">Ver informes</button>" : "") +
         (p.exists && !p.initialized ? '<button class="btn" data-init="' + i + '"' + (canOpen ? "" : " disabled") + ' aria-describedby="init-' + i + '" aria-label="Configurar ' + n + '">Configurar</button>' : "") +
-        '<button class="btn ghost" data-rm="' + i + '" aria-label="Quitar ' + n + ' de la lista">Quitar de la lista</button>';
+        '<button class="btn ghost" data-rm="' + i + '" aria-label="Eliminar ' + n + ' de Chip Chop">Eliminar proyecto…</button>';
       var help = p.exists && !p.initialized ? '<div class="small mut" id="init-' + i + '">Abre el proyecto para confirmar la configuración inicial.</div>' : "";
       var progress = '<div class="small project-task" data-task="' + i + '" aria-live="polite">' + taskStatus(p.task) + "</div>";
       return '<div class="proj" role="listitem"><span class="proj-icon" aria-hidden="true"><span class="folder-icon"></span></span><div class="grow"><div class="nm"><span>' + n + "</span>" + (!p.exists ? badge("no encontrada", "er") : p.initialized ? badge("configurado", "ok") : badge("sin inicializar", "wa")) + '</div><div class="pt" title="' + esc(p.path) + '">' + esc(p.path) + '</div><div class="small mut">Abierto ' + ago(p.lastOpened) + "</div>" + reportLine(p) + help + progress + '</div><div class="acts">' + act + "</div></div>";
@@ -254,7 +254,24 @@
         b.disabled = false; b.textContent = original; b.setAttribute("aria-label", original + " " + p.name);
       });
     }; });
-    document.querySelectorAll("[data-rm]").forEach(function (b) { b.onclick = function () { api.invoke("home:removeProject", S.projects[+b.dataset.rm].path).then(load); }; });
+    document.querySelectorAll("[data-rm]").forEach(function (b) { b.onclick = function () {
+      var project = S.projects[+b.dataset.rm];
+      dialog({
+        kind: "er", title: "¿Eliminar «" + project.name + "» de Chip Chop?", cancelByDefault: true,
+        message: "Se eliminarán la carpeta .chipchop, el catálogo, las capturas, los informes y los espacios de trabajo de este proyecto. Se conserva la carpeta del proyecto con su código y su historial de Git.",
+        detail: project.path,
+        buttons: [{ label: "Cancelar", value: false }, { label: "Eliminar proyecto", value: true, primary: true }],
+      }).then(function (confirmed) {
+        if (!confirmed) return;
+        var row = b.closest(".proj");
+        row.querySelectorAll("button").forEach(function (button) { button.disabled = true; });
+        b.textContent = "Eliminando…";
+        return api.invoke("home:removeProject", project.path, true).then(load, function (error) {
+          renderProjects();
+          fail(error);
+        });
+      });
+    }; });
     pollTasks();
   }
 
