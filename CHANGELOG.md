@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## [v0.4.19](https://github.com/ElMaxter99/chip-chop/releases/tag/v0.4.19) - 2026-12-09
+### Added
+- **Preparar y validar:** selecciona las dos ramas y autoriza una vez. Chip Chop prepara el catálogo, detecta los scripts de cada rama y comprueba su página de entrada. Si hay varias candidatas, puede consultar al proveedor de IA configurado.
+- **Capturas comprobables y control de las tareas:** Chip Chop pide autorización para ejecutar comandos, comprueba la compatibilidad antes de comparar y conserva las capturas parciales al cancelar. El escáner incluye llamadas de red con URL dinámica y el proyecto ofrece revisar los mocks si el catálogo queda vacío.
+- **Configuración inicial y progreso del proyecto:** Chip Chop propone el framework detectado para que puedas confirmarlo o corregirlo. Inicio muestra el estado de las tareas y puedes volver al proyecto para recuperar su registro y resultado.
+- **Espacios de trabajo guiados:** guarda comparaciones separadas dentro de un proyecto, comprueba qué rama está desactualizada y continúa hasta el informe. Los informes anteriores conservan sus commits y los ajustes generales se editan en Configuración.
+
+### Changed
+- **Navegación común en todo el escritorio.** La barra superior mantiene Proyectos, IA, Ajustes y la versión dentro de cada espacio de trabajo. Debajo quedan los informes y la configuración del proyecto. Al volver a abrir un proyecto, recuperas el espacio de trabajo que estabas usando.
+- **Navegación y configuración de IA:** las vistas muestran transiciones y un indicador con el logotipo durante las consultas. Cada etapa tiene su tarjeta con el proveedor, el modelo y su prueba. La detección de herramientas se ejecuta en segundo plano.
+- **Proyectos más fáciles de identificar:** la cabecera muestra el nombre de la carpeta activa y deja la ruta completa como información al pasar el cursor. Inicio muestra cada proyecto en una tarjeta con un icono de carpeta.
+
+### Fixed
+- **Inicio más rápido y diagnóstico de IA más claro:** los proyectos se muestran sin esperar a Claude Code, Copilot u OpenAI Codex. La animación indica qué está cargando y las comprobaciones se muestran en la pantalla donde se necesitan. Si Copilot falla al generar un catálogo, el registro muestra el motivo que devuelva la herramienta.
+- **Cabecera de Chip Chop:** Inicio y los proyectos muestran el mismo logotipo y nombre. Pulsa la marca para volver a la lista de proyectos.
+- **Capturas con sesión y dimensiones en informes:** las cookies se aplican al dominio y a la ruta configurados. Los informes muestran el tamaño real de cada captura y cuentan como diferencias las áreas presentes en una sola imagen.
+- **Títulos de flujo completados sin IA.** Si un flujo válido llega sin título, Chip Chop lo obtiene de su identificador durante la preparación, incluso cuando se ha agotado el presupuesto de reparación.
+- **Salida estática:** Chip Chop detecta una página de entrada generada en una carpeta no estándar y muestra las páginas candidatas cuando necesita una ruta explícita.
+- **Eliminar proyectos con confirmación.** Puedes borrar la carpeta `.chipchop`, los espacios guardados y las preferencias de ramas de un proyecto desde su tarjeta. El código y los ajustes globales se conservan. Los informes sin el HTML generado desaparecen de las listas.
+- **Informes con capturas visibles y fallos explicados.** El informe muestra las imágenes de las ramas juntas y conserva la captura disponible cuando falla la otra. Chip Chop detecta capturas en blanco, indica errores de carga y recupera las rutas AngularJS registradas en el catálogo cuando un flujo generado usa la ruta sin fragmento.
+- **Entorno de las capturas:** la configuración del proyecto permite elegir Node.js, los comandos de instalación y compilación y el servidor para todo el proyecto o para una rama. Chip Chop también reconoce `.nvmrc` y busca npm cuando falta en el PATH de escritorio.
+- **Plantillas y rutas de AngularJS.** El servidor local aplica el prefijo detectado a las plantillas HTML del build. La captura corrige la navegación si la app reescribe una ruta del catálogo con un fragmento duplicado.
+- **Recursos con prefijo de despliegue.** El servidor estático detecta las rutas de JavaScript y CSS declaradas en el HTML y resuelve sus prefijos cuando los archivos existen en el build o en un directorio correspondiente del proyecto. Así la captura puede abrir proyectos que en producción se sirven bajo una ruta como `/signup/`.
+- **Salida estática de capturas:** la configuración antigua de http-server reconoce una carpeta de compilación con index.html y explica cómo resolver una salida ausente o ambigua.
+- **Validación de capturas y consumo por etapa:** los builds estáticos pueden servirse desde Chip Chop, incluidas las configuraciones que usaban el comando estándar de http-server. Los fallos de arranque muestran el error del proceso y las etapas omitidas no reciben el consumo de otra etapa.
+
 ## [v0.4.18](https://github.com/ElMaxter99/chip-chop/releases/tag/v0.4.18) - 2026-11-29
 ### Changed
 - **«Generar con IA» gasta mucho menos:** un análisis estático del código (sin IA) detecta rutas, modales y llamadas de red de AngularJS (ngRoute, ui-router, `$uibModal`/`$mdDialog`/ngDialog, `$http`/`$resource`; Angular y React de forma básica) y genera él mismo las páginas, un flujo por página y el esqueleto de mocks. La IA recibe una lista cerrada de ficheros (sin `node_modules`, `bower_components`, vendor ni minificados) y solo completa lo que el código no ve. Flujos y mocks se omiten si no hacen falta, y una etapa no se repite si nada cambió (`--force` la fuerza; `ai plan` enseña qué haría).
