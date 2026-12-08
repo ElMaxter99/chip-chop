@@ -2,6 +2,12 @@
   "use strict";
   window.ChipWorkspaces = function (host, o) {
     var items = [], tasks = [], projectReports = [], selected = "", pending = null, activeRuns = new Map(), loaded = false;
+    var desktop = typeof window.chipchop?.invoke === "function";
+    if (desktop) selected = sessionStorage.getItem("chipchop.workspace") || "";
+    function select(id) {
+      selected = id;
+      if (desktop) sessionStorage.setItem("chipchop.workspace", id);
+    }
     var esc = o.escape;
     function reportLink(report, label) {
       return '<a class="btn ws-link" href="/reports/' + encodeURIComponent(report.dir) + '/report.html" target="_blank" rel="noopener">' + esc(label) + '</a>';
@@ -140,7 +146,7 @@
         var button = form.querySelector('button[type="submit"]');
         button.disabled = true;
         o.api("/api/workspaces" + (current ? "/" + current.id : ""), "POST", Object.fromEntries(new FormData(form))).then(function (saved) {
-          selected = saved.id;
+          select(saved.id);
           modal.close();
           refresh();
         }, function (error) { form.querySelector('[role="status"]').textContent = error.message; button.disabled = false; });
@@ -153,7 +159,7 @@
       var choice = items.find(function (item) { return item.id === selected; });
       var action = button.dataset.wsAction;
       if (button.dataset.wsTab) return o.show(button.dataset.wsTab);
-      if (button.dataset.space || action === "list") { selected = button.dataset.space || ""; render(); return; }
+      if (button.dataset.space || action === "list") { select(button.dataset.space || ""); render(); return; }
       if (action === "new" || action === "edit") return edit(action === "edit" ? choice : null);
       if ((action === "run" || action === "regenerate") && choice) {
         button.disabled = true;
@@ -169,6 +175,6 @@
         });
       }
     });
-    return { refresh: refresh, home: function () { selected = ""; return refresh(); } };
+    return { refresh: refresh, home: function () { select(""); return refresh(); } };
   };
 })();

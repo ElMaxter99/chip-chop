@@ -14,13 +14,18 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Bricolage Gro
 .brand-home:focus-visible{outline:2px solid var(--sf);outline-offset:4px}
 .folder-icon{position:relative;display:inline-block;flex:none;width:1em;height:.69em;margin-top:.17em;border-radius:.12em;background:currentColor}
 .folder-icon::before{content:"";position:absolute;inset:-.17em auto auto 0;width:.48em;height:.25em;border-radius:.11em .13em 0 0;background:currentColor}
-.active-project{display:flex;align-items:center;gap:8px;min-width:0;padding:5px 10px;border:1px solid #ffffff45;border-radius:6px;color:var(--sf);font-size:15px;font-weight:800}
-.active-project .folder-icon{color:var(--wa)}
+.project-nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:10px}
+.project-nav nav{flex-wrap:wrap}
+.project-nav nav button{color:var(--ink);padding:5px 10px}
+.project-nav nav button.on{color:white;border-color:transparent}
+.active-project{display:flex;align-items:center;gap:8px;min-width:0;font-size:15px;font-weight:800}
+.active-project .folder-icon{color:var(--ac)}
 #app{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:760px){.top-in:has(.active-project){flex-wrap:wrap;gap:8px 12px}.active-project{flex:1 1 150px}.top-in:has(.active-project) nav{order:1;flex:1 1 100%;flex-wrap:wrap;margin-left:0}}
+@media (max-width:560px){.top-in{flex-wrap:wrap;gap:8px 12px}.top-in .app-nav{order:1;flex:1 1 100%;flex-wrap:wrap;margin-left:0}.top-in .ver{margin-left:auto}.project-nav nav{margin-left:0}}
 nav{display:flex;gap:4px;margin-left:auto;flex-wrap:nowrap;flex:none}
-nav button{background:transparent;color:var(--sf);border:2px solid transparent;border-radius:6px;padding:8px 14px;font:800 14px inherit;cursor:pointer;font-family:inherit}
+nav button{background:transparent;color:var(--sf);border:2px solid transparent;border-radius:6px;padding:8px 14px;font:inherit;font-weight:800;cursor:pointer}
 nav button.on{background:var(--ac);color:#fff;border-color:var(--ink)}
+.app-nav button:focus-visible{outline:3px solid var(--sf);outline-offset:2px}
 nav button:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
 nav button:focus-visible{outline-color:var(--sf)}
 .ver{flex:none;white-space:nowrap;display:flex;align-items:center;gap:8px;background:transparent;color:var(--sf);border:2px solid var(--sf);border-radius:6px;padding:4px 10px;font:800 12px "Bricolage Grotesque",sans-serif;cursor:pointer}
@@ -200,7 +205,6 @@ pre.log::-webkit-scrollbar-track{border-left:0;background:#E7D3A0;border-radius:
 
 /* Project workspaces */
 main:has(#espacios:not([hidden])){max-width:1360px}
-body:has(#espacios:not([hidden])) .top-in{max-width:1360px}
 .ws-shell{display:grid;grid-template-columns:230px minmax(0,1fr);background:#f8efdf;border:1px solid #d2bea3;border-radius:12px;min-height:570px;overflow:hidden}
 .ws-sidebar{display:flex;flex-direction:column;align-items:stretch;gap:7px;padding:17px 12px;background:#f1e4ce;border-right:1px solid #ddc9aa;min-width:0}
 .ws-content{display:flex;flex-direction:column;gap:16px;min-width:0;padding:24px}

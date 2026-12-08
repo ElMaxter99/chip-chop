@@ -55,7 +55,7 @@ try {
   await page.getByRole("button", { name: "Abrir espacio", exact: true }).click();
   await page.getByRole("heading", { name: "Camino al informe" }).waitFor();
   await shot(page, "ui-proyecto");
-  await page.getByRole("button", { name: "Configuración", exact: true }).click();
+  await page.getByRole("button", { name: "Configuración del proyecto", exact: true }).click();
   await page.getByText("Configuración de ejecución", { exact: true }).click();
   await page.getByLabel("Aplicar a").selectOption("restyle");
   await page.getByLabel("Personalizar Node y compilación").check();
@@ -63,7 +63,7 @@ try {
   await page.locator("#runtimeEditor").screenshot({ path: join(out, "ui-ejecucion.png") });
   console.log("   ui-ejecucion.png");
   for (const [tab, name] of [["ia", "ui-ia"], ["comparar", "ui-comparar"], ["informes", "ui-informes"]]) {
-    if (tab !== "informes") await page.getByRole("button", { name: "Configuración", exact: true }).click();
+    if (tab !== "informes") await page.getByRole("button", { name: "Configuración del proyecto", exact: true }).click();
     await page.click(`button[data-tab="${tab}"]`);
     if (tab === "ia") {
       await page.locator("#aiEd .ai-stage").first().waitFor();

@@ -91,16 +91,34 @@
       else b.removeAttribute("aria-current");
     });
     document.querySelectorAll(".tab").forEach(function (t) { t.hidden = t.id !== tab; });
+    if (!isDesktop) {
+      var section = tab === "ia" ? "ia" : tab === "actualizar" ? "ajustes" : "proyectos";
+      document.querySelectorAll(".app-nav [data-home]").forEach(function (b) {
+        var active = b.dataset.home === section;
+        b.classList.toggle("on", active);
+        if (active) b.setAttribute("aria-current", "true");
+        else b.removeAttribute("aria-current");
+      });
+    }
     if (tab === "ia") renderIa();
     if (tab === "informes") renderReports();
     if (tab === "actualizar") renderUpdate();
     if (tab === "espacios") workspacePanel.refresh();
   }
   document.querySelectorAll("[data-tab]").forEach(function (b) { b.addEventListener("click", function () { show(b.dataset.tab); }); });
-  $("cc-home").onclick = function () {
-    if (window.chipchop && typeof window.chipchop.invoke === "function") window.open("chipchop-home://go");
-    else { workspacePanel.home(); show("espacios"); }
-  };
+  var isDesktop = typeof window.chipchop?.invoke === "function";
+  function openSection(section) {
+    if (isDesktop) {
+      window.open("chipchop-home://" + (section === "proyectos" ? "go" : section));
+    } else if (section === "proyectos") {
+      workspacePanel.home();
+      show("espacios");
+    } else {
+      show(section === "ia" ? "ia" : "actualizar");
+    }
+  }
+  document.querySelectorAll("[data-home]").forEach(function (b) { b.addEventListener("click", function () { openSection(b.dataset.home); }); });
+  $("cc-home").onclick = function () { openSection("proyectos"); };
 
   // ---------- banner ----------
   function renderBanner() {

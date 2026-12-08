@@ -4,16 +4,20 @@
 <body>
 <header class="top"><div class="top-in">
 <button id="cc-home" class="brand-home" type="button" aria-label="Chip Chop · Volver a proyectos"><img src="favicon.svg" width="38" height="38" alt=""><span class="brand">chip-chop</span></button>
-<span class="active-project"><span class="folder-icon" aria-hidden="true"></span><span id="app"></span></span>
-<nav aria-label="Secciones" id="tabs">
-<button data-tab="espacios" class="on">Espacios de trabajo</button><button data-tab="informes">Informes</button><button data-tab="configuracion">Configuración</button>
+<nav aria-label="Secciones" class="app-nav">
+<button type="button" data-home="proyectos" class="on" aria-current="true">Proyectos</button><button type="button" data-home="ia">IA</button><button type="button" data-home="ajustes">Ajustes</button>
 </nav>
-<button id="ver" class="ver" data-tab="actualizar">v…</button>
+<button id="ver" class="ver" type="button" data-home="ajustes" aria-label="Versión instalada; abrir Ajustes">v…</button>
 </div></header>
 <main>
+<div class="project-nav">
+<span class="active-project"><span class="folder-icon" aria-hidden="true"></span><span id="app"></span></span>
+<nav aria-label="Proyecto" id="tabs">
+<button type="button" data-tab="espacios" class="on" aria-current="page">Espacios de trabajo</button><button type="button" data-tab="informes">Informes</button><button type="button" data-tab="configuracion">Configuración del proyecto</button>
+</nav></div>
 <div id="banner" hidden></div>
 <section id="espacios" class="tab"></section>
-<section id="configuracion" class="tab" hidden><div id="projectSettings"></div><div class="row"><button class="btn" data-tab="ia">IA</button><button class="btn" data-tab="proyecto">Preparación avanzada</button><button class="btn" data-tab="comparar">Comparación manual</button></div></section>
+<section id="configuracion" class="tab" hidden><div id="projectSettings"></div><div class="row"><button class="btn" data-tab="ia">IA del proyecto</button><button class="btn" data-tab="proyecto">Preparación avanzada</button><button class="btn" data-tab="comparar">Comparación manual</button></div></section>
 <section id="proyecto" class="tab" hidden></section>
 <section id="ia" class="tab" hidden></section>
 <section id="comparar" class="tab" hidden></section>

@@ -10,7 +10,7 @@ import { makeRepo } from "./demoRepo.js";
 import { startUi } from "./server.js";
 
 async function openSettings(page: Page) {
-  await page.getByRole("button", { name: "Configuración", exact: true }).click();
+  await page.getByRole("button", { name: "Configuración del proyecto", exact: true }).click();
 }
 
 async function openAdvanced(page: Page, name = "Preparación avanzada") {
@@ -127,7 +127,7 @@ while (!existsSync("ai-release")) await setTimeout(50);
     await page.locator(".runmodal [data-m=x]").click();
     await page.locator("#validation-result").getByText("Validación cancelada", { exact: true }).waitFor();
 
-    await openAdvanced(page, "IA");
+    await openAdvanced(page, "IA del proyecto");
     await page.getByRole("heading", { name: "Configuración de IA" }).waitFor();
     if (process.env.CHIPCHOP_SHOTS) await page.screenshot({ path: `${process.env.CHIPCHOP_SHOTS}/ia.png` });
 
@@ -167,7 +167,7 @@ test("IA renders saved selections during slow detection and reports can recover 
     await page.goto(ui.url);
     await openAdvanced(page);
     await page.getByRole("heading", { name: "Preparar la app" }).waitFor();
-    await openAdvanced(page, "IA");
+    await openAdvanced(page, "IA del proyecto");
     const row = page.locator('[data-stage="discover"]');
     await row.getByText("GitHub Copilot CLI").first().waitFor();
     await page.getByText("Comprobando proveedores y modelos…").waitFor();
@@ -186,7 +186,7 @@ test("IA renders saved selections during slow detection and reports can recover 
     await page.getByText("No se pudieron cargar los informes").waitFor();
     await page.locator("#informes").getByRole("button", { name: "Reintentar" }).click();
     await page.getByText("Aún no hay informes", { exact: false }).waitFor();
-    await openAdvanced(page, "IA");
+    await openAdvanced(page, "IA del proyecto");
     releaseDetection();
     await row.locator(".pv-trigger").getByText("Disponible").waitFor();
     assert.equal(probes, 1, "returning to IA does not start a duplicate check");
@@ -389,6 +389,54 @@ test("guided workspaces persist, invalidate the moving branch, reuse the other a
     assert.notEqual(separate.id, created.id);
     assert.equal(separate.reports.length, 0);
     assert.equal((await workspaceList()).items.find((item: { id: string }) => item.id === created.id).reports.length, 2);
+  } finally {
+    await browser.close();
+    await ui.close();
+    if (previous === undefined) delete process.env.CHIPCHOP_HOME;
+    else process.env.CHIPCHOP_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the shared header opens app sections and remembers the workspace across desktop navigation", async () => {
+  const dir = makeRepo();
+  const previous = process.env.CHIPCHOP_HOME;
+  process.env.CHIPCHOP_HOME = join(dir, "test-workspace-home");
+  const browser = await chromium.launch();
+  const ui = await startUi(dir);
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 650 } });
+    await page.goto(ui.url);
+    const header = page.getByRole("navigation", { name: "Secciones" });
+    assert.deepEqual(await header.getByRole("button").allTextContents(), ["Proyectos", "IA", "Ajustes"]);
+    await header.getByRole("button", { name: "IA" }).click();
+    await page.getByRole("heading", { name: "Configuración de IA" }).waitFor();
+    await header.getByRole("button", { name: "Ajustes" }).click();
+    await page.getByRole("heading", { name: "Actualizaciones" }).waitFor();
+    await header.getByRole("button", { name: "Proyectos" }).click();
+    await page.getByRole("heading", { name: "Espacios de trabajo" }).waitFor();
+
+    const saved = await page.request.post(new URL("/api/workspaces", ui.url).href, {
+      data: { name: "Continuar revisión", base: "develop", head: "restyle", mode: "restyle" },
+    });
+    assert.equal(saved.status(), 200);
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "chipchop", { value: { invoke() {} } });
+      window.open = (url) => {
+        sessionStorage.setItem("navigationTarget", String(url));
+        return null;
+      };
+    });
+    await page.reload();
+    await page.getByRole("button", { name: "Abrir espacio", exact: true }).click();
+    await page.getByRole("heading", { name: "Continuar revisión" }).waitFor();
+    await header.getByRole("button", { name: "IA" }).click();
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("navigationTarget")), "chipchop-home://ia");
+    await page.goto("about:blank");
+    await page.goto(ui.url);
+    await page.getByRole("heading", { name: "Continuar revisión" }).waitFor();
+    await page.getByRole("button", { name: "Configuración del proyecto", exact: true }).click();
+    await page.getByRole("button", { name: "IA del proyecto", exact: true }).waitFor();
   } finally {
     await browser.close();
     await ui.close();

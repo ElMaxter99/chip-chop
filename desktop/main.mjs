@@ -17,7 +17,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const coreDir = process.env.CHIPCHOP_CORE || (app.isPackaged ? path.join(process.resourcesPath, "core") : path.join(here, "..", "packages", "core"));
 const requireCore = createRequire(path.join(coreDir, "package.json"));
 const statePath = () => path.join(app.getPath("userData"), "state.json");
-const HOME_GO = "chipchop-home://go";
+const homeUrls = new Map([
+  ["chipchop-home://go", "proyectos"],
+  ["chipchop-home://ia", "ia"],
+  ["chipchop-home://ajustes", "ajustes"],
+]);
 
 const SMOKE = process.env.CHIPCHOP_SMOKE === "1";
 if (SMOKE) app.setPath("userData", mkdtempSync(path.join(tmpdir(), "cc-smoke-data-"))); // la prueba automática no toca el estado real
@@ -214,19 +218,20 @@ async function showUiTab(tab) {
   return win.webContents.executeJavaScript(`(function(){var b=document.querySelector('[data-tab="${tab}"]');if(!b)return false;b.click();return true})()`).catch(() => false);
 }
 
-async function goHome() {
+async function goHome(tab = "proyectos") {
   if (!win || win.isDestroyed()) createWindow();
   ui = null;
   win.setTitle("Chip Chop");
-  await win.loadFile(path.join(here, "home", "index.html"));
+  await win.loadFile(path.join(here, "home", "index.html"), { query: { tab } });
 }
 
 function createWindow() {
   const rb = restoredBounds();
   win = new BrowserWindow({ width: rb.width, height: rb.height, ...(rb.x !== undefined ? { x: rb.x, y: rb.y } : {}), minWidth: 900, minHeight: 600, autoHideMenuBar: process.platform !== "darwin", backgroundColor: "#F1DFB8", title: "Chip Chop", icon: path.join(here, "build", "icon.png"), webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(here, "preload.cjs") } });
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url === HOME_GO || url === HOME_GO + "/") {
-      goHome();
+    const homeTab = homeUrls.get(url.replace(/\/$/, ""));
+    if (homeTab) {
+      void goHome(homeTab).catch((error) => console.error("No se pudo abrir Inicio:", error));
       return { action: "deny" };
     }
     if (ui && url.startsWith(new URL(ui.url).origin)) return { action: "allow" }; // los informes se abren en otra ventana
@@ -562,11 +567,28 @@ app.whenReady().then(async () => {
         return brand.id === "cc-home" && brand.querySelector("img").src.endsWith("/favicon.svg") &&
           brand.querySelector(".brand").textContent === "chip-chop";
       })()`), "la cabecera de proyecto debe empezar por el logo y el nombre");
-      await win.webContents.executeJavaScript('document.querySelector("#cc-home .brand").click()', true).catch(() => {});
-      for (let attempt = 0; attempt < 100 && !win.webContents.getURL().startsWith("file:"); attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
+      const navLabels = '[...document.querySelectorAll(".app-nav button")].map(b => b.textContent).join(" · ")';
+      const projectNav = await run(navLabels);
+      must(projectNav === "Proyectos · IA · Ajustes", "secciones comunes en el proyecto");
+      for (const [selector, tab] of [["[data-home=ia]", "ia"], ["[data-home=ajustes]", "ajustes"], ["#ver", "ajustes"], ["[data-home=proyectos]", "proyectos"], ["#cc-home .brand", "proyectos"]]) {
+        await win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(selector)}).click()`, true).catch(() => {});
+        for (let attempt = 0; attempt < 100 && !win.webContents.getURL().startsWith("file:"); attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        must(win.webContents.getURL().startsWith("file:"), `${selector} abre Inicio`);
+        must(await run(`new Promise((resolve) => {
+          let attempts = 0;
+          function waitForTab() {
+            const tab = document.querySelector("#tab-${tab}[aria-selected=true]");
+            if (tab && document.querySelector("#ver")?.textContent !== "v…") return resolve(true);
+            if (++attempts >= 100) return resolve(false);
+            setTimeout(waitForTab, 50);
+          }
+          waitForTab();
+        })`), `${selector} selecciona ${tab}`);
+        must(await run(navLabels) === projectNav, "Inicio y Proyecto deben mostrar las mismas secciones");
+        await win.loadURL(smokeServer.url);
       }
-      must(win.webContents.getURL().startsWith("file:"), "la marca del proyecto debe volver a Inicio");
       await smokeServer.close();
       console.log(`SMOKE_OK home=${title} state=${st2} init=${init.created.length} report=${lr.result} aiError=${broken.ai.error ? "ok" : "no"} ui=${uiTitle} project=${api} app=${app.getVersion()}`);
       app.exit(0);

@@ -7,7 +7,9 @@
   var STAGES = [["discover", "Descubrir", "Rutas y modales → estados"], ["flows", "Flujos", "Recorridos del usuario"], ["mocks", "Mocks", "Respuestas del backend con tipos"], ["repair", "Reparar", "Corrige errores de validación"]];
   var TR = [["needs >= 22", "hace falta 22 o superior"], ["not found on PATH (only needed if a stage uses it)", "no encontrado (solo hace falta si una etapa lo usa)"], ["not found on PATH", "no encontrado"], ["not installed. Run: npx playwright install chromium", "no instalado"]];
   var tr = function (s) { TR.forEach(function (p) { s = s.replace(p[0], p[1]); }); return s; };
-  var updPush = null, S = null, tab = "proyectos", chromiumLog = "", updLog = "", updInfo = null, installingChromium = false, chromiumFailed = false, autoTried = false;
+  var TABS = ["proyectos", "ia", "ajustes"];
+  var initialTab = new URLSearchParams(location.search).get("tab");
+  var updPush = null, S = null, tab = TABS.includes(initialTab) ? initialTab : "proyectos", chromiumLog = "", updLog = "", updInfo = null, installingChromium = false, chromiumFailed = false, autoTried = false;
 
   // ---------- diálogos y progreso (comunes) ----------
   function dialog(o) {
@@ -123,7 +125,6 @@
     document.querySelectorAll("[data-home-warnings]").forEach(function (el) { el.innerHTML = warnings(); });
   }
 
-  var TABS = ["proyectos", "ia", "ajustes"];
   $("cc-home").onclick = function () { if (S && S.setupDone) show("proyectos"); };
   function show(t, focus) {
     tab = t;

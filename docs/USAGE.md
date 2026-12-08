@@ -50,7 +50,7 @@ Open **Espacios de trabajo → Nuevo espacio** to name a comparison and choose i
 The workspace shows what is ready and what will run next. **Preparar y generar informe** creates the shared
 project catalog if needed, runs both branches, and saves an HTML report. If a branch moves, **Actualizar y continuar**
 can keep the other branch's compatible captures. Each report stays in the space's history with both commit IDs.
-Existing projects can access their traditional controls from **Configuración → Preparación avanzada**.
+The desktop header keeps **Proyectos**, **IA**, **Ajustes**, and the installed version available while you work inside a project. Reopen the project to continue in the same workspace. Use **Configuración del proyecto → Preparación avanzada** for the traditional project controls.
 Automatic execution inspects the checkout for each ref separately and uses its declared npm
 scripts or local Gulp task. If the build leaves several plausible entry pages, the configured AI provider
 may receive the names of those pages and bounded excerpts of the build configuration. The provider can
