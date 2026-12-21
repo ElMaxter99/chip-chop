@@ -28,6 +28,8 @@ Los tres son JavaScript puro. Babel sustituye al `acorn` que proponía WORKSTREA
 ## Criterios
 
 - Un valor que ocupa un segmento entero de la URL es un parámetro (`"/contacts/" + id` → `/contacts/:id`). En cualquier otro caso la URL queda con comodín, `resolved: false` y una `Unknown`.
+- El valor inicial de una propiedad de la vista solo se da por bueno si ninguna plantilla puede cambiarla (`ng-model` o una asignación). Si puede, la URL queda sin resolver.
+- Un estado registrado sobre un objeto que no se puede seguir (archivos cargados en diferido) se reconoce por su forma: nombre, ruta y vista. Su evidencia es `medium`.
 - Una plantilla que se incluye a sí misma se analiza una vez y se avisa con `recursive-template`.
 - Dos estados de ui-router con la misma URL son una sola ruta, porque `routeId` depende solo del patrón.
 - Una petición hecha fuera de un servicio registrado se agrupa en un servicio `<componente>:$http`.

@@ -21,6 +21,8 @@ export type Sym =
   | { k: "alt"; options: Sym[] }
   | { k: "obj"; props: Record<string, Sym> }
   | { k: "var"; name: string }
+  /** First value of a view model property. If a template can change it, it is a runtime value. */
+  | { k: "first"; name: string; v: string }
   /** Parameter `index` of the function `fn` (its key in the file), or a member of it: callers may give it a value. */
   | { k: "par"; fn: string; index: number; path: string[]; name: string }
   /** Member of an injected service, constant or value. */
@@ -116,6 +118,10 @@ export interface RouteFact {
   parent?: string;
   abstract: boolean;
   lazy: boolean;
+  /** `name.**`: announces a state that another file registers when it is loaded. */
+  future?: boolean;
+  /** Recognized by its shape: the object that registers it could not be traced to ui-router. */
+  loose?: boolean;
   redirectTo?: Sym;
   redirectKind?: "url" | "state";
   dynamicRedirect?: boolean;
@@ -160,6 +166,8 @@ export interface JsFacts {
   /** `$templateCache.put(id, html)`. */
   templates: { id: string; html: HtmlFacts; loc: Loc }[];
   exports: Record<string, ExportFact>;
+  /** `HtmlFacts.models` of the inline templates. */
+  models: string[];
   location: { html5Mode?: boolean | "dynamic"; hashPrefix?: string | "dynamic"; loc: Loc }[];
   unknowns: UnknownFact[];
   notes: NoteFact[];
@@ -221,6 +229,8 @@ export interface HtmlFacts {
   document: boolean;
   ngApp: boolean;
   outlet: boolean;
+  /** Last name of what the page lets the user change: `ng-model` and assignments in events. */
+  models: string[];
   scripts: string[];
   scopes: HtmlScope[];
   events: HtmlEvent[];

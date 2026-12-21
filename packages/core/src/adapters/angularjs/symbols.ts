@@ -85,7 +85,8 @@ export type Part = { text: string } | { hole: string };
 /** Every possible value as a sequence of fixed text and runtime holes. */
 export function flatten(sym: Sym): Part[][] {
   switch (sym.k) {
-    case "str": return [[{ text: sym.v }]];
+    case "str":
+    case "first": return [[{ text: sym.v }]];
     case "cat": {
       let out: Part[][] = [[]];
       for (const p of sym.parts) {

@@ -5,7 +5,7 @@ import {
   type RelationKind, type RouteParam, type ServiceCall, type SourceRange, type Unknown, type UnknownCategory, type UnknownSeverity,
 } from "../../contracts/index.js";
 import type { ComponentConfig, ExportFact, ExprCall, FileFacts, HtmlEvent, HtmlFacts, JsFacts, Loc, Op, RegistrationFact, RouteFact, Sym, UnitFact, UnitRef, ViewFact } from "./facts.js";
-import { fixed, flatten, hasParameters, mapSym, member, runtime, substitute, urlPatterns } from "./symbols.js";
+import { fixed, flatten, hasParameters, mapSym, member, runtime, substitute, text, urlPatterns } from "./symbols.js";
 import { joinPath, matchRoute, parseRouteUrl } from "./urls.js";
 
 export const PRODUCER = "w1:angularjs";
@@ -117,6 +117,8 @@ class Linker {
 
   private readonly scripts: [string, JsFacts][] = [];
   private readonly pages: [string, HtmlFacts][] = [];
+  /** Names of the properties that some template lets the user change. */
+  private readonly editable = new Set<string>();
   private readonly controllers = new Map<string, { file: string; registration: RegistrationFact }>();
   private readonly directives = new Map<string, ComponentEntry>();
   private readonly services = new Map<string, { file: string; registration: RegistrationFact }>();
@@ -256,6 +258,12 @@ class Linker {
         } else this.diagnose("warning", "parser-recovered", message, file, loc);
       }
     }
+    const templates = [...this.pages.map(([, html]) => html)];
+    for (let html = templates.pop(); html; html = templates.pop()) {
+      for (const name of html.models) this.editable.add(name);
+      templates.push(...html.templates.map((t) => t.html));
+    }
+    for (const [, facts] of this.scripts) for (const name of facts.models) this.editable.add(name);
     for (const [file, html] of this.pages) for (const t of html.templates) this.virtualTemplates.set(t.id, { file, html: t.html, key: `${file}#${t.id}` });
   }
 
@@ -306,6 +314,7 @@ class Linker {
     this.symbolDepth.value++;
     try {
       return mapSym(sym, (s) => {
+        if (s.k === "first") return this.editable.has(s.name) ? runtime("value") : text(s.v);
         if (s.k === "dep") {
           const constant = this.constants.get(s.token);
           if (constant) return this.value(s.path.reduce(member, constant.value), constant.file);
@@ -589,7 +598,10 @@ class Linker {
           else this.raise("dynamic-route", "dynamic-route-path", "The path of an ngRoute route is built at runtime", file, fact.loc);
           continue;
         }
-        if (states.has(fact.name!)) this.diagnose("warning", "duplicate-state", `State ${fact.name} is defined more than once; the first one is used`, file, fact.loc);
+        const known = states.get(fact.name!);
+        // The state that is loaded later completes the one that announced it, in any order.
+        if (known && known.fact.future !== fact.future) states.set(fact.name!, known.fact.future ? { file, fact: { ...fact, lazy: true } } : { ...known, fact: { ...known.fact, lazy: true } });
+        else if (known) this.diagnose("warning", "duplicate-state", `State ${fact.name} is defined more than once; the first one is used`, file, fact.loc);
         else states.set(fact.name!, { file, fact });
       }
     }
@@ -653,7 +665,7 @@ class Linker {
   private route(file: string, fact: RouteFact, url: { path: string; params: RouteParam[] }, parentId: string | undefined, name?: string): string {
     const path = normalizeRoutePattern(url.path);
     const id = routeId(path);
-    const evidence = this.evidenceFor(file, fact.loc, name ?? path, { ...(fact.dynamicRedirect ? { note: "redirectTo is decided at runtime" } : {}) });
+    const evidence = this.evidenceFor(file, fact.loc, name ?? path, { ...(fact.loose ? { confidence: "medium" as const } : {}), ...(fact.dynamicRedirect ? { note: "redirectTo is decided at runtime" } : {}) });
     if (fact.dynamicRedirect) this.raise("dynamic-route", "dynamic-redirect", `Route ${path} decides its redirection at runtime`, file, fact.loc, "info", { routes: [id] });
     const known = this.routes.get(id);
     if (known) {

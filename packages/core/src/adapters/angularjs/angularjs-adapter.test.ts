@@ -366,6 +366,28 @@ test("ui-router: example values satisfy the declared type, also in inherited par
   assert.deepEqual(params("/odd/:code"), [{ name: "code", optional: false }]);
 });
 
+test("a lazy state is completed by the file that registers it, with the requests of its inline controller", async () => {
+  const future = 'angular.module("app").config(function ($stateProvider) { $stateProvider.state("stats.**", { url: "/stats", lazyLoad: function () {} }); });';
+  const lazy = `window.lazyStats = { register: function (registry) {
+    registry.register({ name: "stats", url: "/stats", template: "<a ng-click='vm.reload()'>x</a>", controllerAs: "vm", controller: ["$http", function ($http) {
+      this.reload = function () { $http.post("/api/stats/refresh"); };
+      $http.get("/api/stats");
+    }] });
+    registry.register({ name: "plugin", version: 2 });
+    events.register("stats", { url: "/not-a-state" });
+  } };`;
+  for (const names of [["a.js", "b.js"], ["b.js", "a.js"]]) {
+    const o = await code("", { [names[0]!]: future, [names[1]!]: lazy });
+    assertClosed(o);
+    assert.deepEqual(paths(o), ["/stats"]);
+    assert.equal(o.inventory.routes[0]!.lazy, true);
+    assert.deepEqual(calls(o), ["GET /api/stats", "POST /api/stats/refresh"]);
+    assert.deepEqual(targets(o, "vm.reload()"), ["request POST /api/stats/refresh"]);
+    assert.ok(!codes(o).includes("duplicate-state"));
+    assert.equal(o.inventory.evidence.find((e) => o.inventory.routes[0]!.evidence.includes(e.id))!.confidence, "medium");
+  }
+});
+
 test("an abstract parent and its child with an empty URL are one route, named after the visible one", async () => {
   const o = await code(`app.config(function ($stateProvider) {
     $stateProvider.state("shop", { url: "/shop", abstract: true, template: "<ui-view></ui-view>" }).state("shop.home", { url: "", template: "<p>home</p>" });
@@ -416,6 +438,19 @@ test("$http, $resource, fetch and jQuery calls with constants, templates and loc
     "GET https://api.example.com/v1/items/:id", "PATCH /raw", "POST /users/:id/block", "PUT /local/x/save",
   ]);
   assert.ok(!canonicalJson(o).includes("secret"), "credentials in a URL never reach the output");
+});
+
+test("a value that the page can change is not taken for its initial one", async () => {
+  const script = `app.controller("C", function ($http) {
+    var vm = this; vm.kind = "monthly"; vm.fixed = "status"; vm.filter = { year: "2026" }; vm.root = "/api/v1";
+    $http.get("/a/" + vm.kind); $http.get("/b/" + vm.fixed); $http.get("/c/" + vm.filter.year); $http.get(vm.root + "/d"); $http.get("/e/" + vm.tab);
+    vm.tab = "all";
+  });`;
+  const fixed = await code(script);
+  assert.deepEqual(calls(fixed), ["GET /a/monthly", "GET /api/v1/d", "GET /b/status", "GET /c/2026", "GET /e/all"]);
+  const o = await code(script, { "c.html": `<div ng-controller="C as vm"><select ng-model="vm.kind"></select><input ng-model="vm.filter.year"><input ng-model="vm.root"><b ng-click="vm.tab = 'mine'">x</b></div>` });
+  assert.deepEqual(calls(o), ["GET /a/** ?", "GET /api/v1/d", "GET /b/status", "GET /c/** ?", "GET /e/** ?"]);
+  assert.equal(o.unknowns.filter((u) => u.category === "dynamic-endpoint").length, 3);
 });
 
 test("a request made in a controller belongs to a service of its own", async () => {

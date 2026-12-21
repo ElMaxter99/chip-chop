@@ -1,10 +1,10 @@
 import type {
-  Callee, ComponentConfig, ExportFact, JsFacts, Loc, MethodFact, Op, RouteFact, Sym, UnitFact, UnitRef, UnknownFact, ViewFact,
+  Callee, ComponentConfig, ExportFact, HtmlFacts, JsFacts, Loc, MethodFact, Op, RouteFact, Sym, UnitFact, UnitRef, UnknownFact, ViewFact,
 } from "./facts.js";
 import { extractHtml, isEmptyValue, parseControllerName } from "./html.js";
 import { children, isClass, isFunction, keyName, literalString, Locator, parseScript, unwrap, type Node } from "./parse.js";
 import { buildScopes, functionKey, resolveFunction, type ResolvedFunction, type Scope, type ScopedNode, type ScopeTree } from "./scope.js";
-import { either, fixed, literal, member, refersToOthers, runtime, substitute, text } from "./symbols.js";
+import { either, fixed, literal, mapSym, member, refersToOthers, runtime, substitute, text } from "./symbols.js";
 
 const HTTP_METHODS: Record<string, string> = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", delete: "DELETE", head: "HEAD", jsonp: "GET" };
 const RESOURCE_METHODS: Record<string, string> = { get: "GET", query: "GET", save: "POST", remove: "DELETE", delete: "DELETE" };
@@ -43,6 +43,9 @@ class ScriptExtractor {
   private readonly facts: JsFacts;
   private readonly contexts = new Map<Node, UnitContext>();
   private unit: UnitContext | undefined;
+  /** Calls read as routing because their receiver is an injected ui-router or ngRoute service. */
+  private readonly routed = new Set<Node>();
+  private readonly looseStates: { node: Node; config: ScopedNode; name?: string }[] = [];
   private evaluating = new Set<unknown>();
   /** Nested evaluations in progress, and how many more the outermost one may start. */
   private steps = 0;
@@ -56,13 +59,20 @@ class ScriptExtractor {
     this.facts = {
       type: "js", parse: parsed.quality,
       ...(parsed.error ? { syntaxError: { message: parsed.error.message, loc: this.at.at(parsed.error.offset, Math.min(source.length, parsed.error.offset + 1)) } } : {}),
-      usesAngular: false, registrations: [], units: {}, constants: [], routes: [], redirects: [], templates: [], exports: {}, location: [], unknowns: [], notes: [],
+      usesAngular: false, registrations: [], units: {}, constants: [], routes: [], redirects: [], templates: [], exports: {}, models: [], location: [], unknowns: [], notes: [],
     };
   }
 
   run(): JsFacts {
     this.scan(this.program, this.tree.root);
+    for (const { node, config, name } of this.looseStates) if (!this.routed.has(node)) this.state(config, name, undefined, (node.arguments as Node[])[0]!, true);
     return this.facts;
+  }
+
+  private html(source: string, start?: Loc): HtmlFacts {
+    const facts = extractHtml(source, start);
+    this.facts.models.push(...facts.models);
+    return facts;
   }
 
   private loc(node: Node): Loc {
@@ -76,7 +86,10 @@ class ScriptExtractor {
   // ---------- file level: registrations and exports ----------
 
   private scan(node: Node, scope: Scope): void {
-    if (node.type === "CallExpression") this.registration(node, scope);
+    if (node.type === "CallExpression") {
+      this.registration(node, scope);
+      this.looseState(node, scope);
+    }
     if (node.type === "ExportDefaultDeclaration") this.exportValue("default", node.declaration as Node, scope);
     if (node.type === "ExportAllDeclaration") this.facts.exports[`*${node.source.value}`] = { k: "imp", from: String(node.source.value), name: "*" };
     if (node.type === "ExportNamedDeclaration") {
@@ -99,6 +112,24 @@ class ScriptExtractor {
     }
     const inner = isFunction(node) ? this.tree.of.get(node)! : scope;
     for (const child of children(node)) this.scan(child, inner);
+  }
+
+  /**
+   * `registry.register({ name, url, template })` in a file loaded on demand: the registry arrives as
+   * a plain argument, so the state is only recognized by its shape (name, path and view).
+   */
+  private looseState(node: Node, scope: Scope): void {
+    const callee = unwrap(node.callee as Node);
+    const method = callee?.type === "MemberExpression" ? keyName(callee) : undefined;
+    if (method !== "state" && method !== "register") return;
+    const args = node.arguments as Node[];
+    const config = this.resolveNode(args[args.length > 1 ? 1 : 0], scope);
+    if (config?.node.type !== "ObjectExpression") return;
+    const has = (key: string): boolean => !!this.property(config.node, key);
+    const name = fixed(this.evaluate(args.length > 1 ? args[0] : this.property(config.node, "name"), scope));
+    const url = fixed(this.evaluate(this.property(config.node, "url"), config.scope));
+    if (!name || !/^[\w-]+(\.[\w-]+)*$/.test(name) || !url || !/^\^?\//.test(url)) return;
+    if (["template", "templateUrl", "templateProvider", "controller", "component", "views"].some(has)) this.looseStates.push({ node, config, ...(args.length > 1 ? { name } : {}) });
   }
 
   private exportValue(name: string, node: Node, scope: Scope): void {
@@ -334,13 +365,24 @@ class ScriptExtractor {
         if (token) return { k: "dep", token, path: [] };
         if (this.isSelf(node.object as Node, scope)) return this.guarded(`${this.unit?.key}.${name}`, name, () => {
           const values = this.unit?.props.get(name)?.filter((v) => !isEmptyValue(v.node)) ?? [];
-          return values.length && values.length <= MAX_VALUES ? either(values.map((v) => next(v.node, v.scope))) : runtime(name);
+          return values.length && values.length <= MAX_VALUES ? mapSym(either(values.map((v) => next(v.node, v.scope))), (v) => first(name, v)) : runtime(name);
         });
-        return member(next(node.object as Node), name);
+        const value = member(next(node.object as Node), name);
+        return this.ofViewModel(node.object as Node, scope) ? mapSym(value, (v) => first(name, v)) : value;
       }
       case "CallExpression": return this.evaluateCall(node, scope, depth);
       default: return runtime("value");
     }
+  }
+
+  /** `vm.filter.kind`: the object belongs to the view model. */
+  private ofViewModel(start: Node, scope: Scope): boolean {
+    let node: Node | undefined = unwrap(start);
+    while (node?.type === "MemberExpression") {
+      if (this.isSelf(node.object as Node, scope)) return true;
+      node = unwrap(node.object as Node);
+    }
+    return false;
   }
 
   /** `a + b + c` without recursing once per operand: long concatenated templates are common. */
@@ -813,7 +855,7 @@ class ScriptExtractor {
     if (token === "$templateCache" && name === "put" && args.length >= 2) {
       const id = fixed(this.evaluate(args[0], scope));
       const html = fixed(this.evaluate(args[1], scope));
-      if (id !== undefined && html !== undefined) this.facts.templates.push({ id, html: extractHtml(html, this.loc(args[1]!)), loc: this.loc(args[1]!) });
+      if (id !== undefined && html !== undefined) this.facts.templates.push({ id, html: this.html(html, this.loc(args[1]!)), loc: this.loc(args[1]!) });
       return;
     }
     if ((name === "on" || name === "bind") && args[1] && this.isOwnElement(object, scope)) {
@@ -1003,6 +1045,7 @@ class ScriptExtractor {
     if (!token || !ROUTE_PROVIDERS.has(token)) return false;
     // The configuration is read here; walking it again would mix its functions with the config block.
     args.forEach((a) => done.add(a));
+    this.routed.add(node);
     void method;
 
     if (token === "$routeProvider") {
@@ -1066,7 +1109,7 @@ class ScriptExtractor {
     this.facts.routes.push(config?.node.type === "ObjectExpression" ? { ...base, ...this.routeConfig(config, node, "url") } : base);
   }
 
-  private state(config: ScopedNode, given: string | undefined, parent: string | undefined, at: Node): void {
+  private state(config: ScopedNode, given: string | undefined, parent: string | undefined, at: Node, loose = false): void {
     const { node, scope } = config;
     const own = given ?? fixed(this.evaluate(this.property(node, "name"), scope));
     if (!own) return this.unknown("dynamic-route", "dynamic-state", "A ui-router state has no name that can be read", node);
@@ -1086,7 +1129,7 @@ class ScriptExtractor {
       ...(parentName ? { parent: parentName } : {}),
       abstract: (abstract?.type === "Literal" && abstract.value === true) || (abstract?.type === "UnaryExpression" && abstract.operator === "!" && abstract.argument.value === 0),
       views: [], resolves: [], optionalParams: [], loc: this.loc(at.type === "ObjectExpression" ? (this.property(node, "name") ?? this.property(at, "state") ?? at) : at),
-      lazy: future,
+      lazy: future, ...(future ? { future } : {}), ...(loose ? { loose } : {}),
     };
     const rest = this.routeConfig(config, node, "state");
     this.facts.routes.push({ ...fact, ...rest, lazy: rest.lazy || future });
@@ -1095,7 +1138,7 @@ class ScriptExtractor {
     if (list?.node.type === "ArrayExpression") {
       for (const child of (list.node.elements as Node[]).filter(Boolean)) {
         const c = this.resolveNode(child, list.scope);
-        if (c?.node.type === "ObjectExpression") this.state(c, undefined, name, child);
+        if (c?.node.type === "ObjectExpression") this.state(c, undefined, name, child, loose);
       }
     }
   }
@@ -1177,7 +1220,7 @@ class ScriptExtractor {
     if (inline) {
       const value = valueOf(inline);
       const html = fixed(value);
-      if (html !== undefined) fact.inline = extractHtml(html, this.loc(inline));
+      if (html !== undefined) fact.inline = this.html(html, this.loc(inline));
       else fact.template = value;
       fact.loc = this.loc(inline);
     }
@@ -1253,8 +1296,11 @@ export function returnValues(fn: Node): Node[] {
   return out;
 }
 
+/** A word may be one of several options; a value with a slash is a path written by the developer. */
+const first = (name: string, sym: Sym): Sym | undefined => ((sym.k === "str" || sym.k === "first") && sym.v && !sym.v.includes("/") ? { k: "first", name, v: sym.v } : undefined);
+
 function useful(sym: Sym): boolean {
-  if (sym.k === "str" || sym.k === "dep" || sym.k === "imp") return true;
+  if (sym.k === "str" || sym.k === "first" || sym.k === "dep" || sym.k === "imp") return true;
   if (sym.k === "cat") return sym.parts.some(useful);
   if (sym.k === "alt") return sym.options.some(useful);
   return sym.k === "obj" && Object.values(sym.props).some(useful);

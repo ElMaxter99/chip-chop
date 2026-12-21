@@ -35,7 +35,7 @@ export function extractHtml(text: string, fixedLoc?: Loc): HtmlFacts {
   const start: Loc = fixedLoc ?? { line: 1, column: 1, endLine: 1, endColumn: 1, hash: contentHash("") };
   const facts: HtmlFacts = {
     type: "html", document, ngApp: false, outlet: false, scripts: [],
-    scopes: [{ parent: -1, kind: "root", loc: start }], events: [], uses: [], includes: [], templates: [],
+    scopes: [{ parent: -1, kind: "root", loc: start }], models: [], events: [], uses: [], includes: [], templates: [],
   };
 
   const locOf = (el: Element, attr?: string): Loc => {
@@ -80,10 +80,15 @@ export function extractHtml(text: string, fixedLoc?: Loc): HtmlFacts {
       scope = facts.scopes.length - 1;
     }
 
+    const model = raw.has("ng-model") ? memberPath(((parseExpression(get("ng-model")!)?.body as Node[] | undefined)?.[0]?.expression as Node | undefined) ?? ({} as Node)) : undefined;
+    if (model) facts.models.push(model[model.length - 1]!);
     const locator = locatorOf(node, get);
     for (const [name, attr] of raw) {
       const event = EVENTS[name];
-      if (event) facts.events.push({ ...readHandler(attr.value), event, attr: name, locator: withSelector(locator, tag, attr.name, attr.value), conditions, scope, loc: loc(name) });
+      if (!event) continue;
+      const handler = readHandler(attr.value);
+      facts.models.push(...handler.sets);
+      facts.events.push({ ...handler, event, attr: name, locator: withSelector(locator, tag, attr.name, attr.value), conditions, scope, loc: loc(name) });
     }
     if (raw.has("ui-sref") || raw.has("ui-state")) {
       const name = raw.has("ui-sref") ? "ui-sref" : "ui-state";
