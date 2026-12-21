@@ -68,6 +68,7 @@ class ComparisonRun {
     this.base = makeSide(this.b, await this.loadInventory(this.b, "base"));
     this.head = makeSide(this.h, await this.loadInventory(this.h, "head"));
     this.checkConditions();
+    await this.findOtherData();
     this.matchStates();
     await this.compareMatched();
     this.classifyUnmatched();
@@ -122,6 +123,17 @@ class ComparisonRun {
     for (const [side, s] of [["base", this.b], ["head", this.h]] as const) {
       if (s.status === "failed") this.rejectAll("snapshot-incomplete", `La captura de ${side} falló.`);
       else if (s.status !== "complete") this.warn("snapshot-partial", `La captura de ${side} está incompleta (${s.status}): el informe es parcial.`);
+    }
+  }
+
+  private async findOtherData(): Promise<void> {
+    if (this.scenario.kind !== "adapted") return;
+    const { answersDiffer } = this.scenario;
+    for (const side of [this.base, this.head]) {
+      for (const state of side.states.values()) {
+        const requests = await Promise.all(state.captures.map((c) => loadRequests(this.options.readArtifact, side.snapshot, c.requests)));
+        if (!requests.length || requests.some((r) => r.status !== "ok" || answersDiffer(r.value))) side.otherData.add(state.id);
+      }
     }
   }
 
@@ -257,7 +269,7 @@ class ComparisonRun {
   }
 
   private classifyUnmatched(): void {
-    // "adapted" keeps user, clock and seed, so what is missing is missing because of the app.
+    // With "adapted" fixtures, `otherData` says which states can be missing because of the data.
     const sameScenario = this.scenario.kind !== "different";
     const { report } = this;
     for (const s of this.b.states) {
@@ -308,13 +320,16 @@ class ComparisonRun {
       return;
     }
     const { added, removed, changed } = this.report.transitions;
+    const otherData = (t: ObservedTransition, side: Side): boolean => side.otherData.has(t.from) || (t.to !== undefined && side.otherData.has(t.to));
     for (const t of this.b.transitions) {
       const twin = this.head.transitions.get(twinTransitionId(t, this.base));
       if (!twin) {
         if (wasObserved(t)) this.missingTransition(t, this.base, this.head, removed, "head");
       } else if (wasObserved(t) && wasObserved(twin)) {
         const to = t.to && (this.base.twin.get(t.to) ?? t.to);
-        if (t.outcome.kind !== twin.outcome.kind || to !== twin.to) changed.push(twin.id);
+        if (t.outcome.kind === twin.outcome.kind && to === twin.to) continue;
+        if (otherData(t, this.base) || otherData(twin, this.head)) this.warnTransition(twin.id, "cambiaron los datos simulados");
+        else changed.push(twin.id);
       } else if (wasObserved(t) && twin.outcome.kind === "failed" && twin.reproducible === "yes") {
         changed.push(twin.id); // It fails every time: the flow broke, it was not a timeout.
       } else if (wasObserved(t) || wasObserved(twin)) {
@@ -328,9 +343,14 @@ class ComparisonRun {
 
   private missingTransition(t: ObservedTransition, from: Side, other: Side, list: string[], side: SideName): void {
     const origin = other.states.get(from.twin.get(t.from) ?? "");
+    if (from.otherData.has(t.from) || (t.to && from.otherData.has(t.to))) return this.warnTransition(t.id, "cambiaron los datos simulados");
     const originGone = !origin && (side === "head" ? this.report.removed : this.report.added).includes(t.from);
     if (originGone || (origin?.status === "verified" && other.snapshot.status === "complete")) list.push(t.id);
-    else this.warn("transition-not-observed", `La transición ${t.id} no se pudo comprobar en ${side}.`);
+    else this.warnTransition(t.id, `no se verificó su origen en ${side}`);
+  }
+
+  private warnTransition(id: string, why: string): void {
+    this.warn("transition-not-observed", `La transición ${id} no se pudo comprobar: ${why}.`);
   }
 
   private finish(): Report {

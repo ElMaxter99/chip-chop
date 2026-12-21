@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { storageLayout } from "../contracts/index.js";
+import { contentHash, storageLayout } from "../contracts/index.js";
 import type { SnapshotStatus } from "../contracts/index.js";
 import { snapshotStoreConformance } from "../contracts/testing/conformance.js";
 import { BASE_COMMIT, HEAD_COMMIT, sampleSnapshot } from "../contracts/testing/fixtures.js";
@@ -130,6 +130,30 @@ test("concurrent runs of the same key end in one whole snapshot", async () => {
   const manifest = (await store.findReusable(sampleSnapshot(BASE_COMMIT).key))!;
   assert.equal(manifest.status, "complete");
   assert.ok(values.includes(Buffer.from(await artifactReader(store)(manifest, PNG_PATH)).toString()));
+  assert.deepEqual(stagingOf(dir), []);
+});
+
+test("partial runs racing with a complete one never leave it out", async () => {
+  for (let round = 0; round < 15; round++) {
+    const dir = project();
+    const statuses: SnapshotStatus[] = ["partial", "partial", "complete", "partial", "cancelled", "failed"];
+    const outcomes = await Promise.all(statuses.map((status, i) => publish(new DiskSnapshotStore(dir), `run-${i}`, status)));
+    const manifest = await new DiskSnapshotStore(dir).findReusable(sampleSnapshot(BASE_COMMIT).key);
+    assert.equal(outcomes[2]!.published, true);
+    assert.equal(manifest?.status, "complete", `round ${round}`);
+  }
+});
+
+test("a lock left by a dead process does not block publishing", async () => {
+  const dir = project();
+  const store = new DiskSnapshotStore(dir);
+  const manifest = sampleSnapshot(BASE_COMMIT);
+  const w = await store.begin(manifest.key);
+  const lock = join(storageLayout(dir).snapshots.root, ".staging", `lock-${contentHash(manifest.key).slice(7, 23)}`);
+  mkdirSync(lock);
+  const old = new Date(Date.now() - 10 * 60_000);
+  utimesSync(lock, old, old);
+  assert.equal((await w.publish(manifest)).published, true);
   assert.deepEqual(stagingOf(dir), []);
 });
 

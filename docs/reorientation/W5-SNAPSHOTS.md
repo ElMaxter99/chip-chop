@@ -28,6 +28,7 @@ const reasons = gateReasons(report, "restyle"); // vacío = pasa
 - Se escribe en `snapshots/.staging/<id>/`, el manifiesto va al final y la carpeta se renombra. Una carpeta sin manifiesto no es un snapshot.
 - `publish` añade a `artifacts` todo lo escrito con el `ArtifactSink` y rechaza un manifiesto que no corresponda a su clave o que liste archivos no escritos.
 - `findReusable` comprueba el hash de cada archivo: un snapshot dañado se vuelve a capturar.
+- Dos ejecuciones con la misma clave se turnan con un bloqueo por carpeta, así que una parcial nunca desplaza a una completa. Un bloqueo de más de 2 minutos se considera abandonado.
 - Al reemplazar un snapshot hay un instante en que no existe ninguno. Si el proceso muere justo ahí, se vuelve a capturar; nunca queda uno a medias.
 
 ## Cómo se clasifica
@@ -48,7 +49,7 @@ Condiciones de captura:
 - Navegador, sistema, idioma, zona horaria, hora, semilla o configuración distintos: no se compara nada (`environment-mismatch`).
 - Ventana de otro tamaño: solo se descarta esa ventana (`viewport-mismatch`).
 - Receta de build distinta: es un cambio de la app, se compara y se avisa (`build-recipe-changed`).
-- Servicios o datos simulados distintos: si se pasan los `FixtureSet`, solo se descartan los estados que usan lo que cambió; sin ellos no se compara nada.
+- Servicios o datos simulados distintos: si se pasan los `FixtureSet`, solo se descartan los estados que usan lo que cambió, y un estado que falta por tener otros datos es `notObserved`; sin ellos no se compara nada.
 
 ## `.chipchop/aliases.yaml`
 

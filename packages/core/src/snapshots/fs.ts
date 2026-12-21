@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 const errorCode = (error: unknown): string | undefined => (error as NodeJS.ErrnoException | undefined)?.code;
@@ -20,16 +21,44 @@ export async function writeDurable(path: string, data: Uint8Array | string): Pro
   await writeFile(path, data, { flush: true });
 }
 
+/** A lock older than this belongs to a process that died: the work under it takes seconds. */
+const STALE_LOCK_MS = 2 * 60_000;
+
+/** Runs `work` alone among every process that uses the same `lock` folder. */
+export async function withLock<T>(lock: string, work: () => Promise<T>): Promise<T> {
+  await mkdir(dirname(lock), { recursive: true });
+  for (;;) {
+    try {
+      await mkdir(lock);
+      break;
+    } catch (error) {
+      // Windows answers EPERM while another process is deleting the folder.
+      if (!["EEXIST", "EPERM"].includes(errorCode(error) ?? "")) throw error;
+      const info = await stat(lock).catch(() => undefined);
+      if (!info && errorCode(error) === "EPERM" && !(await canWrite(dirname(lock)))) throw error;
+      if (info && Date.now() - info.mtimeMs > STALE_LOCK_MS) await rm(lock, { recursive: true, force: true });
+      else await wait(20);
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    await rm(lock, { recursive: true, force: true });
+  }
+}
+
+const canWrite = (dir: string): Promise<boolean> => access(dir, constants.W_OK).then(() => true, () => false);
+
 /**
  * Moves the finished folder `from` to `to`, replacing what is there. Readers see the old folder,
  * nothing, or the new one: never a mix. The old folder waits in `aside` and comes back if the
- * move fails or if `mayReplace` rejects it (another process may have published meanwhile).
+ * move fails. Callers that must not replace something decide it under `withLock`.
  */
-export async function swapDir(from: string, to: string, aside: string, mayReplace: (previous: string) => Promise<boolean> = async () => true): Promise<"swapped" | "kept"> {
+export async function swapDir(from: string, to: string, aside: string): Promise<void> {
   await mkdir(dirname(to), { recursive: true });
   let failure: unknown;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-    // Another publisher, or a file held open on Windows: both clear up on their own.
+    // A file held open on Windows clears up on its own.
     if (attempt) await wait(25 * attempt);
     let moved = false;
     try {
@@ -42,29 +71,15 @@ export async function swapDir(from: string, to: string, aside: string, mayReplac
       }
     }
     try {
-      if (moved && !(await mayReplace(aside))) {
-        await restore(aside, to);
-        return "kept";
-      }
       await rename(from, to);
     } catch (error) {
       failure = error;
-      if (moved) await restore(aside, to);
+      if (moved) await rename(aside, to);
       if (!["EEXIST", "ENOTEMPTY", "EPERM", "EACCES", "EBUSY"].includes(errorCode(error) ?? "")) throw error;
       continue;
     }
     await rm(aside, { recursive: true, force: true });
-    return "swapped";
+    return;
   }
   throw failure;
-}
-
-async function restore(aside: string, to: string): Promise<void> {
-  try {
-    await rename(aside, to);
-  } catch (error) {
-    // Someone published in the gap: theirs is newer, drop ours.
-    if (!["EEXIST", "ENOTEMPTY", "EPERM"].includes(errorCode(error) ?? "")) throw error;
-    await rm(aside, { recursive: true, force: true });
-  }
 }

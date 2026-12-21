@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { storageLayout } from "../contracts/index.js";
+import { contentHash, storageLayout } from "../contracts/index.js";
 import type { ComparisonOptions, ComparisonReport, ReportFormat, SnapshotKey, SnapshotStore } from "../contracts/index.js";
-import { swapDir, writeDurable } from "../snapshots/fs.js";
+import { swapDir, withLock, writeDurable } from "../snapshots/fs.js";
 import { DiskSnapshotStore, artifactReader, ensureV2Layout } from "../snapshots/index.js";
 import { expandAliases, loadAliases } from "./aliases.js";
 import { RevisionComparator, comparisonId, type ComparatorDeps } from "./comparator.js";
@@ -59,7 +59,7 @@ export async function compareSnapshots(input: CompareSnapshotsInput): Promise<Co
       const path = await renderer.render(report, format, staging);
       files[format] = join(dir, path.slice(staging.length));
     }
-    await swapDir(staging, dir, comparisons.dir(`.old-${token}`));
+    await withLock(comparisons.dir(`.lock-${contentHash(report.id).slice(7, 23)}`), () => swapDir(staging, dir, comparisons.dir(`.old-${token}`)));
     return { report, dir, files };
   } finally {
     await rm(staging, { recursive: true, force: true });

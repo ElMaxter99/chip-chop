@@ -8,6 +8,8 @@ export interface Side {
   inventory?: AppInventory;
   /** Id of the same state in the other snapshot (same id or confirmed alias). */
   twin: Map<StateId, StateId>;
+  /** States whose simulated data differs between snapshots, or that do not say what they request. */
+  otherData: Set<StateId>;
 }
 
 export const makeSide = (snapshot: RevisionSnapshot, inventory?: AppInventory): Side => ({
@@ -15,6 +17,7 @@ export const makeSide = (snapshot: RevisionSnapshot, inventory?: AppInventory): 
   states: new Map(snapshot.states.map((s) => [s.id, s])),
   transitions: new Map(snapshot.transitions.map((t) => [t.id, t])),
   twin: new Map(),
+  otherData: new Set(),
   ...(inventory ? { inventory } : {}),
 });
 
@@ -38,7 +41,7 @@ export function absenceDoubt(state: ObservedState, from: Side, other: Side, same
     if (parent.status !== "verified") return "su estado padre no se verificó";
     return absenceDoubt(parent, from, other, sameScenario, seen);
   }
-  if (scope === "route-gone") return routeDoubt(state, other, sameScenario);
+  if (scope === "route-gone") return routeDoubt(state, other, sameScenario && !from.otherData.has(state.id));
   if (scope === "unknown") return "no consta su ruta ni su estado padre";
 
   if (scope.some((s) => s.status === "blocked")) return "hay estados bloqueados en la misma ruta";
@@ -46,6 +49,9 @@ export function absenceDoubt(state: ObservedState, from: Side, other: Side, same
   if (!sameScenario) return "los escenarios no son equivalentes";
 
   const openers = [...from.transitions.values()].filter((t) => t.to === state.id && wasObserved(t));
+  // The screen may be missing because its data, or the data of what leads to it, is not the same.
+  const sources = [state.id, ...(state.parentId ? [state.parentId] : []), ...openers.map((t) => t.from)];
+  if (sources.some((id) => from.otherData.has(id))) return "cambiaron los datos simulados de los que depende";
   const replays = openers.map((t) => other.transitions.get(twinTransitionId(t, from))).filter((t) => t !== undefined);
   if (replays.some((t) => !wasObserved(t))) return "la acción que lo abre falló, quedó bloqueada o no se ejecutó";
   if (other.snapshot.status !== "complete" && !replays.length) return "la exploración no terminó";

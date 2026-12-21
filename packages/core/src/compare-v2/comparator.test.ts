@@ -293,6 +293,35 @@ test("changed data reaches every handler of its collection; another user reaches
   assert.equal(other.report.comparable, false);
 });
 
+test("a state that appears or vanishes with the simulated data is not an app change", async () => {
+  const base = sampleFixtureSet();
+  const empty = stateId({ routeId: ROUTES.contacts, kind: "empty", variant: "empty" });
+  const head = shot(HEAD_COMMIT, (s) => {
+    const list = state(s, STATES.contacts);
+    s.snapshot.states.push({ ...list, id: empty, kind: "empty", variant: "empty" });
+    drop(s, STATES.deleteModal);
+    s.snapshot.transitions.pop();
+  });
+  const none = withFixtures(head, { ...base, collections: { contacts: [] } });
+  const { report } = await compare(shot(BASE_COMMIT), head, {}, { fixtures: { base, head: none } });
+  assert.deepEqual([report.added, report.removed], [[STATES.settings], []]);
+  assert.deepEqual(report.notObserved.map((x) => [x.stateId, x.side]), [[STATES.deleteModal, "head"], [empty, "base"]]);
+  assert.deepEqual(report.transitions, { added: [], removed: [], changed: [] });
+});
+
+test("a new modal with its own new endpoint is still new", async () => {
+  const base = sampleFixtureSet();
+  const modal = stateId({ kind: "modal", variant: "modal:share", parentId: STATES.login });
+  const head = shot(HEAD_COMMIT, (s) => {
+    const at = `states/${modal}/requests.json`;
+    s.files[at] = JSON.stringify(["GET /api/settings"]);
+    s.snapshot.states.push({ ...state(s, STATES.login), id: modal, kind: "modal", variant: "modal:share", parentId: STATES.login, captures: [{ viewport: "desktop", requests: at }] });
+  });
+  const next = withFixtures(head, { ...base, handlers: [...base.handlers, settingsHandler] });
+  const { report } = await compare(shot(BASE_COMMIT), head, {}, { fixtures: { base, head: next } });
+  assert.deepEqual(report.added, [STATES.settings, modal]);
+});
+
 test("under another scenario a missing state proves nothing", async () => {
   const head = shot(HEAD_COMMIT, (s) => { drop(s, STATES.deleteModal); s.snapshot.scenario = { ...s.snapshot.scenario, id: "empty" }; });
   const { report } = await compare(shot(BASE_COMMIT), head);

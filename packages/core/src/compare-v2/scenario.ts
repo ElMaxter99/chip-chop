@@ -12,8 +12,12 @@ export type ScenarioCheck =
   | { kind: "same" }
   /** Different, and nobody can tell which states it touches. */
   | { kind: "different"; code: NonComparableCode; detail: string }
-  /** Same user, clock and seed; only some handlers differ. */
-  | { kind: "adapted"; code: NonComparableCode; detail: string; touches: (requests: string[]) => boolean };
+  /**
+   * Same user, clock and seed; only some handlers differ. `touches`: a handler for these requests
+   * changed. `answersDiffer`: both backends answer them, differently, so the data alone can make a
+   * state appear or vanish. An endpoint that only one side has cannot: calling it would be blocked.
+   */
+  | { kind: "adapted"; code: NonComparableCode; detail: string; touches: (requests: string[]) => boolean; answersDiffer: (requests: string[]) => boolean };
 
 /** What every screen may depend on, whatever it requests. */
 const sharedContext = ({ seed, clock, locale, session, resetPolicy }: FixtureSet): string =>
@@ -43,6 +47,13 @@ function sameOrder({ base, head }: FixturePair): boolean {
   return canonicalJson(b.filter((k) => h.includes(k))) === canonicalJson(h.filter((k) => b.includes(k)));
 }
 
+/** Whether some handler matches a `"GET /api/contacts"` line. */
+function answers(handlers: MockHandler[], request: string): boolean {
+  const space = request.indexOf(" ");
+  const [method, url] = [request.slice(0, space), request.slice(space + 1)];
+  return handlers.some(({ match }) => (match.method === "ANY" || match.method === method) && matchUrl(match.urlPattern, url));
+}
+
 export function checkScenario(base: RevisionSnapshot, head: RevisionSnapshot, fixtures?: FixturePair): ScenarioCheck {
   const [b, h] = [base.scenario, head.scenario];
   if (b.id !== h.id) return { kind: "different", code: "scenario-not-equivalent", detail: `Escenarios distintos: ${b.id} y ${h.id}.` };
@@ -61,10 +72,7 @@ export function checkScenario(base: RevisionSnapshot, head: RevisionSnapshot, fi
   const changed = changedHandlers(fixtures);
   return {
     kind: "adapted", code, detail: `${what}: pantallas que los usan.`,
-    touches: (requests) => requests.some((request) => {
-      const space = request.indexOf(" ");
-      const [method, url] = [request.slice(0, space), request.slice(space + 1)];
-      return changed.some((c) => (c.match.method === "ANY" || c.match.method === method) && matchUrl(c.match.urlPattern, url));
-    }),
+    touches: (requests) => requests.some((r) => answers(changed, r)),
+    answersDiffer: (requests) => requests.some((r) => answers(changed, r) && answers(fixtures.base.handlers, r) && answers(fixtures.head.handlers, r)),
   };
 }

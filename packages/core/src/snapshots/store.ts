@@ -7,7 +7,7 @@ import {
 import type {
   ArtifactPath, ArtifactRef, CommitSha, PublishOutcome, RevisionSnapshot, SnapshotKey, SnapshotStore, SnapshotWriter, StorageLayout,
 } from "../contracts/index.js";
-import { readIfExists, swapDir, writeDurable } from "./fs.js";
+import { readIfExists, swapDir, withLock, writeDurable } from "./fs.js";
 import { ensureV2Layout } from "./layout.js";
 
 const MANIFEST = "manifest.json";
@@ -139,22 +139,19 @@ export class DiskSnapshotStore implements SnapshotStore {
         assertKeyMatchesContent(manifest);
         open = false;
         try {
-          // A damaged "complete" snapshot is worth nothing, so it does not block a new one.
-          const mayReplace = async (dir: string): Promise<boolean> => {
-            const previous = await readableManifest(dir);
-            if (previous && !sameKey(previous.key, key)) throw new Error(`another snapshot already uses ${final}`);
-            return manifest.status === "complete" || previous?.status !== "complete" || !(await this.isIntact(previous, dir));
-          };
-          const kept: PublishOutcome = { published: false, reason: "kept-existing-complete", path: final };
-          if (!(await mayReplace(final))) return kept;
           await writeDurable(join(staging, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
-          let replaced: RevisionSnapshot | undefined;
-          const outcome = await swapDir(staging, final, this.layout.snapshots.staging(`${id}-old`), async (dir) => {
-            replaced = await readableManifest(dir);
-            return mayReplace(dir);
+          // Deciding and moving go together: two runs of the same key must not undo each other.
+          const lock = this.layout.snapshots.staging(`lock-${contentHash(key).slice(7, 23)}`);
+          return await withLock(lock, async (): Promise<PublishOutcome> => {
+            const previous = await readableManifest(final);
+            if (previous && !sameKey(previous.key, key)) throw new Error(`another snapshot already uses ${final}`);
+            // A damaged "complete" snapshot is worth nothing, so it does not block a new one.
+            if (manifest.status !== "complete" && previous?.status === "complete" && (await this.isIntact(previous))) {
+              return { published: false, reason: "kept-existing-complete", path: final };
+            }
+            await swapDir(staging, final, this.layout.snapshots.staging(`${id}-old`));
+            return { published: true, path: final, ...(previous ? { replaced: previous.status } : {}) };
           });
-          if (outcome === "kept") return kept;
-          return { published: true, path: final, ...(replaced ? { replaced: replaced.status } : {}) };
         } finally {
           await rm(staging, { recursive: true, force: true });
         }
@@ -166,7 +163,8 @@ export class DiskSnapshotStore implements SnapshotStore {
     };
   }
 
-  private async isIntact(manifest: RevisionSnapshot, dir = this.layout.snapshots.dir(manifest.key)): Promise<boolean> {
+  private async isIntact(manifest: RevisionSnapshot): Promise<boolean> {
+    const dir = this.layout.snapshots.dir(manifest.key);
     for (const ref of manifest.artifacts) {
       const data = await readIfExists(join(dir, ...checkedPath(ref.path)));
       if (!data || contentHash(data) !== ref.hash) return false;
