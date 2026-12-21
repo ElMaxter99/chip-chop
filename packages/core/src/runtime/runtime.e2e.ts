@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,12 +18,9 @@ const installed = angularJsInstalled();
 if (!installed && process.env.CI) throw new Error('AngularJS is not installed: run "npm install --prefix examples/angularjs-demo"');
 const skip = installed ? false : 'AngularJS not installed (run "npm install --prefix examples/angularjs-demo")';
 
-// A copy on the same disk as the app, like the packages of a real project (CI has them on another drive).
-const packagesDir = mkdtempSync(join(realpathSync(tmpdir()), "chipchop-packages-"));
-const packageNames = ["angular", "angular-route"];
-const packages = packageNames.map((name) => `"${join(packagesDir, name)}"`).join(" ");
+const packages = ["angular", "angular-route"].map((name) => `"${join(angularJsDemoModules, name)}"`).join(" ");
 const recipe = (serve: BuildRecipe["serve"]): BuildRecipe => ({
-  packageManager: "npm", install: `npm install --offline --install-links --loglevel=verbose ${packages}`, build: "node build.mjs", serve, origin: "manual", evidence: [],
+  packageManager: "npm", install: `npm install --offline --install-links ${packages}`, build: "node build.mjs", serve, origin: "manual", evidence: [],
 });
 const command = recipe({ kind: "command", command: "node server.mjs {port}", url: "http://localhost:{port}" });
 const files = recipe({ kind: "static", dir: "." });
@@ -36,14 +32,12 @@ const git = (...args: string[]): string => execFileSync("git", args, { cwd: app,
 
 before(async () => {
   if (skip) return;
-  for (const name of packageNames) cpSync(join(angularJsDemoModules, name), join(packagesDir, name), { recursive: true });
   app = makeAngularJsRepo();
   browser = await chromium.launch();
 });
 after(async () => {
   await browser?.close();
   for (const session of sessions) await session.dispose();
-  rmSync(packagesDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   if (app) rmSync(app, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
