@@ -10,7 +10,7 @@ import { loadCatalog } from "../catalog.js";
 import { openDemo } from "../demo/index.js";
 import { demoNetworkPolicy, fixturesFromLegacy } from "../mocks/index.js";
 import { angularJsDemoModules, angularJsInstalled, makeAngularJsRepo } from "../demoRepo.js";
-import { GitRuntimeProvider, recipeCommands, resolveRevision, type GitRuntimeSession } from "./index.js";
+import { GitRuntimeProvider, recipeCommands, resolveRevision, type GitRuntimeSession, type RuntimeFailureError } from "./index.js";
 
 // The original AngularJS demo, installed, built and served by W2 at two commits and used in a real
 // browser. npm installs from local folders and the API is answered in the browser: no real network.
@@ -52,7 +52,7 @@ async function run(ref: string, from: BuildRecipe): Promise<GitRuntimeSession> {
     consent: { scope: "execute", commands: recipeCommands(from), recipeHash: hash, grantedAt, grantedBy: "user" },
   });
   sessions.push(session);
-  await session.whenReady();
+  await session.whenReady().catch((error: RuntimeFailureError) => assert.fail(`${error.message}\n${error.logTail.join("\n")}`));
   return session;
 }
 
