@@ -9,11 +9,12 @@ import type { AnalyzeOutput, FrameworkAdapter, InterceptedRequest, MockSession, 
 import { adapterConformance, mockEngineConformance } from "../contracts/testing/conformance.js";
 import { InMemorySnapshotStore } from "../contracts/testing/fakes.js";
 import { BASE_COMMIT, REPO_ID, sampleRunMetrics, sampleSnapshot } from "../contracts/testing/fixtures.js";
-import { appendRunMetrics } from "../metrics/recorder.js";
+import { appendRunMetrics, createMetricsRecorder } from "../metrics/recorder.js";
 import { validateCatalogDir } from "../validate.js";
 import { compareBenchmarks, legacyAiMetrics, summarize } from "./benchmark.js";
 import { StatefulMockEngine } from "./doubles.js";
 import { qaPolicy } from "./harness.js";
+import { trackPreparation } from "./measure.js";
 import {
   QA_REVISIONS, QA_SCENARIOS, fixturesRoot, listFiles, makeQaRepo, qaAdapterCases, qaExpected, qaFiles, qaFixtureSet, qaFlows, qaInventory, type QaRevision,
 } from "./fixture.js";
@@ -134,6 +135,19 @@ test("templates pass only with a policy rule, only from the app and only to read
   assert.equal((await ask(s, "POST", "/app/list.html")).kind, "blocked");
   assert.equal((await ask(s, "GET", "https://cdn.example.com/app/list.html")).kind, "blocked");
   assert.equal((await ask(s, "GET", "/api/report.html")).kind, "blocked");
+});
+
+test("the npm install retry of a failed npm ci is measured as install, not as build", async () => {
+  const phases = async (...commands: string[]): Promise<string[]> => {
+    const rec = createMetricsRecorder({ runId: "retry", engine: "legacy", command: "compare", commits: [], chipchop: "qa" });
+    const tracker = trackPreparation(rec, "npm ci --no-audit");
+    for (const command of commands) tracker.line(`$ ${command}`);
+    await tracker.end();
+    return rec.finish("ok").phases.map((p) => p.phase);
+  };
+  assert.deepEqual(await phases("npm ci --no-audit", "npm install --no-audit"), ["install"]);
+  assert.deepEqual(await phases("npm ci --no-audit", "npm install --no-audit", "npm run build"), ["install", "build"]);
+  assert.deepEqual(await phases("npm ci --no-audit", "npm run build"), ["install", "build"]);
 });
 
 test("qa flows only use synthetic values and robust locators", () => {

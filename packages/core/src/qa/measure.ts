@@ -26,10 +26,13 @@ export function trackPreparation(rec: MetricsRecorder, installCommand?: string):
     pending.push(closed);
     open = { name, settle, closed };
   };
+  // `prepareTarget` retries a failed `npm ci` with `npm install`: that is still installing.
+  const isInstall = (command: string): boolean => !!installCommand
+    && (command === installCommand || (open?.name === "install" && command === installCommand.replace(/\bnpm\s+ci\b/, "npm install")));
   return {
     line(text) {
       if (text.startsWith("checking out ")) enter("checkout");
-      else if (text.startsWith("$ ")) enter(installCommand && text.slice(2) === installCommand ? "install" : "build");
+      else if (text.startsWith("$ ")) enter(isInstall(text.slice(2)) ? "install" : "build");
       else if (/^(Sirviendo |serving: )/.test(text)) enter("boot");
       else if (text.startsWith("ready at ")) close();
     },
