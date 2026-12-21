@@ -127,9 +127,7 @@ test("w3 + w6: createTask accepts the unknown that the mock engine raises", {
   assert.equal(task?.expectedSchema, HANDLER);
 });
 
-test("w1 + w6: createTask accepts the unknowns that the analyzer raises", {
-  todo: "W1 hashes the exact range, columns included; W6 only checks whole lines: createTask throws «stale fragment»",
-}, async () => {
+test("w1 + w6: createTask accepts the unknowns that the analyzer raises", async () => {
   const tree = memoryTree("0".repeat(40), qaFiles("base"));
   const { unknowns } = await createAdapters().find((a) => a.id === "angularjs")!.analyze({ revision: sampleRevision(), tree });
   const endpoint = unknowns.find((u) => u.category === "dynamic-endpoint");
