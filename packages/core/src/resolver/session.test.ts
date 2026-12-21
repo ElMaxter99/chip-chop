@@ -3,10 +3,11 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { AngularJsAdapter } from "../adapters/angularjs/angularjs-adapter.js";
 import { V2_GITIGNORE_LINES, contentHash, storageLayout, unknownId, validateContract } from "../contracts/index.js";
 import type { AiConsent, PipelineEvent, ResolutionBudget, ResolutionOutcome, ResolutionTask, UnknownResolver } from "../contracts/index.js";
 import { FakeResolver, memoryTree } from "../contracts/testing/fakes.js";
-import { BASE_COMMIT, sampleUnknown } from "../contracts/testing/fixtures.js";
+import { BASE_COMMIT, sampleRevision, sampleUnknown } from "../contracts/testing/fixtures.js";
 import { createMetricsRecorder } from "../metrics/recorder.js";
 import { ResolutionSession, type ResolutionResult, type ResolutionSessionOptions } from "./session.js";
 import { ResolutionStore } from "./store.js";
@@ -256,4 +257,25 @@ test("createTask loads only the referenced lines and refuses stale evidence", as
   await assert.rejects(createTask({ ...unknown, fragments: [{ ...fragments[0]!, hash: contentHash("old") }] }, tree), /stale fragment/);
   assert.equal(await createTask({ ...unknown, category: "auth-flow" }, tree), null);
   assert.ok(!canAskAi("other"));
+});
+
+test("createTask accepts what the AngularJS analyzer raises, and still notices a change", async () => {
+  const service = [
+    'angular.module("app", []).factory("Reports", function ($http, $window) {',
+    "  return { load: function (kind) { return $http.get(",
+    "    $window.reportsUrl +",
+    "    kind",
+    "  ); } };",
+    "});",
+  ];
+  for (const eol of ["\n", "\r\n"]) {
+    const files = { "index.html": '<html ng-app="app"><script src="reports.js"></script></html>', "reports.js": service.join(eol) };
+    const { unknowns } = await new AngularJsAdapter().analyze({ revision: sampleRevision(), tree: memoryTree(BASE_COMMIT, files) });
+    const endpoint = unknowns.find((u) => u.category === "dynamic-endpoint");
+    assert.ok(endpoint?.fragments[0]?.range?.startColumn);
+    const built = await createTask(endpoint, memoryTree(BASE_COMMIT, files));
+    assert.match(built!.fragments[0]!.text, /\$window\.reportsUrl \+\r?\n +kind/);
+    const changed = { ...files, "reports.js": files["reports.js"].replace("reportsUrl", "resultsUrl") };
+    await assert.rejects(createTask(endpoint, memoryTree(BASE_COMMIT, changed)), /stale fragment/);
+  }
 });

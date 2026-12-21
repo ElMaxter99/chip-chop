@@ -61,9 +61,34 @@ export interface RecordingConsent {
   grantedAt: IsoDateTime;
 }
 
-export type Consent = ExecutionConsent | AiConsent | RecordingConsent;
+/**
+ * Running one recipe although this system cannot apply the provider's protections (checkout read-only,
+ * no network during build and serve): its commands may use the real network and write to the checkout.
+ * Separate from ExecutionConsent, asked after a warning. (1.1.0)
+ */
+export interface UnisolatedConsent {
+  scope: "run-unisolated";
+  recipeHash: ContentHash;
+  grantedAt: IsoDateTime;
+  grantedBy: "user";
+}
+
+export type Consent = ExecutionConsent | AiConsent | RecordingConsent | UnisolatedConsent;
 
 // ---------- Runtime sessions (W2) ----------
+
+/**
+ * How the install/build/serve commands of a session ran. (1.1.0)
+ * Describes only what the runtime provider demonstrably enforced; never a general security claim.
+ *  - pending: not decided yet (before install/build)
+ *  - isolated: the provider's sandbox protected the user's checkout (and its .git) from writes and
+ *    cut the network during build and serve. Install may still have used the network with consent.
+ *    It is NOT a sandbox for untrusted code: it does not guarantee that nothing is written outside
+ *    the worktree. The UI shows exactly this, separating install from build/serve.
+ *  - unisolated: ran with an UnisolatedConsent, without those protections; never shown as isolated
+ *  - not-needed: the revision has no commands (only files for the built-in static server)
+ */
+export type RuntimeIsolation = "pending" | "isolated" | "unisolated" | "not-needed";
 
 export type RuntimeLifecycle =
   | "pending"
@@ -84,6 +109,8 @@ export type RuntimeFailureCode =
   | "build-failed"
   | "boot-failed"
   | "boot-timeout"
+  /** The commands cannot be isolated here and there is no UnisolatedConsent for this recipe. (1.1.0) */
+  | "isolation-unavailable"
   | "cancelled";
 
 export interface RuntimeFailure {
@@ -109,6 +136,8 @@ export interface RuntimeSessionInfo {
   /** Set once `ready`. Local only (127.0.0.1 / localhost). */
   baseUrl?: string;
   phases: PhaseTiming[];
+  /** Absent (providers before 1.1.0) = treat as not isolated. */
+  isolation?: RuntimeIsolation;
   failure?: RuntimeFailure;
   tools: { node?: string; packageManager?: string };
 }
@@ -119,6 +148,8 @@ export interface RuntimeRequest {
   revision: ProjectRevision;
   recipe: BuildRecipe;
   consent: ExecutionConsent;
+  /** Only needed where the commands cannot be isolated; must name the same recipeHash. (1.1.0) */
+  unisolatedConsent?: UnisolatedConsent;
   reuseBuild: boolean;
   signal?: AbortSignal;
   log?: (line: string) => void;
@@ -128,6 +159,18 @@ export interface RuntimeSession {
   info(): RuntimeSessionInfo;
   /** Resolves when `ready`; rejects with the RuntimeFailure otherwise. */
   whenReady(): Promise<RuntimeSessionInfo>;
+  /**
+   * Exact URL paths (as `URL.pathname`, starting with `/`) of static files this ready session serves,
+   * for the browser network policy (W3 `demoNetworkPolicy({ staticFiles })`). Never patterns or
+   * extensions. (1.1.0, optional so providers before 1.1.0 still type-check)
+   *  - serve `static`: the whole list; `candidates` is ignored.
+   *  - serve `command`: the project's server cannot be listed. Returns only the `candidates` confirmed
+   *    as files of this revision answered by that server; `undefined` without candidates, and then
+   *    nothing extra is allowed. Candidates come from W1's inventory templates (as URL paths) and from
+   *    paths a person configured.
+   * Rejects if the session is not `ready`.
+   */
+  staticFiles?(candidates?: readonly string[]): Promise<string[] | undefined>;
   cancel(reason?: string): Promise<void>;
   /** Stops processes and removes the worktree. Idempotent. */
   dispose(): Promise<void>;
