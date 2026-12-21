@@ -1,4 +1,5 @@
-import { CONTRACTS_VERSION, contentHash, unknownId, type InterceptedRequest, type Unknown } from "../contracts/index.js";
+import { CONTRACTS_VERSION, contentHash, unknownId, type FixtureSet, type FragmentRef, type InterceptedRequest, type Unknown } from "../contracts/index.js";
+import { siteOf, type CallSite } from "./callsites.js";
 
 const ID_SEGMENT = /^(?::.+|\{.+\}|\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{16,}|[a-z]{1,4}[-_]\d+)$/i;
 
@@ -25,12 +26,13 @@ export interface MissingEndpoint {
 }
 
 /**
- * The question "which fixture answers this endpoint in this scenario?". The fragment points at the
- * scenario's fixture file, where the handler is missing; its hash identifies the endpoint, so ids
- * and query values never create duplicates and never end up in the text.
+ * The question "which fixture answers this endpoint?". With `source` it points at the code that makes the call,
+ * and W6 can build a task from it. Without it, the fragment is only an identity: the scenario's fixture file and a
+ * hash of the endpoint. That question is for a person, because there is no code to show. Ids and query values never
+ * create duplicates and never end up in the text.
  */
-export function missingFixture(scenarioId: string, missing: MissingEndpoint, severity: Unknown["severity"] = "blocker"): Unknown {
-  const fragments = [{ file: `.chipchop/fixtures/${scenarioId}.fixtures.json`, hash: contentHash(missing) }];
+export function missingFixture(scenarioId: string, missing: MissingEndpoint, severity: Unknown["severity"] = "blocker", source?: FragmentRef[]): Unknown {
+  const fragments = source ?? [{ file: `.chipchop/fixtures/${scenarioId}.fixtures.json`, hash: contentHash(missing) }];
   const label = `${missing.method} ${missing.endpoint}${missing.operation ? ` (${missing.operation})` : ""}`;
   return {
     schemaVersion: CONTRACTS_VERSION,
@@ -48,13 +50,18 @@ export function missingFixture(scenarioId: string, missing: MissingEndpoint, sev
   };
 }
 
-export function missingFixtureFor(scenarioId: string, req: InterceptedRequest, appOrigin: string): Unknown {
+export function missingFixtureFor(fixtures: FixtureSet, req: InterceptedRequest, appOrigin: string, sites: readonly CallSite[]): Unknown {
   const url = new URL(req.url);
   const operation = operationName(req.body);
   const needed = req.resourceType === "xhr" || req.resourceType === "fetch" || req.resourceType === "document";
+  // A call to another origin is often telemetry that the view does not need. It is essential only if the
+  // scenario already simulates that origin.
+  const essential = url.origin === appOrigin || fixtures.handlers.some((h) => URL.parse(h.match.urlPattern)?.origin === url.origin);
   return missingFixture(
-    scenarioId,
+    fixtures.scenario.id,
     { method: req.method, endpoint: (url.origin === appOrigin ? "" : url.origin) + endpointPattern(url.pathname), ...(operation ? { operation } : {}) },
-    needed ? "blocker" : "info",
+    !needed ? "info" : essential ? "blocker" : "degraded",
+    // Every GraphQL operation shares one call site, which would merge different questions.
+    operation ? undefined : siteOf(sites, req.method, req.url)?.fragments,
   );
 }

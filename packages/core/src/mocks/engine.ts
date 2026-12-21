@@ -3,6 +3,7 @@ import type {
   Diagnostic, FixtureSet, InterceptedRequest, MockDecision, MockEngine, MockEvent, MockHandler, MockResponse, MockSession, NetworkPolicy, Unknown,
 } from "../contracts/index.js";
 import { attachToContext } from "./attach.js";
+import type { CallSite } from "./callsites.js";
 import { corsHeaders, handlerMatches, preflight } from "./match.js";
 import { missingFixtureFor } from "./missing.js";
 import { allowedBy } from "./policy.js";
@@ -21,6 +22,9 @@ export class StatefulMockEngine implements MockEngine {
   readonly version = "1.0.0";
   readonly capabilities = { stateful: true };
 
+  /** `callSites(inventory, tree)` makes missing fixtures point at the code that asks for them. */
+  constructor(private readonly options: { callSites?: readonly CallSite[] } = {}) {}
+
   validate(fixtures: FixtureSet): Diagnostic[] {
     return validateFixtures(fixtures);
   }
@@ -28,7 +32,7 @@ export class StatefulMockEngine implements MockEngine {
   async openSession(options: { fixtures: FixtureSet; sessionId: string; policy: NetworkPolicy; appOrigin: string }): Promise<StatefulMockSession> {
     const errors = this.validate(options.fixtures).filter((d) => d.level === "error");
     if (errors.length) throw new InvalidFixturesError(errors);
-    return new StatefulMockSession({ ...options, fixtures: structuredClone(options.fixtures), appOrigin: new URL(options.appOrigin).origin });
+    return new StatefulMockSession({ ...options, fixtures: structuredClone(options.fixtures), appOrigin: new URL(options.appOrigin).origin, callSites: this.options.callSites ?? [] });
   }
 }
 
@@ -38,6 +42,7 @@ export class StatefulMockSession implements MockSession {
   private readonly fixtures: FixtureSet;
   private readonly policy: NetworkPolicy;
   private readonly appOrigin: string;
+  private readonly callSites: readonly CallSite[];
   private readonly store: CollectionStore;
   private readonly requestChecks = new Map<string, (data: unknown) => string[]>();
   private readonly log: MockEvent[] = [];
@@ -45,12 +50,13 @@ export class StatefulMockSession implements MockSession {
   private readonly closing = new AbortController();
   private calls = new Map<string, number>();
 
-  constructor(options: { fixtures: FixtureSet; sessionId: string; policy: NetworkPolicy; appOrigin: string }) {
+  constructor(options: { fixtures: FixtureSet; sessionId: string; policy: NetworkPolicy; appOrigin: string; callSites: readonly CallSite[] }) {
     this.sessionId = options.sessionId;
     this.scenarioId = options.fixtures.scenario.id;
     this.fixtures = options.fixtures;
     this.policy = options.policy;
     this.appOrigin = options.appOrigin;
+    this.callSites = options.callSites;
     this.store = new CollectionStore(options.fixtures);
     for (const h of options.fixtures.handlers) if (h.contract?.request) this.requestChecks.set(h.id, payloadCheck(h.contract.request));
   }
@@ -120,7 +126,7 @@ export class StatefulMockSession implements MockSession {
       decision: {
         kind: "blocked",
         reason: sameOrigin ? "missing-mock" : "egress-denied",
-        ...(sameOrigin || isApi ? { unknown: missingFixtureFor(this.scenarioId, req, this.appOrigin) } : {}),
+        ...(sameOrigin || isApi ? { unknown: missingFixtureFor(this.fixtures, req, this.appOrigin, this.callSites) } : {}),
       },
     };
   }
