@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { contentHash, storageLayout } from "../contracts/index.js";
-import type { SnapshotStatus } from "../contracts/index.js";
+import type { RevisionSnapshot, SnapshotStatus, SnapshotWriter } from "../contracts/index.js";
 import { snapshotStoreConformance } from "../contracts/testing/conformance.js";
-import { BASE_COMMIT, HEAD_COMMIT, sampleSnapshot } from "../contracts/testing/fixtures.js";
+import { BASE_COMMIT, HEAD_COMMIT, STATES, sampleInventory, sampleSnapshot } from "../contracts/testing/fixtures.js";
 import { DiskSnapshotStore, artifactReader } from "./index.js";
 
 const root = mkdtempSync(join(tmpdir(), "chip-chop-store-"));
@@ -14,14 +14,43 @@ after(() => rmSync(root, { recursive: true, force: true }));
 let n = 0;
 const project = (): string => { const dir = join(root, `p${++n}`); mkdirSync(dir); return dir; };
 
-snapshotStoreConformance(() => new DiskSnapshotStore(project()));
+/** The shared fixture cites files it does not carry: write them, as the explorer does. */
+async function writeCited(w: SnapshotWriter, manifest: RevisionSnapshot): Promise<RevisionSnapshot> {
+  const inventory = await w.artifacts.put("inventory.json", JSON.stringify(sampleInventory(manifest.key.commit)), "application/json");
+  for (const { viewport: _, ...files } of manifest.states.flatMap((s) => s.captures)) {
+    for (const path of Object.values(files)) if (path !== CONFORMANCE_PNG) await w.artifacts.put(path, path, "text/plain");
+  }
+  return { ...manifest, inventory };
+}
+
+/** Written by the suite itself in its first test; the others need it too. */
+const CONFORMANCE_PNG = `states/${STATES.login}/desktop.png`;
+
+snapshotStoreConformance(() => {
+  const store = new DiskSnapshotStore(project());
+  const begin = store.begin.bind(store);
+  store.begin = async (key) => {
+    const w = await begin(key);
+    let hasPng = false;
+    const put: SnapshotWriter["artifacts"]["put"] = (path, data, type) => { hasPng ||= path === CONFORMANCE_PNG; return w.artifacts.put(path, data, type); };
+    return {
+      ...w, artifacts: { put },
+      publish: async (manifest) => {
+        const next = await writeCited(w, manifest);
+        if (!hasPng) await put(CONFORMANCE_PNG, "png", "image/png");
+        return w.publish(next);
+      },
+    };
+  };
+  return store;
+});
 
 const PNG_PATH = "states/st_0123456789abcdef/desktop.png";
 async function publish(store: DiskSnapshotStore, data: string, status: SnapshotStatus = "complete") {
-  const manifest = { ...sampleSnapshot(BASE_COMMIT), status };
+  const manifest = { ...sampleSnapshot(BASE_COMMIT), states: [], status };
   const w = await store.begin(manifest.key);
   await w.artifacts.put(PNG_PATH, data, "image/png");
-  return w.publish(manifest);
+  return w.publish(await writeCited(w, manifest));
 }
 const stagingOf = (dir: string): string[] => readdirSync(join(storageLayout(dir).snapshots.root, ".staging"));
 
@@ -33,7 +62,7 @@ test("publish writes the manifest in the layout folder, lists the files and leav
   assert.deepEqual(outcome, { published: true, path: storageLayout(dir).snapshots.dir(key) });
   assert.ok(existsSync(join(outcome.path, "manifest.json")));
   const manifest = (await store.read(key))!;
-  assert.deepEqual(manifest.artifacts.map((a) => a.path), [PNG_PATH], "files written through the sink are listed");
+  assert.deepEqual(manifest.artifacts.map((a) => a.path), ["inventory.json", PNG_PATH], "files written through the sink are listed");
   assert.equal(Buffer.from(await artifactReader(store)(manifest, PNG_PATH)).toString(), "one");
   assert.deepEqual(stagingOf(dir), []);
 });
@@ -110,6 +139,33 @@ test("a manifest that does not describe its key or its files is rejected and not
   assert.deepEqual(await store.list(), []);
 });
 
+test("a complete snapshot that cites files nobody wrote is not published", async () => {
+  const dir = project();
+  const store = new DiskSnapshotStore(dir);
+  const sample = sampleSnapshot(BASE_COMMIT);
+  const w = await store.begin(sample.key);
+  await assert.rejects(w.publish({ ...sample, states: [] }), /not written: inventory\.json/);
+  const inventory = await w.artifacts.put("inventory.json", "{}", "application/json");
+  await assert.rejects(w.publish({ ...sample, states: [] }), /disagree: inventory\.json/);
+  await assert.rejects(w.publish({ ...sample, inventory }), new RegExp(`not written: states/${STATES.login}/desktop\\.png`));
+  assert.deepEqual(await store.list(), []);
+  // The work is not lost: the same writer can publish it as partial, which is never reused.
+  assert.equal((await w.publish({ ...sample, inventory, status: "partial" })).published, true);
+  assert.equal(await store.findReusable(sample.key), undefined);
+});
+
+test("a stored complete snapshot that cites missing files is not reused nor kept", async () => {
+  const dir = project();
+  const store = new DiskSnapshotStore(dir);
+  const { key, states } = sampleSnapshot(BASE_COMMIT);
+  const { path } = await publish(store, "good");
+  const file = join(path, "manifest.json");
+  writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, "utf8")) as RevisionSnapshot), states }));
+  assert.equal((await store.read(key))?.status, "complete");
+  assert.equal(await store.findReusable(key), undefined);
+  assert.equal((await publish(store, "new", "partial")).published, true);
+});
+
 test("artifacts cannot leave the snapshot folder or replace the manifest", async () => {
   const store = new DiskSnapshotStore(project());
   const { key, inventory } = sampleSnapshot(BASE_COMMIT);
@@ -153,7 +209,7 @@ test("a lock left by a dead process does not block publishing", async () => {
   mkdirSync(lock);
   const old = new Date(Date.now() - 10 * 60_000);
   utimesSync(lock, old, old);
-  assert.equal((await w.publish(manifest)).published, true);
+  assert.equal((await w.publish(await writeCited(w, { ...manifest, states: [] }))).published, true);
   assert.deepEqual(stagingOf(dir), []);
 });
 

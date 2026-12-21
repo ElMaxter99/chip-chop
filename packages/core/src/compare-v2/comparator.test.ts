@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PNG } from "pngjs";
 import {
-  contentHash, fixtureHashes, routeId, snapshotKey, stateId, transitionId, validateContract,
+  actionId, contentHash, fixtureHashes, routeId, snapshotKey, stateId, transitionId, validateContract,
 } from "../contracts/index.js";
 import type { AppInventory, FixtureSet, ObservedState, RevisionSnapshot, StateId } from "../contracts/index.js";
 import { comparatorConformance } from "../contracts/testing/conformance.js";
@@ -117,6 +117,19 @@ test("the local port of each capture is not a change", async () => {
 
 // ---------- DoD: screens added and removed ----------
 
+const removeAction = sampleInventory(BASE_COMMIT).actions[1]!.id;
+
+/** Adds an action to the revision: declared in its code and replayed. */
+function addAction(s: Shot, inventory: AppInventory, from: StateId, to: StateId, kind: "opened" | "closed", testId: string): string {
+  const known = inventory.actions[0]!;
+  const id = actionId(known.componentId, "click", testId, { testId });
+  inventory.actions.push({ ...known, id, handler: testId, locator: { testId }, candidateTargets: [] });
+  const action = { kind: "click" as const, locator: { testId }, inventoryActionId: id };
+  const transition = transitionId(from, action);
+  s.snapshot.transitions.push({ ...s.snapshot.transitions[0]!, id: transition, from, to, action, outcome: { kind } });
+  return transition;
+}
+
 const withoutSettings = (): { base: Shot; head: Shot } => ({ base: shot(HEAD_COMMIT), head: shot(BASE_COMMIT) });
 
 test("a route that left the code is removed", async () => {
@@ -157,8 +170,30 @@ test("a modal is not removed when the action that opens it failed or never ran",
   const cut = await compare(shot(BASE_COMMIT), noModal((s) => { s.snapshot.status = "partial"; s.snapshot.transitions.pop(); }));
   assert.deepEqual(cut.report.removed, []);
   assert.deepEqual(cut.report.transitions.removed, []);
-  const gone = await compare(shot(BASE_COMMIT), noModal((s) => { s.snapshot.transitions.pop(); }));
-  assert.deepEqual(gone.report.removed, [STATES.deleteModal]);
+  const replayed = await compare(shot(BASE_COMMIT), noModal((s) => {
+    const t = s.snapshot.transitions[1]!;
+    delete t.to;
+    t.outcome = { kind: "no-change" };
+  }));
+  assert.deepEqual(replayed.report.removed, [STATES.deleteModal], "the action ran and nothing opened");
+  assert.equal(replayed.report.transitions.changed.length, 1);
+});
+
+test("a complete exploration that never tried the opening action does not prove a removal", async () => {
+  const head = (withdraw: boolean) => shot(HEAD_COMMIT, (s, inventory) => {
+    drop(s, STATES.deleteModal);
+    s.snapshot.transitions.pop();
+    if (withdraw) inventory.actions = inventory.actions.filter((a) => a.id !== removeAction);
+  });
+  const skipped = await compare(shot(BASE_COMMIT), head(false));
+  assert.equal(skipped.report.status, "complete");
+  assert.deepEqual(skipped.report.removed, []);
+  assert.deepEqual(skipped.report.notObserved.map((x) => [x.stateId, x.side]), [[STATES.deleteModal, "head"]]);
+  assert.deepEqual(skipped.report.transitions, { added: [], removed: [], changed: [] });
+  assert.ok(skipped.report.diagnostics.some((d) => d.code === "transition-not-observed"));
+
+  const gone = await compare(shot(BASE_COMMIT), head(true));
+  assert.deepEqual(gone.report.removed, [STATES.deleteModal], "the action left the code");
   assert.equal(gone.report.transitions.removed.length, 1);
 });
 
@@ -185,14 +220,13 @@ test("a screen is only new if base was really explored", async () => {
 // ---------- DoD: navigation change ----------
 
 test("flow changes: another destination, a new action and a broken one", async () => {
-  const press = { kind: "press" as const, value: "Escape" };
-  const newId = transitionId(STATES.deleteModal, press);
-  const head = shot(HEAD_COMMIT, (s) => {
+  let newId = "";
+  const head = shot(HEAD_COMMIT, (s, inventory) => {
     const [open, remove] = s.snapshot.transitions;
     open!.to = STATES.settings;
     delete remove!.to;
     Object.assign(remove!, { outcome: { kind: "failed", error: "button not found" }, reproducible: "yes" });
-    s.snapshot.transitions.push({ ...s.snapshot.transitions[0]!, id: newId, from: STATES.deleteModal, to: STATES.contact, action: press, outcome: { kind: "closed" } });
+    newId = addAction(s, inventory, STATES.deleteModal, STATES.contact, "closed", "cancel");
   });
   const { report } = await compare(shot(BASE_COMMIT), head);
   assert.deepEqual(report.transitions.added, [newId]);
@@ -312,7 +346,8 @@ test("a state that appears or vanishes with the simulated data is not an app cha
 test("a new modal with its own new endpoint is still new", async () => {
   const base = sampleFixtureSet();
   const modal = stateId({ kind: "modal", variant: "modal:share", parentId: STATES.login });
-  const head = shot(HEAD_COMMIT, (s) => {
+  const head = shot(HEAD_COMMIT, (s, inventory) => {
+    addAction(s, inventory, STATES.login, modal, "opened", "share");
     const at = `states/${modal}/requests.json`;
     s.files[at] = JSON.stringify(["GET /api/settings"]);
     s.snapshot.states.push({ ...state(s, STATES.login), id: modal, kind: "modal", variant: "modal:share", parentId: STATES.login, captures: [{ viewport: "desktop", requests: at }] });

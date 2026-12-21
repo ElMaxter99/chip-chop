@@ -62,6 +62,25 @@ function completeArtifacts(listed: ArtifactRef[], written: Map<string, ArtifactR
   return [...written.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
+/** Files the manifest cites (inventory and captures) that are not among its artifacts. */
+function missingReferences({ inventory, states, artifacts }: RevisionSnapshot): string[] {
+  const listed = new Set(artifacts.map((a) => a.path));
+  const captures = states.flatMap((s) => s.captures.flatMap(({ viewport: _, ...files }) => Object.values(files)));
+  return [...new Set([inventory.path, ...captures])].filter((path) => !listed.has(path));
+}
+
+/**
+ * A complete snapshot is reused for ever, so everything it cites must exist. The others may stop
+ * before writing a file; the comparison reports it as missing evidence.
+ */
+function assertReferences(manifest: RevisionSnapshot): void {
+  const { inventory, artifacts } = manifest;
+  const written = artifacts.find((a) => a.path === inventory.path);
+  if (written && (written.hash !== inventory.hash || written.bytes !== inventory.bytes)) throw new Error(`manifest and file disagree: ${inventory.path}`);
+  const missing = manifest.status === "complete" ? missingReferences(manifest) : [];
+  if (missing.length) throw new Error(`a complete snapshot cites files that were not written: ${missing.slice(0, 5).join(", ")}`);
+}
+
 /** Snapshots on disk under `.chipchop/snapshots/<commit>/<scenario>/<capture>/`. */
 export class DiskSnapshotStore implements SnapshotStore {
   private readonly layout: StorageLayout;
@@ -137,6 +156,7 @@ export class DiskSnapshotStore implements SnapshotStore {
         if (!sameKey(input.key, key)) throw new Error("manifest key does not match the writer key");
         const manifest = assertContract("snapshot", { ...input, artifacts: completeArtifacts(input.artifacts, written) });
         assertKeyMatchesContent(manifest);
+        assertReferences(manifest);
         open = false;
         try {
           await writeDurable(join(staging, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -163,7 +183,9 @@ export class DiskSnapshotStore implements SnapshotStore {
     };
   }
 
+  /** Every file it lists or cites is there and unchanged. */
   private async isIntact(manifest: RevisionSnapshot): Promise<boolean> {
+    if (missingReferences(manifest).length) return false;
     const dir = this.layout.snapshots.dir(manifest.key);
     for (const ref of manifest.artifacts) {
       const data = await readIfExists(join(dir, ...checkedPath(ref.path)));

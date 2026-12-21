@@ -1,4 +1,4 @@
-import { transitionId } from "../contracts/index.js";
+import { locatorKey, transitionId } from "../contracts/index.js";
 import type { AppInventory, ObservedState, ObservedTransition, RevisionSnapshot, StateId } from "../contracts/index.js";
 
 export interface Side {
@@ -48,14 +48,33 @@ export function absenceDoubt(state: ObservedState, from: Side, other: Side, same
   if (!scope.some((s) => s.status === "verified")) return "ni su ruta ni su estado padre se verificaron";
   if (!sameScenario) return "los escenarios no son equivalentes";
 
+  // A child state only shows up by acting; a page variant, just by visiting its route.
   const openers = [...from.transitions.values()].filter((t) => t.to === state.id && wasObserved(t));
   // The screen may be missing because its data, or the data of what leads to it, is not the same.
   const sources = [state.id, ...(state.parentId ? [state.parentId] : []), ...openers.map((t) => t.from)];
   if (sources.some((id) => from.otherData.has(id))) return "cambiaron los datos simulados de los que depende";
-  const replays = openers.map((t) => other.transitions.get(twinTransitionId(t, from))).filter((t) => t !== undefined);
-  if (replays.some((t) => !wasObserved(t))) return "la acción que lo abre falló, quedó bloqueada o no se ejecutó";
-  if (other.snapshot.status !== "complete" && !replays.length) return "la exploración no terminó";
+  if (!openers.length && state.parentId) return "no consta qué acción lo abre";
+  if (!openers.length && other.snapshot.status !== "complete") return "la exploración no terminó";
+  for (const t of openers) {
+    const replay = other.transitions.get(twinTransitionId(t, from));
+    if (replay ? wasObserved(replay) : actionWithdrawn(t, from, other)) continue;
+    const origin = from.states.get(t.from);
+    const originGone = !replay && origin && !from.twin.has(t.from) && !absenceDoubt(origin, from, other, sameScenario, seen);
+    if (!originGone) return "la acción que lo abre falló, quedó bloqueada o no se ejecutó";
+  }
   return undefined;
+}
+
+/**
+ * The code of `other` no longer has the action. A finished exploration is not enough to say so:
+ * it may have stopped short of trying it. An action with the same locator counts as the same one.
+ */
+export function actionWithdrawn(t: ObservedTransition, from: Side, other: Side): boolean {
+  if (!from.inventory || !other.inventory) return false;
+  const locator = locatorKey(t.action.locator);
+  const has = (side: Side): boolean => side.inventory!.actions.some((a) =>
+    a.id === t.action.inventoryActionId || (locator !== "" && locatorKey(a.locator) === locator));
+  return has(from) && !has(other);
 }
 
 /** States of `other` that show whether it looked in the right place. */

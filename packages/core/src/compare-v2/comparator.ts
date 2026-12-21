@@ -6,7 +6,7 @@ import type {
 import { diffPngs } from "../imagediff.js";
 import { expandAliases } from "./aliases.js";
 import { loadConsoleErrors, loadPng, loadRequests, loadText, type Loaded, type Reader } from "./evidence.js";
-import { absenceDoubt, makeSide, twinTransitionId, wasObserved, type Side } from "./observation.js";
+import { absenceDoubt, actionWithdrawn, makeSide, twinTransitionId, wasObserved, type Side } from "./observation.js";
 import { checkScenario, type FixturePair, type ScenarioCheck } from "./scenario.js";
 
 export interface ComparatorDeps {
@@ -342,11 +342,12 @@ class ComparisonRun {
   }
 
   private missingTransition(t: ObservedTransition, from: Side, other: Side, list: string[], side: SideName): void {
-    const origin = other.states.get(from.twin.get(t.from) ?? "");
     if (from.otherData.has(t.from) || (t.to && from.otherData.has(t.to))) return this.warnTransition(t.id, "cambiaron los datos simulados");
-    const originGone = !origin && (side === "head" ? this.report.removed : this.report.added).includes(t.from);
-    if (originGone || (origin?.status === "verified" && other.snapshot.status === "complete")) list.push(t.id);
-    else this.warnTransition(t.id, `no se verificó su origen en ${side}`);
+    const gone = side === "head" ? this.report.removed : this.report.added;
+    // It cannot exist without its origin, its destination or the action itself.
+    const origin = other.states.get(from.twin.get(t.from) ?? "");
+    if (gone.includes(t.from) || (t.to && gone.includes(t.to)) || (origin?.status === "verified" && actionWithdrawn(t, from, other))) list.push(t.id);
+    else this.warnTransition(t.id, `no consta que se ejecutara en ${side}`);
   }
 
   private warnTransition(id: string, why: string): void {

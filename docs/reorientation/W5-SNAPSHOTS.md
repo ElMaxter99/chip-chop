@@ -27,7 +27,8 @@ const reasons = gateReasons(report, "restyle"); // vacío = pasa
 
 - Se escribe en `snapshots/.staging/<id>/`, el manifiesto va al final y la carpeta se renombra. Una carpeta sin manifiesto no es un snapshot.
 - `publish` añade a `artifacts` todo lo escrito con el `ArtifactSink` y rechaza un manifiesto que no corresponda a su clave o que liste archivos no escritos.
-- `findReusable` comprueba el hash de cada archivo: un snapshot dañado se vuelve a capturar.
+- Un snapshot `complete` que cite un inventario o una captura no escritos se rechaza. El mismo escritor puede publicarlo como `partial`, que nunca se reutiliza.
+- `findReusable` comprueba que está todo lo citado y el hash de cada archivo: un snapshot dañado se vuelve a capturar.
 - Dos ejecuciones con la misma clave se turnan con un bloqueo por carpeta, así que una parcial nunca desplaza a una completa. Un bloqueo de más de 2 minutos se considera abandonado.
 - Al reemplazar un snapshot hay un instante en que no existe ninguno. Si el proceso muere justo ahí, se vuelve a capturar; nunca queda uno a medias.
 
@@ -42,7 +43,7 @@ const reasons = gateReasons(report, "restyle"); // vacío = pasa
 | `removed` / `added` | El otro lado miró donde debía estar y no estaba |
 | `notObserved` / `blocked` | No se pudo comprobar, con el motivo |
 
-Un estado que falta solo es `removed` (y `added`, en sentido contrario) si su ruta o su padre se verificaron sin bloqueos y la acción que lo abre no falló; o si su ruta ya no está en el inventario y la exploración terminó. Con una exploración incompleta hace falta además haber repetido la acción que lo abría.
+Un estado que falta solo es `removed` (y `added`, en sentido contrario) si su ruta o su padre se verificaron sin bloqueos y la acción que lo abre se ejecutó sin que apareciera, o ya no está en el inventario; o si su ruta ya no está en el inventario y la exploración terminó. Que la exploración esté completa no basta: pudo no probar esa acción. Las transiciones siguen la misma regla.
 
 Condiciones de captura:
 

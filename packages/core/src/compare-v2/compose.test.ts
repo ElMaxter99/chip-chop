@@ -29,7 +29,7 @@ async function capture(dir: string, commit: string, edit: (s: RevisionSnapshot) 
   if (await store.findReusable(manifest.key)) return { reused: true, key: manifest.key };
   edit(manifest);
   const w = await store.begin(manifest.key);
-  await w.artifacts.put("inventory.json", JSON.stringify(sampleInventory(commit)), "application/json");
+  manifest.inventory = await w.artifacts.put("inventory.json", JSON.stringify(sampleInventory(commit)), "application/json");
   for (const s of manifest.states) {
     for (const c of s.captures) {
       const restyled = commit === HEAD_COMMIT && s.id === STATES.contacts;
