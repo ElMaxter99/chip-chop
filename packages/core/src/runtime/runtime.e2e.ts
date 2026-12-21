@@ -46,9 +46,9 @@ async function run(ref: string, from: BuildRecipe): Promise<GitRuntimeSession> {
   const revision = { schemaVersion: CONTRACTS_VERSION, ...await resolveRevision(app, ref), framework: "angularjs" as const, adapter: { id: "manual", version: "1" }, buildRecipeHash: hash };
   const grantedAt = new Date().toISOString();
   // Windows, macOS and some Linux runners cannot isolate commands: this demo is ours, so it may run there too.
-  const provider = new GitRuntimeProvider({ unisolatedConsents: [{ scope: "run-unisolated", recipeHash: hash, grantedAt, grantedBy: "user" }] });
-  const session = await provider.start({
-    projectDir: app, revision, recipe: from, reuseBuild: true,
+  const unisolatedConsent = { scope: "run-unisolated" as const, recipeHash: hash, grantedAt, grantedBy: "user" as const };
+  const session = await new GitRuntimeProvider().start({
+    projectDir: app, revision, recipe: from, reuseBuild: true, unisolatedConsent,
     consent: { scope: "execute", commands: recipeCommands(from), recipeHash: hash, grantedAt, grantedBy: "user" },
   });
   sessions.push(session);

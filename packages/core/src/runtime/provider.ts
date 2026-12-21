@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  buildFingerprint, contentHash, recipeHash, type BuildRecipe, type ContentHash, type IsoDateTime, type PhaseName, type RuntimeFailure, type RuntimeFailureCode,
-  type RuntimeLifecycle, type RuntimeProvider, type RuntimeRequest, type RuntimeSession, type RuntimeSessionInfo, type SourceTree,
+  buildFingerprint, contentHash, recipeHash, type BuildRecipe, type ContentHash, type PhaseName, type RuntimeFailure, type RuntimeFailureCode,
+  type RuntimeIsolation, type RuntimeLifecycle, type RuntimeProvider, type RuntimeRequest, type RuntimeSession, type RuntimeSessionInfo, type SourceTree,
 } from "../contracts/index.js";
 import { createMetricsRecorder } from "../metrics/recorder.js";
 import { freePort } from "../runner.js";
@@ -19,26 +19,7 @@ import { createRedactor } from "./redact.js";
 import { exposePort, openSandbox, type Sandbox } from "./sandbox.js";
 import { confirmStaticFiles } from "./static-resources.js";
 
-/**
- * Permission to run one recipe although this system cannot isolate it: its commands may use the
- * network and write outside the worktree. ExecutionConsent does not include it (ADR 0001 §D7).
- */
-export interface UnisolatedConsent {
-  scope: "run-unisolated";
-  recipeHash: ContentHash;
-  grantedAt: IsoDateTime;
-  grantedBy: "user";
-}
-
-/** `not-needed`: the revision has no commands, only files for the built-in server. */
-export type RuntimeIsolation = "pending" | "isolated" | "unisolated" | "not-needed";
-
 export interface GitRuntimeOptions {
-  /**
-   * Without one for the recipe, a system that cannot isolate the commands refuses to run them.
-   * Ask for it after showing the warning, separately from the execution consent.
-   */
-  unisolatedConsents?: readonly UnisolatedConsent[];
   /** Names of extra host variables for the install command only, e.g. a private registry token. */
   passEnv?: readonly string[];
   /** Limit for install and for build, each. Default: 20 minutes. */
@@ -152,13 +133,11 @@ export class GitRuntimeSession implements RuntimeSession {
       lifecycle: this.lifecycle,
       ...(this.baseUrl ? { baseUrl: this.baseUrl } : {}),
       phases: this.recorder.finish("partial").phases,
+      isolation: this.isolationLevel,
       ...(this.failure ? { failure: this.failure } : {}),
       tools: { ...(node ? { node } : {}), ...(packageManager ? { packageManager } : {}) },
     });
   }
-
-  /** RuntimeSessionInfo has no field for this yet; an `unisolated` session must not be shown as isolated. */
-  isolation(): RuntimeIsolation { return this.isolationLevel; }
 
   /**
    * Exact URL paths of static files this session answers, for the browser network policy (W3).
@@ -382,19 +361,20 @@ export class GitRuntimeSession implements RuntimeSession {
     this.sandbox = await openSandbox({ ...repo, worktree, signal: this.signal });
     if (this.sandbox) {
       this.isolationLevel = "isolated";
-      this.log("Aislamiento: checkout en solo lectura; build y servidor sin red.");
+      this.log("Protección: tu checkout y su .git en solo lectura; build y servidor sin red. La instalación sí tiene red.");
       return;
     }
     if (!this.mayRunUnisolated()) {
-      throw new Failure("consent-missing", "Este sistema no puede aislar los comandos del proyecto: podrían usar la red real o escribir fuera de su carpeta. No se ha ejecutado ninguno.",
+      throw new Failure("isolation-unavailable", "Este sistema no puede proteger tu checkout ni cortar la red a los comandos del proyecto. No se ha ejecutado ninguno.",
         "Usa Linux con espacios de nombres de usuario o, si aceptas el riesgo, autoriza aparte la ejecución sin aislamiento de esta receta.");
     }
     this.isolationLevel = "unisolated";
-    this.log("Aviso: ejecución SIN aislamiento, autorizada para esta receta. Los comandos corren con tu usuario y podrían usar la red o escribir fuera de su carpeta.");
+    this.log("Aviso: ejecución SIN aislamiento, autorizada para esta receta. Los comandos corren con tu usuario y podrían usar la red o escribir en tu checkout.");
   }
 
   private mayRunUnisolated(): boolean {
-    return !!this.options.unisolatedConsents?.some((consent) => consent.scope === "run-unisolated" && consent.recipeHash === this.recipeHash);
+    const consent = this.request.unisolatedConsent;
+    return consent?.scope === "run-unisolated" && consent.recipeHash === this.recipeHash;
   }
 
   private async commandCwd(worktree: string): Promise<string> {

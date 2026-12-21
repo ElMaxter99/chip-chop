@@ -59,7 +59,9 @@ Sin candidatas devuelve `undefined`, y lo no confirmado sigue bloqueado. Hay cas
 
 ## Aislamiento
 
-**Si el sistema no puede aislar los comandos, no se ejecuta ninguno.** El arranque termina en `consent-missing`, porque `ExecutionConsent` no autoriza a perder el aislamiento (ADR 0001 §D7).
+`isolated` significa dos cosas concretas: el checkout y su `.git` están protegidos contra escritura, y build y servidor corren sin red. La instalación puede usar la red, con consentimiento. **No es un sandbox para código no confiable ni garantiza que nada se escriba fuera del worktree.**
+
+**Si el sistema no puede aislar los comandos, no se ejecuta ninguno.** El arranque termina en `isolation-unavailable`, porque `ExecutionConsent` no autoriza a perder el aislamiento (ADR 0001 §D7).
 
 | Sistema | Por defecto | Con permiso aparte |
 |---|---|---|
@@ -69,10 +71,10 @@ Sin candidatas devuelve `undefined`, y lo no confirmado sigue bloqueado. Hay cas
 El permiso va por receta y se pide después de mostrar el riesgo:
 
 ```ts
-new GitRuntimeProvider({ unisolatedConsents: [{ scope: "run-unisolated", recipeHash, grantedAt, grantedBy: "user" }] });
+await provider.start({ ...request, unisolatedConsent: { scope: "run-unisolated", recipeHash, grantedAt, grantedBy: "user" } });
 ```
 
-`session.isolation()` devuelve `isolated`, `unisolated` o `not-needed`. Una sesión `unisolated` no se debe presentar como demo aislada. Los builds hechos sin aislamiento se guardan en una carpeta aparte y solo se reutilizan con ese permiso.
+`session.info().isolation` dice `isolated`, `unisolated` o `not-needed` (`pending` hasta decidirlo). Una sesión `unisolated` no se debe presentar como demo aislada. Los builds hechos sin aislamiento se guardan en una carpeta aparte y solo se reutilizan con ese permiso.
 
 | Protección | Aislado | Sin aislamiento |
 |---|---|---|

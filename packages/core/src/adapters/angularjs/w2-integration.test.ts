@@ -10,7 +10,7 @@ import { AngularJsAdapter } from "./angularjs-adapter.js";
 
 /** What this test uses of W2 (`src/runtime/index.ts`). */
 interface Runtime {
-  GitRuntimeProvider: new (options: { unisolatedConsents: { scope: "run-unisolated"; recipeHash: string; grantedAt: string; grantedBy: "user" }[] }) => RuntimeProvider;
+  GitRuntimeProvider: new () => RuntimeProvider;
   gitSourceTree(projectDir: string, commit: CommitSha): SourceTree | Promise<SourceTree>;
   resolveRevision(projectDir: string, ref: string): Promise<Pick<ProjectRevision, "repoId" | "ref" | "commit" | "resolvedAt">>;
   recipeCommands(recipe: BuildRecipe): string[];
@@ -54,8 +54,8 @@ test("W1→W2: two commits with a server of their own start at the same time wit
       const revision: ProjectRevision = { schemaVersion: CONTRACTS_VERSION, ...resolved, framework: "angularjs", adapter: { id: adapter.id, version: adapter.version }, buildRecipeHash: recipeHash(recipe) };
       // The app is the synthetic one above: it can also run where the system has no sandbox.
       const unisolated = { scope: "run-unisolated" as const, recipeHash: recipeHash(recipe), grantedAt: resolved.resolvedAt, grantedBy: "user" as const };
-      sessions.push(await new runtime.GitRuntimeProvider({ unisolatedConsents: [unisolated] }).start({
-        projectDir: dir, revision, recipe, reuseBuild: true,
+      sessions.push(await new runtime.GitRuntimeProvider().start({
+        projectDir: dir, revision, recipe, reuseBuild: true, unisolatedConsent: unisolated,
         consent: { scope: "execute", commands: runtime.recipeCommands(recipe), recipeHash: recipeHash(recipe), grantedAt: resolved.resolvedAt, grantedBy: "user" },
       }));
     }

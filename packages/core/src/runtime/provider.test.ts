@@ -8,11 +8,11 @@ import { afterEach, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   CONTRACTS_VERSION, recipeHash, storageLayout, validateContract, type BuildRecipe, type RuntimeFailure, type RuntimeRequest,
-  type RuntimeSession,
+  type RuntimeSession, type UnisolatedConsent,
 } from "../contracts/index.js";
 import { createMetricsRecorder } from "../metrics/recorder.js";
 import { addWorktree, openRepository, ownedName, prepareCacheDir, removeWorktree } from "./git.js";
-import { GitRuntimeProvider, recipeCommands, resolveRevision, type GitRuntimeOptions, type GitRuntimeSession, type UnisolatedConsent } from "./index.js";
+import { GitRuntimeProvider, recipeCommands, resolveRevision, type GitRuntimeOptions, type GitRuntimeSession } from "./index.js";
 import { openSandbox } from "./sandbox.js";
 
 // Every app here is synthetic and has no dependencies: nothing is downloaded.
@@ -89,7 +89,7 @@ const unisolated = (recipe: BuildRecipe): UnisolatedConsent => ({ scope: "run-un
 
 /** Where the system cannot isolate, the tests give the separate permission; its absence has its own test. */
 async function start(req: RuntimeRequest, options: GitRuntimeOptions = {}): Promise<GitRuntimeSession> {
-  const session = await new GitRuntimeProvider({ ...(isolated ? {} : { unisolatedConsents: [unisolated(req.recipe)] }), ...options }).start(req);
+  const session = await new GitRuntimeProvider(options).start(isolated ? req : { unisolatedConsent: unisolated(req.recipe), ...req });
   cleanups.push(() => session.dispose());
   return session;
 }
@@ -491,7 +491,7 @@ test("only install reaches the network; build and server are cut off", { skip: !
     serve: { kind: "command", command: "node serve.mjs", url: "http://localhost:{port}", readyPath: "/index.html" },
   }));
   const { baseUrl } = await session.whenReady();
-  assert.equal(session.isolation(), "isolated");
+  assert.equal(session.info().isolation, "isolated");
   const read = async (path: string) => (await fetch(baseUrl + path)).text();
   assert.equal(await read("/install.txt"), "open");
   assert.equal(await read("/build.txt"), "ECONNREFUSED");
@@ -543,41 +543,40 @@ test("without system isolation nothing runs unless this recipe has its own permi
   const app = makeApp({ "mark.mjs": `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "x");` });
   const recipe = serverRecipe({ install: "node mark.mjs" });
   const req = await request(app, recipe);
-  for (const unisolatedConsents of [undefined, [], [unisolated(serverRecipe())]]) {
-    const session = await new GitRuntimeProvider(unisolatedConsents ? { unisolatedConsents } : {}).start(req);
+  for (const unisolatedConsent of [undefined, unisolated(serverRecipe())]) {
+    const session = await new GitRuntimeProvider().start({ ...req, unisolatedConsent });
     cleanups.push(() => session.dispose());
     const error = await failure(session);
-    assert.equal(error.code, "consent-missing");
-    assert.match(error.message, /no puede aislar/);
-    assert.equal(session.isolation(), "pending");
+    assert.equal(error.code, "isolation-unavailable");
+    assert.equal(session.info().isolation, "pending");
     assert.equal(existsSync(marker), false, "a command ran without isolation or permission");
   }
   assertClean(app);
 
   const lines: string[] = [];
-  const options = { unisolatedConsents: [unisolated(recipe)] };
-  const allowed = await start({ ...req, log: (line) => lines.push(line) }, options);
+  const permitted = { ...req, unisolatedConsent: unisolated(recipe) };
+  const allowed = await start({ ...permitted, log: (line) => lines.push(line) });
   await allowed.whenReady();
   assert.match(await page(allowed), /<title>main/);
-  assert.equal(allowed.isolation(), "unisolated");
+  assert.equal(allowed.info().isolation, "unisolated");
   assert.ok(lines.some((line) => line.startsWith("Aviso: ejecución SIN aislamiento")));
   await allowed.dispose();
 
   // The stored build keeps its origin: without the permission it is not reused either.
-  const again = await start(req, options);
+  const again = await start(permitted);
   assert.equal((await again.whenReady()).reusedBuild, true);
-  assert.equal(again.isolation(), "unisolated");
-  const refused = await start(req, { unisolatedConsents: [] });
-  assert.equal((await failure(refused)).code, "consent-missing");
+  assert.equal(again.info().isolation, "unisolated");
+  const refused = await start({ ...req, unisolatedConsent: undefined });
+  assert.equal((await failure(refused)).code, "isolation-unavailable");
 });
 
 test("a revision without commands needs no isolation", async () => {
   withoutIsolation();
   const app = makeApp();
   const { build: _, ...recipe } = staticRecipe({ serve: { kind: "static", dir: "." } });
-  const session = await start(await request(app, recipe), { unisolatedConsents: [] });
+  const session = await start({ ...await request(app, recipe), unisolatedConsent: undefined });
   await session.whenReady();
-  assert.equal(session.isolation(), "not-needed");
+  assert.equal(session.info().isolation, "not-needed");
 });
 
 test("the app is ready only when the expected page answers 2xx inside the app", async () => {
