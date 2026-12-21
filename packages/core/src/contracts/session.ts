@@ -62,8 +62,9 @@ export interface RecordingConsent {
 }
 
 /**
- * Running one recipe although this system cannot isolate its commands (they may use the real network
- * and write outside their worktree). Separate from ExecutionConsent, asked after a warning. (1.1.0)
+ * Running one recipe although this system cannot apply the provider's protections (checkout read-only,
+ * no network during build and serve): its commands may use the real network and write to the checkout.
+ * Separate from ExecutionConsent, asked after a warning. (1.1.0)
  */
 export interface UnisolatedConsent {
   scope: "run-unisolated";
@@ -77,10 +78,14 @@ export type Consent = ExecutionConsent | AiConsent | RecordingConsent | Unisolat
 // ---------- Runtime sessions (W2) ----------
 
 /**
- * How the install/build/serve commands of a session run. (1.1.0)
+ * How the install/build/serve commands of a session ran. (1.1.0)
+ * Describes only what the runtime provider demonstrably enforced; never a general security claim.
  *  - pending: not decided yet (before install/build)
- *  - isolated: no real network, no writes outside the worktree
- *  - unisolated: ran with an UnisolatedConsent; must never be shown as isolated
+ *  - isolated: the provider's sandbox protected the user's checkout (and its .git) from writes and
+ *    cut the network during build and serve. Install may still have used the network with consent.
+ *    It is NOT a sandbox for untrusted code: it does not guarantee that nothing is written outside
+ *    the worktree. The UI shows exactly this, separating install from build/serve.
+ *  - unisolated: ran with an UnisolatedConsent, without those protections; never shown as isolated
  *  - not-needed: the revision has no commands (only files for the built-in static server)
  */
 export type RuntimeIsolation = "pending" | "isolated" | "unisolated" | "not-needed";
