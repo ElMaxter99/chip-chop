@@ -22,7 +22,7 @@ export const inventoryCalls = (inventory: AppInventory): KnownCall[] => inventor
 const withoutOrigin = (url: string): string => url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+/i, "") || "/";
 const sameMethod = (h: MockHandler, method: string): boolean => h.match.method === "ANY" || method === "ANY" || h.match.method === method;
 /** A URL that the pattern matches, to test it against other patterns. */
-const concrete = (pattern: string): string => withoutOrigin(pattern).replace(/:[A-Za-z_]\w*/g, "1").replace(/\*+/g, "x");
+const concrete = (pattern: string, value = "1"): string => withoutOrigin(pattern).replace(/:[A-Za-z_]\w*|\*+/g, value);
 
 /**
  * Brings a set up to date with the calls of a revision. Existing handlers keep their place and priority;
@@ -35,7 +35,10 @@ export function reconcileFixtures(set: FixtureSet, calls: KnownCall[]): Reconcil
   const missing = new Map<string, Unknown>();
   const known = calls.filter((c) => c.resolved);
 
-  const covered = (c: KnownCall): boolean => handlers.some((h) => sameMethod(h, c.method) && matchUrl(h.match.urlPattern, concrete(c.urlPattern)));
+  // Two different values: a handler for `/contacts/1` answers one contact, not `/contacts/:id`. A handler limited
+  // by query or body does count: whoever wrote it chose which requests have an answer.
+  const covered = (c: KnownCall): boolean =>
+    handlers.some((h) => sameMethod(h, c.method) && ["1", "other-value"].every((value) => matchUrl(h.match.urlPattern, concrete(c.urlPattern, value))));
   const add = (c: KnownCall, behavior: MockBehavior): void => {
     const id = handlerIdFor(c, handlers);
     const contract = { ...(c.requestShape ? { request: c.requestShape } : {}), ...(c.responseShape ? { response: c.responseShape } : {}) };

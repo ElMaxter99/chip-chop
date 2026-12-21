@@ -28,6 +28,13 @@ test("reconcile adds what a known collection can answer, asks for the rest and r
   assert.deepEqual(validateContract("unknown", r.missing[0]), []);
 });
 
+test("a handler for one record does not cover the whole endpoint", () => {
+  const set = sampleFixtureSet();
+  const one = { ...set.handlers.find((h) => h.id === "contacts-get")!, id: "one", match: { method: "GET" as const, urlPattern: "/api/contacts/1" } };
+  const only = sealFixtureSet({ ...set, handlers: [one, ...set.handlers.filter((h) => h.id !== "contacts-get")] });
+  assert.deepEqual(reconcileFixtures(only, [call("GET", "/api/contacts/:id")]).added, ["get-api-contacts-id"]);
+});
+
 test("the question raised by reconcile is the same one the running app raises", async () => {
   const r = reconcileFixtures(sampleFixtureSet(), [call("GET", "/api/stats/:year")]);
   const s = await new StatefulMockEngine().openSession({ fixtures: r.fixtures, sessionId: "s", policy: DEFAULT_NETWORK_POLICY, appOrigin: "http://localhost:1" });

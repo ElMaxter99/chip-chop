@@ -77,7 +77,12 @@ async function respond(route: Route, req: InterceptedRequest, host: AttachHost, 
     ({ status } = decision.response);
     headers = lowerCase(decision.response.headers);
   } else {
-    fetched = await route.fetch({ url: req.url, maxRedirects: 0 });
+    // After a redirect the browser's request may be a POST with a body; what the policy allowed is `req`.
+    const rewritten = req.method !== route.request().method();
+    fetched = await route.fetch({
+      url: req.url, maxRedirects: 0,
+      ...(rewritten ? { method: req.method, headers: withoutBody(req.headers), postData: "" } : {}),
+    });
     status = fetched.status();
     headers = fetched.headers();
   }
@@ -109,6 +114,9 @@ function payload(response: MockResponse, headers: Record<string, string>): { hea
   if (response.text !== undefined) return { headers: { "content-type": "text/plain; charset=utf-8", ...headers }, body: response.text };
   return { headers };
 }
+
+const withoutBody = (headers: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(headers).filter(([name]) => !/^(?:content-|transfer-encoding$)/i.test(name)));
 
 const lowerCase = (headers: Record<string, string> = {}): Record<string, string> =>
   Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));

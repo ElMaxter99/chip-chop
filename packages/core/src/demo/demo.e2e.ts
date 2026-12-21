@@ -66,6 +66,7 @@ before(async () => {
   app = createServer((req, res) => {
     const path = new URL(req.url!, "http://x").pathname;
     appHits.push(`${req.method} ${path}`);
+    req.on("data", () => appHits.push(`BODY ${path}`));
     if (path === "/leave" || path === "/leave.js") return void res.writeHead(302, { location: `${outsideUrl}/redirected` }).end();
     if (path === "/old") return void res.writeHead(302, { location: "/#!/login" }).end();
     const body = FILES[path === "/" ? "/index.html" : path];
@@ -275,6 +276,16 @@ test("redirects inside the app still work, from the server and from a mock", { s
   await withDemo({ fixtures, startPath: "/old" }, async (demo) => {
     await demo.page.getByLabel("Usuario").waitFor();
     assert.equal(await demo.page.evaluate(() => fetch("/api/moved").then((r) => r.json()).then((l: unknown[]) => l.length)), 3);
+  });
+});
+
+test("a mocked POST that redirects to a static file only reads it", { skip }, async () => {
+  const fixtures = withHandler(loggedIn(), handler("export", "POST", "/api/export", { kind: "static", response: { status: 303, headers: { Location: "/views/list.html" } } }));
+  await withDemo({ fixtures }, async (demo) => {
+    await seeList(demo, SEED);
+    appHits.length = 0;
+    assert.match(await demo.page.evaluate(() => fetch("/api/export", { method: "POST", body: "{}" }).then((r) => r.text())), /Contactos/);
+    assert.deepEqual(appHits, ["GET /views/list.html"]);
   });
 });
 
