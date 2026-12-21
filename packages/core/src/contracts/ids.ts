@@ -48,11 +48,13 @@ export function repoIdFromRootCommit(rootCommit: CommitSha): string {
 
 /**
  * Canonical route pattern: leading `/`, no trailing `/`, no hash prefix, single slashes,
- * `{id}` / `<id>` / `:id` → `:id`, optional `:id?` kept. Query strings are dropped.
+ * `{id}` / `<id>` / `:id` → `:id`, optional `:id?` / `{id?}` kept. Query strings are dropped.
  */
 export function normalizeRoutePattern(pattern: string): string {
-  let p = pattern.trim().replace(/^#!?/, "").split("?")[0] ?? "";
-  p = p.replace(/\{([A-Za-z0-9_]+)(?::[^}]*)?\}/g, ":$1").replace(/<([A-Za-z0-9_]+)>/g, ":$1");
+  let p = pattern.trim().replace(/^#!?/, "");
+  p = p.replace(/\{([A-Za-z0-9_]+)(\?)?(?::[^}]*)?\}/g, ":$1$2").replace(/<([A-Za-z0-9_]+)>/g, ":$1");
+  // `:id?` followed by `/` or the end is an optional parameter, not a query string.
+  p = p.replace(/(:[A-Za-z0-9_]+)\?(?=\/|$)/g, "$1\u0000").split("?")[0]!.replace(/\u0000/g, "?");
   p = ("/" + p).replace(/\/{2,}/g, "/");
   if (p.length > 1) p = p.replace(/\/$/, "");
   return p;
@@ -89,8 +91,11 @@ export function stateId(parts: { routeId?: RouteId; kind: ObservedStateKind; var
   return shortId("st", { route: parts.routeId ?? null, kind: parts.kind, variant: parts.variant, parent: parts.parentId ?? null });
 }
 
+/** goto → URL; other kinds → locator, plus the value for fill/select/press (Enter ≠ Escape). */
 export function actionKey(action: CanonicalAction): string {
-  return `${action.kind}:${action.kind === "goto" ? action.value ?? "" : locatorKey(action.locator)}`;
+  if (action.kind === "goto") return `goto:${action.value ?? ""}`;
+  const value = action.value !== undefined && action.kind !== "click" && action.kind !== "submit" ? `=${JSON.stringify(action.value)}` : "";
+  return `${action.kind}:${locatorKey(action.locator)}${value}`;
 }
 
 export const transitionId = (from: StateId, action: CanonicalAction): TransitionId => shortId("tr", { from, action: actionKey(action) });

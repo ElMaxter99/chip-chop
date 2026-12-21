@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { join } from "node:path";
 import {
   CONTRACTS_VERSION, DEFAULT_NETWORK_POLICY, DEFAULT_RESOLUTION_BUDGET, canonicalJson, contentHash, fixtureHashes, hashSegment,
-  mayAttempt, normalizeRoutePattern, resolveEngineMode, routeId, stateId, storageLayout, unknownId, validateContract, validateRef,
+  mayAttempt, normalizeRoutePattern, resolveEngineMode, routeId, stateId, transitionId, storageLayout, unknownId, validateContract, validateRef,
   assertContract, ContractValidationError, isCompatibleSchemaVersion,
   type FrameworkAdapter, type RevisionSnapshot,
 } from "./index.js";
@@ -68,6 +68,11 @@ test("route patterns normalize across router syntaxes", () => {
     assert.equal(normalizeRoutePattern(p), "/contacts/:id", p);
   }
   assert.equal(normalizeRoutePattern(""), "/");
+  assert.equal(normalizeRoutePattern("/contacts/:id?"), "/contacts/:id?");
+  assert.equal(normalizeRoutePattern("/contacts/{id?}"), "/contacts/:id?");
+  assert.equal(normalizeRoutePattern("/contacts/:id?/edit"), "/contacts/:id?/edit");
+  assert.equal(normalizeRoutePattern("/contacts/:id?/edit?tab=1"), "/contacts/:id?/edit");
+  assert.notEqual(routeId("/contacts/:id?"), routeId("/contacts/:id"));
   assert.equal(routeId("/contacts/{id}"), routeId("#!/contacts/:id"));
   assert.notEqual(routeId("/contacts/:id"), routeId("/contacts"));
 });
@@ -79,6 +84,15 @@ test("state ids depend on route, kind, variant and parent; never on titles", () 
   assert.notEqual(a, stateId({ routeId: routeId("/contacts"), kind: "page", variant: "empty" }));
   const withTitle = sampleSnapshot().states.find((s) => s.id === STATES.contacts)!;
   assert.equal(withTitle.id, a);
+});
+
+test("transition ids tell apart actions that differ only by their value", () => {
+  const from = stateId({ routeId: routeId("/contacts"), kind: "page", variant: "default" });
+  const press = (value: string) => transitionId(from, { kind: "press", locator: { role: "dialog" }, value });
+  assert.notEqual(press("Enter"), press("Escape"));
+  const pick = (value: string) => transitionId(from, { kind: "select", locator: { testId: "sort" }, value });
+  assert.notEqual(pick("name"), pick("date"));
+  assert.equal(transitionId(from, { kind: "click", locator: { testId: "row" } }), transitionId(from, { kind: "click", locator: { testId: "row" }, value: "ignored" }));
 });
 
 test("canonical JSON and hashes ignore key order and undefined fields", () => {

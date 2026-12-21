@@ -48,10 +48,10 @@ Todos los ids se calculan con las funciones de `contracts/ids.ts` y tienen la fo
 | Id | Partes | Lo que **no** entra |
 |---|---|---|
 | `repo_` | commit raíz del repositorio | ruta local, nombre de carpeta |
-| `rt_` | patrón de ruta normalizado (`/contacts/:id`; `{id}`, `<id>`, `#!` se normalizan) | nombre del estado, texto |
+| `rt_` | patrón de ruta normalizado (`/contacts/:id`; `{id}`, `<id>`, `#!` se normalizan; `:id?` opcional se conserva y no es igual a `:id`) | nombre del estado, texto |
 | `cp_`, `ac_`, `sv_`, `sc_` | tipo + archivo + símbolo; acción = componente + evento + handler + mejor localizador | número de línea |
 | `st_` | ruta + tipo + variante semántica + estado padre | título, texto visible, CSS |
-| `tr_` | estado origen + acción canónica | resultado |
+| `tr_` | estado origen + acción canónica (localizador; en `fill`, `select` y `press`, también el valor) | resultado |
 | `ev_` | origen, tipo, commit, archivo, rango, símbolo, traza, acción, artefacto | confianza, nota |
 | `uk_` | categoría + fragmentos (archivo, línea, hash), sin orden | quién la levanta |
 
