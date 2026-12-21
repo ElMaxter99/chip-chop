@@ -4,7 +4,7 @@ import type {
 import { extractHtml, isEmptyValue, parseControllerName } from "./html.js";
 import { children, isClass, isFunction, keyName, literalString, Locator, parseScript, unwrap, type Node } from "./parse.js";
 import { buildScopes, functionKey, resolveFunction, type ResolvedFunction, type Scope, type ScopedNode, type ScopeTree } from "./scope.js";
-import { either, fixed, member, refersToOthers, runtime, substitute, text } from "./symbols.js";
+import { either, fixed, literal, member, refersToOthers, runtime, substitute, text } from "./symbols.js";
 
 const HTTP_METHODS: Record<string, string> = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", delete: "DELETE", head: "HEAD", jsonp: "GET" };
 const RESOURCE_METHODS: Record<string, string> = { get: "GET", query: "GET", save: "POST", remove: "DELETE", delete: "DELETE" };
@@ -302,13 +302,13 @@ class ScriptExtractor {
   private evaluateNode(node: Node | undefined, scope: Scope, depth: number): Sym {
     if (!node) return runtime("value");
     const next = (n: Node | undefined, s = scope): Sym => this.evaluate(n, s, depth + 1);
-    const literal = literalString(node);
-    if (literal !== undefined) return text(literal.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/i, "$1"));
+    const value = literalString(node);
+    if (value !== undefined) return literal(value);
     switch (node.type) {
       case "TemplateLiteral": {
         const parts: Sym[] = [];
         (node.quasis as Node[]).forEach((q, i) => {
-          if (q.value.cooked) parts.push(text(q.value.cooked as string));
+          if (q.value.cooked) parts.push(literal(q.value.cooked as string));
           if (node.expressions[i]) parts.push(next(node.expressions[i] as Node));
         });
         return { k: "cat", parts };

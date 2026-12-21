@@ -2,10 +2,10 @@ import {
   contentHash, type AdapterDetection, type AnalyzeInput, type AnalyzeOutput, type BuildRecipe, type ContentHash, type Diagnostic,
   type FrameworkAdapter, type FrameworkId, type RelPath, type SourceTree,
 } from "../../contracts/index.js";
-import type { FileFacts, JsFacts, Loc } from "./facts.js";
+import type { FileFacts, HtmlFacts, JsFacts, Loc } from "./facts.js";
 import { extractHtml } from "./html.js";
 import { link } from "./linker.js";
-import { angularVersion, detectAngularJs, detectAngularJsRecipe, readManifests } from "./project.js";
+import { angularVersion, detectAngularJs, detectAngularJsRecipe, findRecipe, readManifests } from "./project.js";
 import { extractScript } from "./script.js";
 import { classify, Reader } from "./sources.js";
 
@@ -56,7 +56,8 @@ export class AngularJsAdapter implements FrameworkAdapter {
     const { tree, revision, signal } = input;
     signal?.throwIfAborted();
     const reader = new Reader(tree);
-    const list = classify(await tree.list());
+    const paths = await tree.list();
+    const list = classify(paths);
     const usable = input.previous?.inventory.adapter.id === this.id && input.previous.inventory.adapter.version === this.version ? input.previous.fileHashes : undefined;
     const files = new Map<string, FileFacts>();
     const extraDiagnostics: Diagnostic[] = [];
@@ -82,8 +83,10 @@ export class AngularJsAdapter implements FrameworkAdapter {
     }
 
     const manifests = await readManifests(reader, list);
-    const pages = [...files.values()].filter((f) => f.type === "html");
-    const version = angularVersion(manifests, pages);
+    const pages = new Map([...files].filter((e): e is [string, HtmlFacts] => e[1].type === "html"));
+    const version = angularVersion(manifests, pages.values());
+    const { diagnostic } = await findRecipe(reader, paths, manifests, pages);
+    if (diagnostic) extraDiagnostics.push(diagnostic);
     for (const path of list.pug) {
       extraDiagnostics.push({ level: "warning", code: "template-language-unsupported", message: "Pug/Jade templates are not analyzed: their actions are missing from the inventory", file: path });
     }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
@@ -210,6 +210,58 @@ test("the stored analysis is read back, feeds the next commit and is discarded w
   }
 });
 
+test("a stored analysis that was edited or cut is not used, and only its owner can read it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chipchop-w1-"));
+  try {
+    const store = new MemoryFactStore();
+    await saveAnalysis(dir, await analyze(memoryTree(BASE_COMMIT, AGENDA_BASE), new AngularJsAdapter({ facts: store })), store);
+    const path = storageLayout(dir).cache.inventory(BASE_COMMIT, "angularjs", new AngularJsAdapter().version);
+    if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
+    const good = readFileSync(path, "utf8");
+    const edits: Record<string, (data: { facts: Record<string, unknown>; checksum?: string }) => void> = {
+      "a fact with another shape": (d) => { d.facts["app/app.routes.js"] = { type: "js" }; },
+      "a fact is missing": (d) => { delete d.facts["app/app.routes.js"]; },
+      "no facts": (d) => { d.facts = {}; },
+      "no checksum": (d) => { delete d.checksum; },
+    };
+    for (const [name, edit] of Object.entries(edits)) {
+      const data = JSON.parse(good) as Parameters<typeof edit>[0];
+      edit(data);
+      writeFileSync(path, JSON.stringify(data));
+      const fresh = new MemoryFactStore();
+      assert.equal(await loadAnalysis(dir, BASE_COMMIT, fresh), undefined, name);
+    }
+    writeFileSync(path, good.slice(0, good.length / 2));
+    assert.equal(await loadAnalysis(dir, BASE_COMMIT), undefined, "cut");
+    writeFileSync(path, good);
+    assert.ok(await loadAnalysis(dir, BASE_COMMIT));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("what looks like a credential is not kept, whatever its name; prose neither", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chipchop-w1-"));
+  try {
+    // Built here so that no scanner takes them for real ones.
+    const secrets = ["eyJ" + "hbGciOiJIUzI1NiJ9.eyJzdWIiOiIx", "AK" + "IAABCDEFGHIJKLMNOP", "0123456789abcdef".repeat(2), "aB3".repeat(9), "-----BEGIN" + " PRIVATE KEY-----x"];
+    const store = new MemoryFactStore();
+    const o = await analyze(memoryTree(BASE_COMMIT, {
+      "app.js": `angular.module("a", []).constant("CFG", { ${secrets.map((s, i) => `k${i}: "${s}"`).join(", ")}, root: "/api/v2/contactDetails", legal: "This long paragraph is shown in the footer of every page" })
+        .controller("C", function ($http, CFG) { this.go = function () { $http.get(CFG.root + "/list?sort=name&api_key=hunter2"); $http.get("/x/${secrets[3]}"); }; });`,
+      "a.html": `<a ng-controller="C" href="/r?token=hunter2">x</a>`,
+    }), new AngularJsAdapter({ facts: store }));
+    await saveAnalysis(dir, o, store);
+    assert.deepEqual(calls(o), ["GET /api/v2/contactDetails/list", "GET /x/:redacted"]);
+    const names = await code(`app.config(function ($stateProvider) { $stateProvider.state("contactDetailsEditStep2Of3Form", { url: "/a" }); });`);
+    assert.equal(names.inventory.routes[0]!.name, "contactDetailsEditStep2Of3Form", "a long name is not a secret");
+    const stored = readFileSync(storageLayout(dir).cache.inventory(BASE_COMMIT, "angularjs", new AngularJsAdapter().version), "utf8");
+    for (const s of [...secrets, "hunter2", "This long paragraph"]) assert.ok(!stored.includes(s), s);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("credentials written in the code do not reach the stored analysis", async () => {
   const dir = mkdtempSync(join(tmpdir(), "chipchop-w1-"));
   try {
@@ -294,6 +346,15 @@ test("ui-router: absolute URLs, regular expressions with braces, future states a
   assert.deepEqual(paths(o), ["/a", "/b/:code", "/lazy"]);
   assert.equal(o.inventory.routes.find((r) => r.path === "/lazy")!.lazy, true);
   assert.deepEqual(codes(o).filter((c) => /state/.test(c)).sort(), ["dynamic-state", "parent-state-not-found"]);
+});
+
+test("routes registered in app.config.js and similar files are found; tool configuration is not read", async () => {
+  const route = (url: string): string => `angular.module("app").config(function ($stateProvider) { $stateProvider.state("${url.slice(1)}", { url: "${url}" }); });`;
+  const o = await code("", {
+    "app.config.js": route("/a"), "core/router.config.js": route("/b"), "routes.config.ts": route("/c"), "app.conf.js": route("/d"), "karma.controller.js": route("/e"),
+    "karma.conf.js": route("/no1"), "webpack.config.js": route("/no2"), "webpack.prod.js": route("/no3"), "protractor.conf.js": route("/no4"), "gulpfile.js": route("/no5"), "eslint.config.mjs": route("/no6"),
+  });
+  assert.deepEqual(paths(o), ["/a", "/b", "/c", "/d", "/e"]);
 });
 
 test("ui-router: example values satisfy the declared type, also in inherited parameters", async () => {
@@ -491,10 +552,44 @@ test("recipe: only when the repository leaves no doubt", async () => {
   assert.match(recipe!.lockfileHash!, /^sha256:/);
   const scripts = (s: object): Record<string, string> => ({ "client/package.json": JSON.stringify({ dependencies: { angular: "1.8.3" }, scripts: s, engines: { node: ">=8" } }), "client/yarn.lock": "" });
   const served = await adapter.detectRecipe(memoryTree(BASE_COMMIT, scripts({ build: "gulp", start: "http-server dist -p 9001" })));
-  assert.deepEqual(served?.serve, { kind: "command", command: "yarn run start", url: "http://localhost:9001" });
-  assert.equal(served?.cwd, "client");
-  assert.equal(served?.build, "yarn run build");
-  assert.equal(served?.nodeVersion, undefined, "a range is not a version");
+  assert.deepEqual(served, null, "http-server is not installed by the project");
   assert.equal(await adapter.detectRecipe(memoryTree(BASE_COMMIT, scripts({ start: "gulp serve" }))), null);
   assert.equal(await adapter.detectRecipe(memoryTree(BASE_COMMIT, VAULT)), null, "vendor/ is created by a script");
+});
+
+test("recipe: start commands take the port they are given, never a fixed one", async () => {
+  const find = async (start: string, more: { scripts?: object; deps?: string[]; files?: Record<string, string> } = {}) => {
+    const tree = memoryTree(BASE_COMMIT, {
+      "client/package.json": JSON.stringify({ dependencies: { angular: "1.8.3", ...Object.fromEntries((more.deps ?? []).map((d) => [d, "1"])) }, scripts: { start, build: "gulp", ...more.scripts }, engines: { node: ">=8" } }),
+      "client/yarn.lock": "", ...more.files,
+    });
+    const recipe = await new AngularJsAdapter().detectRecipe(tree);
+    const reported = codes(await analyze(tree)).includes("serve-port-not-configurable");
+    assert.equal(reported, recipe === null, `${start}: either a recipe or the reason`);
+    if (recipe) assert.equal(recipe.serve.kind === "command" && recipe.serve.url, "http://localhost:{port}");
+    return recipe;
+  };
+  const command = async (...args: Parameters<typeof find>): Promise<string | undefined> => {
+    const serve = (await find(...args))?.serve;
+    return serve?.kind === "command" ? serve.command : undefined;
+  };
+  const recipe = await find("http-server dist -p 9001 -c-1", { deps: ["http-server"] });
+  assert.deepEqual(recipe?.serve, { kind: "command", command: "npx --no-install http-server dist -c-1 -p {port}", url: "http://localhost:{port}" });
+  assert.equal(recipe?.cwd, "client");
+  assert.equal(recipe?.build, "yarn run build");
+  assert.equal(recipe?.nodeVersion, undefined, "a range is not a version");
+  assert.equal(await command("http-server dist", { deps: ["http-server"] }), "npx --no-install http-server dist -p {port}");
+  assert.equal(await command("webpack-dev-server --port=8080 --hot", { deps: ["webpack-dev-server"] }), "npx --no-install webpack-dev-server --hot --port {port}");
+  assert.equal(await command("live-server --port=8080 app", { deps: ["live-server"] }), "npx --no-install live-server app --port={port} --no-browser");
+
+  const reads = { files: { "client/server.js": "app.listen(process.env.PORT || 3000);" } };
+  assert.equal(await command("node server.js", reads), "yarn run start");
+  assert.equal(await command("PORT=3000 node server", reads), "node server");
+  assert.equal(await command("cross-env NODE_ENV=production PORT=3000 node ./server.js", { ...reads, deps: ["cross-env"] }), "npx --no-install cross-env NODE_ENV=production node ./server.js");
+
+  assert.equal(await command("node server.js", { files: { "client/server.js": "app.listen(3000);" } }), undefined, "fixed in the server");
+  assert.equal(await command("http-server -p 9001"), undefined, "not a dependency");
+  assert.equal(await command("http-server -p 9001", { deps: ["http-server"], scripts: { prestart: "node copy.js" } }), undefined, "the pre script would be lost");
+  assert.equal(await command("gulp build && http-server -p 9001", { deps: ["http-server"] }), undefined, "several commands");
+  assert.equal(await command("gulp serve --port 9001"), undefined, "unknown server");
 });

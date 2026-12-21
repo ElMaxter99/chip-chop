@@ -6,8 +6,13 @@ const IGNORED_DIRS = new Set([
 ]);
 const SCRIPT = /\.(js|mjs|cjs|ts)$/i;
 const MARKUP = /\.html?$/i;
-/** Tests, tooling and type declarations: they are not part of the app. */
-const SKIPPED = /(\.min\.|\.d\.ts$|[.-](spec|test)\.|\.stories\.|\.(conf|config)\.[cm]?[jt]s$|^(karma|protractor|gulpfile|gruntfile|webpack)\b)/i;
+/** Tests and type declarations: they are not part of the app. */
+const SKIPPED = /(\.min\.|\.d\.ts$|[.-](spec|test)\.|\.stories\.|^(gulpfile|gruntfile)\b)/i;
+/**
+ * Configuration of known tools (`karma.conf.js`, `webpack.prod.js`). Any other `*.config.js` is read:
+ * `app.config.js` or `router.config.js` is where AngularJS apps usually register their routes.
+ */
+const TOOLING = /^\.?(karma|protractor|webpack|rollup|vite|vitest|parcel|esbuild|tsup|babel|swc|jest|playwright|cypress|wdio|nightwatch|testcafe|postcss|tailwind|svgo|eslint|prettier|stylelint|commitlint|lint-staged|release|nodemon|pm2|ecosystem|next|nuxt|metro|browser-?sync|bs)([.-](conf|config|rc|common|base|dev|development|prod|production|unit|e2e|ci|shared|local))+\.[cm]?[jt]s$/i;
 /** Libraries copied into the repository. */
 const LIBRARY = /^(angular([-.](animate|aria|bootstrap|cookies|loader|material|messages|mocks|resource|route|sanitize|scenario|touch|translate|ui-router|ui-bootstrap.*|parse-ext))?|ui-(bootstrap|router).*|jquery.*|lodash.*|underscore|moment.*|bootstrap.*|d3|restangular|ng-?dialog|ocLazyLoad)([.-]v?\d[\w.-]*)?\.js$/i;
 /** A source file larger than this is generated or a library. */
@@ -29,7 +34,7 @@ export function classify(paths: RelPath[]): FileList {
     const name = parts.pop()!;
     if (parts.some((d) => IGNORED_DIRS.has(d) || (d.startsWith(".") && d.length > 1))) continue;
     if (/^(package\.json|bower\.json|\.bowerrc|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|\.nvmrc|\.node-version)$/.test(name)) out.config.push(path);
-    else if (SKIPPED.test(name) || LIBRARY.test(name)) continue;
+    else if (SKIPPED.test(name) || TOOLING.test(name) || LIBRARY.test(name)) continue;
     else if (SCRIPT.test(name)) out.scripts.push(path);
     else if (MARKUP.test(name)) out.pages.push(path);
     else if (/\.(pug|jade)$/i.test(name)) out.pug.push(path);

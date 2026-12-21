@@ -2,6 +2,7 @@ import { parse, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import { contentHash } from "../../contracts/index.js";
 import type { ExprCall, HtmlEvent, HtmlFacts, HtmlScope, HtmlUse, Loc, LocatorFact, Sym } from "./facts.js";
 import { children, keyName, literalString, parseExpression, unwrap, type Node } from "./parse.js";
+import { literal, redacted } from "./symbols.js";
 
 type Element = DefaultTreeAdapterTypes.Element;
 type ChildNode = DefaultTreeAdapterTypes.ChildNode;
@@ -88,12 +89,12 @@ export function extractHtml(text: string, fixedLoc?: Loc): HtmlFacts {
       const name = raw.has("ui-sref") ? "ui-sref" : "ui-state";
       const value = get(name)!;
       const state = name === "ui-sref" ? stateReference(value) : ({ k: "var", name: "state" } satisfies Sym);
-      facts.events.push({ event: "navigate", attr: name, handler: value, calls: [], sets: [], nav: { router: "state", target: state }, locator: withSelector(locator, tag, raw.get(name)!.name, value), conditions, scope, loc: loc(name) });
+      facts.events.push({ event: "navigate", attr: name, handler: redacted(value), calls: [], sets: [], nav: { router: "state", target: state }, locator: withSelector(locator, tag, raw.get(name)!.name, value), conditions, scope, loc: loc(name) });
     } else if (tag === "a" || tag === "area") {
       const name = raw.has("ng-href") ? "ng-href" : "href";
       const href = get(name)?.trim();
       if (href && !/^(#|javascript:|mailto:|tel:|[a-z][a-z0-9+.-]*:\/\/|\/\/)/i.test(href.replace(/^#(?=!?\/)/, "")) ) {
-        facts.events.push({ event: "navigate", attr: name, handler: href, calls: [], sets: [], nav: { router: "url", target: interpolated(href) }, locator: withSelector(locator, tag, raw.get(name)!.name, href), conditions, scope, loc: loc(name) });
+        facts.events.push({ event: "navigate", attr: name, handler: redacted(href), calls: [], sets: [], nav: { router: "url", target: interpolated(href) }, locator: withSelector(locator, tag, raw.get(name)!.name, href), conditions, scope, loc: loc(name) });
       }
     }
 
@@ -151,8 +152,8 @@ function collectNames(node: Node, out: Set<string>): void {
 // ---------- expressions ----------
 
 function readHandler(source: string): Pick<HtmlEvent, "handler" | "calls" | "sets" | "invalid"> {
-  const handler = source.trim();
-  const program = parseExpression(handler);
+  const handler = redacted(source.trim());
+  const program = parseExpression(source.trim());
   if (!program) return { handler, calls: [], sets: [], invalid: true };
   const calls: ExprCall[] = [];
   const sets = new Set<string>();
@@ -191,8 +192,8 @@ function memberPath(node: Node | undefined): string[] | undefined {
 
 export function expressionValue(node: Node): Sym {
   const n = unwrap(node)!;
-  const literal = literalString(n);
-  if (literal !== undefined) return { k: "str", v: literal };
+  const value = literalString(n);
+  if (value !== undefined) return literal(value);
   if (n.type === "BinaryExpression" && n.operator === "+") return { k: "cat", parts: [expressionValue(n.left as Node), expressionValue(n.right as Node)] };
   // The left side of `a | filter`.
   if (n.type === "BinaryExpression" && n.operator === "|") return expressionValue(n.left as Node);
@@ -222,11 +223,11 @@ export function interpolated(source: string): Sym {
     const open = rest.indexOf("{{");
     const close = open === -1 ? -1 : rest.indexOf("}}", open);
     if (close === -1) break;
-    if (open > 0) parts.push({ k: "str", v: rest.slice(0, open) });
+    if (open > 0) parts.push(literal(rest.slice(0, open)));
     parts.push(firstExpression(rest.slice(open + 2, close).trim()) ?? { k: "var", name: "value" });
     rest = rest.slice(close + 2);
   }
-  if (rest || !parts.length) parts.push({ k: "str", v: rest });
+  if (rest || !parts.length) parts.push(literal(rest));
   return parts.length === 1 ? parts[0]! : { k: "cat", parts };
 }
 
@@ -284,7 +285,7 @@ function locatorOf(el: Element, get: (n: string) => string | undefined): Locator
 
 /** AngularJS keeps its attributes in the DOM, so the handler itself is always a valid selector. */
 function withSelector(locator: LocatorFact, tag: string, attr: string, value: string): LocatorFact {
-  if (value.includes("{{")) return Object.keys(locator).length ? locator : { selector: `${tag}[${attr.replace(/:/g, "\\:")}]` };
+  if (value.includes("{{") || redacted(value) !== value) return Object.keys(locator).length ? locator : { selector: `${tag}[${attr.replace(/:/g, "\\:")}]` };
   const escaped = value.replace(/["\\]/g, "\\$&").replace(/\r?\n/g, "\\a ");
   return { ...locator, selector: `${tag}[${attr.replace(/:/g, "\\:")}="${escaped}"]` };
 }
@@ -297,7 +298,7 @@ function addUse(uses: HtmlUse[], el: Element, raw: Map<string, { name: string; v
     names.add(camelCase(name));
     if (!attr.value || attr.value.includes("{{") || name === "style" || name === "class" || /^on[a-z]/.test(name)) continue;
     const { calls, sets } = readHandler(attr.value);
-    if (calls.length || sets.length) attrs[camelCase(name)] = { source: attr.value.trim(), calls, sets };
+    if (calls.length || sets.length) attrs[camelCase(name)] = { source: redacted(attr.value.trim()), calls, sets };
   }
   uses.push({ tag: camelCase(el.tagName), names: [...names].sort(), attrs, scope, loc });
 }

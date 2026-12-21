@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { STORAGE_LAYOUT_VERSION, V2_GITIGNORE_LINES, assertContract, storageLayout, type AnalyzeInput, type AnalyzeOutput, type CommitSha, type ContentHash, type RelPath } from "../../contracts/index.js";
+import { STORAGE_LAYOUT_VERSION, V2_GITIGNORE_LINES, assertContract, contentHash, storageLayout, type AnalyzeInput, type AnalyzeOutput, type CommitSha, type ContentHash, type RelPath } from "../../contracts/index.js";
 import { ANGULARJS_ADAPTER_ID, ANGULARJS_ADAPTER_VERSION, type FactStore } from "./angularjs-adapter.js";
 import type { FileFacts } from "./facts.js";
 
@@ -10,11 +10,19 @@ interface StoredAnalysis {
   output: AnalyzeOutput;
   /** Facts of the files of this commit, so that the next one only parses what changed. */
   facts: Record<RelPath, FileFacts>;
+  /** contentHash of the rest: facts have no schema, so a file that was cut or edited is discarded whole. */
+  checksum: ContentHash;
 }
+
+const checksumOf = ({ output, facts }: Pick<StoredAnalysis, "output" | "facts">): ContentHash => contentHash(JSON.stringify({ output, facts }));
 
 const pathOf = (projectDir: string, commit: CommitSha): string => storageLayout(projectDir).cache.inventory(commit, ANGULARJS_ADAPTER_ID, ANGULARJS_ADAPTER_VERSION);
 
-/** Writes the analysis of a commit. The file appears complete or not at all. */
+/**
+ * Writes the analysis of a commit. The file appears complete or not at all, and only its owner can
+ * read it: it holds text of the code (see `literal` in symbols.ts). On Windows the mode has no
+ * effect and the permissions of the folder apply.
+ */
 export async function saveAnalysis(projectDir: string, output: AnalyzeOutput, store: FactStore): Promise<void> {
   const facts: StoredAnalysis["facts"] = {};
   for (const [path, hash] of Object.entries(output.fileHashes)) {
@@ -26,7 +34,7 @@ export async function saveAnalysis(projectDir: string, output: AnalyzeOutput, st
   await prepareStorage(projectDir);
   await mkdir(dirname(path), { recursive: true });
   try {
-    await writeFile(staging, JSON.stringify({ output, facts } satisfies StoredAnalysis));
+    await writeFile(staging, JSON.stringify({ output, facts, checksum: checksumOf({ output, facts }) } satisfies StoredAnalysis), { mode: 0o600, flag: "wx" });
     await rename(staging, path);
   } catch (error) {
     await rm(staging, { force: true });
@@ -65,6 +73,7 @@ export async function loadAnalysis(projectDir: string, commit: CommitSha, store?
   let data: StoredAnalysis;
   try {
     data = JSON.parse(await readFile(pathOf(projectDir, commit), "utf8")) as StoredAnalysis;
+    if (data.checksum !== checksumOf(data)) return undefined;
     assertContract("inventory", data.output.inventory);
     for (const u of data.output.unknowns) assertContract("unknown", u);
     if (data.output.inventory.commit !== commit || data.output.inventory.adapter.version !== ANGULARJS_ADAPTER_VERSION) return undefined;
@@ -72,7 +81,7 @@ export async function loadAnalysis(projectDir: string, commit: CommitSha, store?
     return undefined;
   }
   const { output, facts } = data;
-  for (const [path, fact] of Object.entries(facts ?? {})) {
+  for (const [path, fact] of Object.entries(facts)) {
     const hash: ContentHash | undefined = output.fileHashes[path];
     if (hash) store?.set(path, hash, fact);
   }

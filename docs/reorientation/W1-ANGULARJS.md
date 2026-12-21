@@ -33,6 +33,26 @@ Los tres son JavaScript puro. Babel sustituye al `acorn` que proponía WORKSTREA
 - Una petición hecha fuera de un servicio registrado se agrupa en un servicio `<componente>:$http`.
 - `destructive` es verdadero si la acción alcanza una petición que cambia datos (salvo sesión o búsqueda) o, con destino desconocido, si su nombre indica borrado.
 - La receta de arranque se devuelve solo si no hay duda. Si no, es `null` y decide la persona.
+- Se leen todos los `*.config.js` salvo los de herramientas conocidas (`karma.conf.js`, `webpack.prod.js`…). Las carpetas `build`, `dist`, `docs`, `vendor` y las de pruebas no se leen.
+
+## Receta con servidor propio
+
+El puerto lo elige el runtime (W2), así que `serve.url` es siempre `http://localhost:{port}`. El servidor lo recibe de una de estas formas:
+
+- **Servidores conocidos** (`http-server`, `live-server`, `webpack-dev-server`, `webpack serve`, `vite`): el comando es el del script con `{port}` en lugar de su puerto, ejecutado con `npx --no-install`.
+- **`node servidor.js`**: por la variable `PORT`, si el archivo la lee.
+
+Con cualquier otro script (varios comandos, `gulp serve`, puerto fijo en el código, `prestart`…) la receta es `null` y `analyze` emite `serve-port-not-configurable` con el motivo.
+
+`w2-integration.test.ts` arranca dos commits a la vez con `GitRuntimeProvider`. Se omite mientras `src/runtime` no esté en la rama.
+
+## Caché y privacidad
+
+La caché guarda textos del código de la app en `.chipchop/cache`, así que debe tratarse como el propio código:
+
+- El archivo se crea con modo `0600`. En Windows ese modo no tiene efecto y se aplican los permisos de la carpeta.
+- Antes de guardar se quitan los valores con nombre de credencial, las credenciales de las URL, los textos con forma de clave o token y los párrafos largos. **Es un filtro por nombre y por forma: no garantiza que no quede ningún secreto.** El `.gitignore` tampoco es una protección.
+- El archivo lleva una suma de comprobación. Si no coincide, se descarta entero y se vuelve a analizar.
 
 ## Lo que no cubre
 

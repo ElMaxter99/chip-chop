@@ -4,6 +4,25 @@ const MAX_OPTIONS = 12;
 
 export const text = (v: string): Sym => ({ k: "str", v });
 export const runtime = (name: string): Sym => ({ k: "var", name });
+
+/** Private keys, JWT and the prefixes of well-known services. */
+const KNOWN_SECRET = /-----BEGIN |\beyJ[\w-]{8,}\.[\w-]+|\b(AKIA|AIza|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|[sprw]k_(live|test)_)[\w-]{8,}/;
+/** Long hexadecimal, or a long mix of cases with digits in three places: names of code do not look like that. */
+const RANDOM = /^([0-9a-f]{32,}|(?=.*[a-z])(?=.*[A-Z])(?=(.*?\d\D+){2}.*\d)[\w+=-]{24,})$/;
+const SECRET_QUERY = /([?&][\w-]*(?:secret|passw(?:or)?d|token|api_?-?key|credential|signature)=)[^&#'"\s]*/gi;
+
+/** The same text without credentials in its URLs or path segments. */
+export const redacted = (value: string): string => value.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/i, "$1").replace(SECRET_QUERY, "$1").split("/").map((s) => (RANDOM.test(s) ? ":redacted" : s)).join("/");
+
+/**
+ * Text of the code as it is kept in the facts, which end up on disk. Only what can be part of a URL,
+ * a template or a name is needed: prose and anything that looks like a credential become a runtime
+ * value. It is a filter by shape, not a guarantee: a secret that looks like a word gets through.
+ */
+export function literal(value: string): Sym {
+  if (KNOWN_SECRET.test(value) || RANDOM.test(value) || (value.length > 40 && /\s/.test(value) && !/[/<]/.test(value))) return runtime("redacted");
+  return text(redacted(value));
+}
 /** A property looked up in an object that does not have it. */
 export const MISSING = "undefined";
 

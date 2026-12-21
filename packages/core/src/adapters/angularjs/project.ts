@@ -1,8 +1,9 @@
 import {
-  evidenceId, type AdapterDetection, type BuildRecipe, type Confidence, type Evidence, type PackageManager, type RelPath, type SourceTree,
+  evidenceId, type AdapterDetection, type BuildRecipe, type Confidence, type Diagnostic, type Evidence, type PackageManager, type RelPath, type SourceTree,
 } from "../../contracts/index.js";
 import type { HtmlFacts } from "./facts.js";
 import { extractHtml } from "./html.js";
+import { serveCommand } from "./serve-command.js";
 import { classify, Reader, type FileList } from "./sources.js";
 
 const ANGULARJS_PACKAGES = ["angular", "angularjs", "angular-route", "angular-ui-router", "@uirouter/angularjs"];
@@ -115,15 +116,19 @@ const LOCKFILES: [string, PackageManager, string][] = [
 
 /**
  * How to run the app, only when the repository leaves no doubt: a page whose scripts are all in the
- * repository (served as files), or a start script that states its port. Otherwise null: a person decides.
+ * repository (served as files), or a start script that can be given a port. Otherwise null: a person decides.
  */
 export async function detectAngularJsRecipe(tree: SourceTree): Promise<BuildRecipe | null> {
   const reader = new Reader(tree);
   const paths = await tree.list();
-  const all = new Set(paths);
   const files = classify(paths);
-  const manifests = await readManifests(reader, files);
-  const pages = await readPages(reader, files);
+  return (await findRecipe(reader, paths, await readManifests(reader, files), await readPages(reader, files))).recipe ?? null;
+}
+
+/** The recipe or, when a start script had to be ruled out, the diagnostic that says why. */
+export async function findRecipe(reader: Reader, paths: RelPath[], manifests: Manifest[], pages: Map<RelPath, HtmlFacts>): Promise<{ recipe?: BuildRecipe; diagnostic?: Diagnostic }> {
+  const { tree } = reader;
+  const all = new Set(paths);
   const folder = (path: string): string => path.split("/").slice(0, -1).join("/");
   const join = (dir: string, name: string): string => (dir ? `${dir}/${name}` : name);
 
@@ -178,24 +183,28 @@ export async function detectAngularJsRecipe(tree: SourceTree): Promise<BuildReci
   if (candidates.length === 1 && !manifest?.scripts["build"]) {
     const { page, dir } = candidates[0]!;
     return {
-      ...common,
-      serve: { kind: "static", dir: dir || ".", entry: dir ? page.slice(dir.length + 1) : page, historyFallback: false },
-      evidence: [...new Set([...manifestEvidence, configEvidence(tree, page, "scripts").id])].sort(),
+      recipe: {
+        ...common,
+        serve: { kind: "static", dir: dir || ".", entry: dir ? page.slice(dir.length + 1) : page, historyFallback: false },
+        evidence: [...new Set([...manifestEvidence, configEvidence(tree, page, "scripts").id])].sort(),
+      },
     };
   }
 
-  // 2. A script that says where it listens.
-  for (const name of ["start", "serve", "dev"]) {
-    const script = manifest?.scripts[name];
-    if (!script) continue;
-    const port = /(?:--port[= ]|\s-p\s+|\bPORT=)(\d{2,5})\b/.exec(script)?.[1] ?? (/(^|[\s/])(http-server|live-server)\b/.test(script) ? "8080" : undefined);
-    if (!port) continue;
+  // 2. A script that listens where it is told.
+  const serve = manifest ? await serveCommand(manifest, packageManager, (path) => (all.has(path) ? reader.read(path) : Promise.resolve(undefined))) : undefined;
+  if (serve && "command" in serve) {
     return {
-      ...common,
-      ...(manifest!.scripts["build"] ? { build: `${packageManager} run build` } : {}),
-      serve: { kind: "command", command: `${packageManager} run ${name}`, url: `http://localhost:${port}` },
-      evidence: manifestEvidence,
+      recipe: {
+        ...common,
+        ...(manifest!.scripts["build"] ? { build: `${packageManager} run build` } : {}),
+        serve: { kind: "command", command: serve.command, url: "http://localhost:{port}" },
+        evidence: manifestEvidence,
+      },
     };
   }
-  return null;
+  if (!manifest || !serve || "command" in serve) return {};
+  return {
+    diagnostic: { level: "info", code: "serve-port-not-configurable", message: `The script ${serve.script} cannot be started on a free port (${serve.reason}): the start command has to be written by a person`, file: manifest.path },
+  };
 }
