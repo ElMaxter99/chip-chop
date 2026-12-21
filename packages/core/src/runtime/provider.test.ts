@@ -400,9 +400,34 @@ test("the list of static files is exactly what the server answers", async () => 
   assert.ok(!files.some((path) => /secret|private/.test(path)));
   for (const path of files) assert.equal((await fetch(baseUrl + path)).status, 200, path);
 
-  const server = await start(await request(app, serverRecipe()));
-  await server.whenReady();
-  assert.equal(await server.staticFiles(), undefined);
+});
+
+test("a project server only gets the explicit files that are confirmed; anything else stays blocked", async () => {
+  const app = makeApp({
+    "web/views/home page.html": "<p>home</p>", "web/views/edited.html": "<p>file</p>", "web/api/report.html": "<p>file</p>", "other/private.html": "x",
+    "web.mjs": `import { createServer } from "node:http"; import { appendFileSync, readFileSync } from "node:fs";
+      createServer((req, res) => {
+        appendFileSync("hits.txt", req.url + "\\n");
+        if (req.url === "/") return res.end("ok");
+        if (req.url === "/hits") return res.end(readFileSync("hits.txt"));
+        if (req.url.startsWith("/api/")) return res.end("answer of a backend");
+        if (req.url === "/views/edited.html") return res.end("changed by the server");
+        try { res.end(readFileSync("web" + decodeURIComponent(req.url))); } catch { res.writeHead(404).end(); }
+      }).listen(process.env.PORT, "127.0.0.1");`,
+  });
+  const recipe = serverRecipe({ serve: { kind: "command", command: "node web.mjs", url: "http://localhost:{port}" } });
+  const lines: string[] = [];
+  const session = await start(await request(app, recipe, { log: (line) => lines.push(line) }));
+  const { baseUrl } = await session.whenReady();
+  assert.equal(await session.staticFiles(), undefined);
+  assert.deepEqual(await session.staticFiles([]), []);
+  assert.deepEqual(await session.staticFiles([
+    "/views/home%20page.html", "/views/edited.html", "/api/report.html", "/api/users.html", "/private.html", "/missing.html",
+    "/views/*.html", "/**.html", "views/home%20page.html", "//production.invalid/views/home%20page.html", "/views/home%20page.html?x=1", "/%zz",
+  ]), ["/views/home%20page.html"]);
+  assert.ok(lines.some((line) => /11 de 12 recursos/.test(line)));
+  const hits = await (await fetch(baseUrl + "/hits")).text();
+  assert.doesNotMatch(hits, /users|missing|\*/, "a path without a file is never requested");
 });
 
 // ---------- Isolation ----------

@@ -17,6 +17,7 @@ import { addWorktree, git, isFullSha, openRepository, prepareCacheDir, removeDir
 import { gitSourceTree } from "./git-tree.js";
 import { createRedactor } from "./redact.js";
 import { exposePort, openSandbox, type Sandbox } from "./sandbox.js";
+import { confirmStaticFiles } from "./static-resources.js";
 
 /**
  * Permission to run one recipe although this system cannot isolate it: its commands may use the
@@ -160,14 +161,21 @@ export class GitRuntimeSession implements RuntimeSession {
   isolation(): RuntimeIsolation { return this.isolationLevel; }
 
   /**
-   * Exact URL paths that ChipChop's static server answers, for the browser network policy (W3).
-   * Undefined if the project runs its own server: what that one answers cannot be listed.
+   * Exact URL paths of static files this session answers, for the browser network policy (W3).
+   *  - `serve.kind: "static"`: the whole list; `candidates` is not needed.
+   *  - `serve.kind: "command"`: the project's server cannot be listed. Pass explicit `candidates`
+   *    (templates of W1's inventory, paths a person configured) and get back only those confirmed as
+   *    files of this revision. Without candidates: undefined, and nothing should be allowed.
    */
-  async staticFiles(): Promise<string[] | undefined> {
+  async staticFiles(candidates?: readonly string[]): Promise<string[] | undefined> {
     const { serve } = this.request.recipe;
-    if (this.lifecycle !== "ready") throw new Error("La sesión no está lista.");
-    if (!this.served || serve.kind !== "static") return undefined;
-    return [...await (this.served.files ??= listStaticFiles(this.served.root, serve.dir, serve.entry))];
+    if (this.lifecycle !== "ready" || !this.served || !this.baseUrl) throw new Error("La sesión no está lista.");
+    if (serve.kind === "static") return [...await (this.served.files ??= listStaticFiles(this.served.root, serve.dir, serve.entry))];
+    if (!candidates) return undefined;
+    const confirmed = await confirmStaticFiles(this.served.root, this.baseUrl, candidates, this.signal);
+    const unknown = candidates.length - confirmed.length;
+    if (unknown > 0) this.log(`${unknown} de ${candidates.length} recursos no se han podido confirmar como archivos de esta revisión y siguen bloqueados.`);
+    return confirmed;
   }
 
   async whenReady(): Promise<RuntimeSessionInfo> {
@@ -435,6 +443,7 @@ export class GitRuntimeSession implements RuntimeSession {
   private async boot(root: string): Promise<void> {
     this.lifecycle = "booting";
     const { serve } = this.request.recipe;
+    this.served = { root };
     await this.phase("boot", async () => {
       const port = await freePort();
       if (serve.kind === "static") {
@@ -443,7 +452,6 @@ export class GitRuntimeSession implements RuntimeSession {
         this.baseUrl = `http://127.0.0.1:${port}`;
         const response = await fetch(this.baseUrl + "/", { method: "HEAD", redirect: "manual", signal: this.signal });
         if (response.status !== 200) throw new Failure("boot-failed", `No se encontró la página de entrada «${entry}» en «${serve.dir}».`, "Corrige serve.dir y serve.entry: deben apuntar a la salida del build de esta rama.");
-        this.served = { root };
         return;
       }
       const command = serve.command.replaceAll("{port}", String(port));

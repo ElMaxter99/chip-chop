@@ -20,7 +20,7 @@ await session.dispose();
 - Todas las rutas (`recipe.cwd`, `serve.dir`, las de `SourceTree`) son relativas a la **raíz del repositorio**, como define `RelPath`, también si `projectDir` es una subcarpeta. `serve.entry` es relativa a `serve.dir`.
 - `serve.url` tiene que ser `http://localhost:{port}` o `http://127.0.0.1:{port}`, con o sin ruta. El puerto lo elige ChipChop.
 - `buildFingerprint` es provisional hasta que termina `resolve-ref`: antes no se conocen el lockfile ni las versiones de las herramientas.
-- `session.staticFiles()` da las rutas URL exactas que responde el servidor estático, para la política de red de W3. Devuelve `undefined` si el proyecto usa su propio servidor.
+- `session.staticFiles()` da los archivos que W3 puede dejar pasar por XHR. Ver [Archivos autorizables](#archivos-autorizables).
 - Abortar `request.signal` equivale a `cancel()`, también cuando la app ya está lista.
 
 ## Qué hace en cada fase
@@ -38,6 +38,24 @@ Si hay un build guardado del mismo commit, receta, lockfile y versiones, `instal
 La app está lista cuando `serve.url` + `serve.readyPath` responde 2xx. Las redirecciones se siguen solo dentro de la propia app; una que lleve a otro origen o puerto no se sigue y no cuenta. Un 4xx tiene 10 segundos para cambiar y un 5xx hasta el límite de arranque, porque algunos servidores de desarrollo responden así mientras compilan. Después el arranque falla con `boot-failed` e indica qué respondió. Si la portada exige iniciar sesión con un 401, `readyPath` debe apuntar a una página pública.
 
 No hay reintentos automáticos: el legacy cambia `npm ci` por `npm install` si falla, y aquí eso sería un comando sin permiso. Se propone en `failure.hint`.
+
+## Archivos autorizables
+
+AngularJS pide sus plantillas (`templateUrl`) por XHR y W3 bloquea todo XHR que no tenga una ruta exacta autorizada. De dónde sale esa lista depende de quién sirve la app:
+
+| `serve.kind` | Lista |
+|---|---|
+| `static` | `await session.staticFiles()`: todo lo que responde el servidor de ChipChop |
+| `command` | `await session.staticFiles(candidatas)`: solo las candidatas que se confirman |
+
+Las candidatas son rutas URL exactas que aporta quien compone el flujo: las plantillas del inventario de W1 o una lista que configure la persona. No se admiten comodines. Una candidata se confirma si existe un archivo con esa ruta en la revisión **y** el servidor devuelve exactamente su contenido. Si no hay archivo, ni siquiera se pide, porque podría ser una API.
+
+```ts
+const staticFiles = await session.staticFiles(templatePaths);
+const policy = demoNetworkPolicy({ staticFiles, passthrough: config.passthrough });
+```
+
+Sin candidatas devuelve `undefined`, y lo no confirmado sigue bloqueado. Hay casos legítimos que no se confirman: plantillas que el servidor transforma o genera en memoria, y las de `node_modules` o `bower_components`. Para esos queda `passthrough`, que autoriza una persona.
 
 ## Aislamiento
 

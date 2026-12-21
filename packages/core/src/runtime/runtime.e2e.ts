@@ -3,8 +3,12 @@ import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium, type Browser, type Page } from "playwright";
 import { CONTRACTS_VERSION, recipeHash, type BuildRecipe } from "../contracts/index.js";
+import { loadCatalog } from "../catalog.js";
+import { openDemo } from "../demo/index.js";
+import { demoNetworkPolicy, fixturesFromLegacy } from "../mocks/index.js";
 import { angularJsDemoModules, angularJsInstalled, makeAngularJsRepo } from "../demoRepo.js";
 import { GitRuntimeProvider, recipeCommands, resolveRevision, type GitRuntimeSession } from "./index.js";
 
@@ -117,4 +121,32 @@ test("the second start reuses the build and the app still works", { skip, timeou
   assert.equal(session.info().reusedBuild, true);
   assert.equal(session.info().phases.find((phase) => phase.phase === "install")?.outcome, "skipped");
   await loginAndDelete((await open(session)).page);
+});
+
+test("W2 + W3: templateUrl from the project's own server works with an explicit list and is blocked without it", { skip, timeout: 300_000 }, async () => {
+  const session = await run("feature", command);
+  const { fixtures } = fixturesFromLegacy(loadCatalog(app), { assetsDir: app, mocks: ["passwords/list-with-data", "home/summary"] });
+  const views = ["/views/home.html", "/views/login.html", "/views/passwords.html"];
+  const blocked = async (staticFiles: string[] | undefined): Promise<string[]> => {
+    const demo = await openDemo({ runtime: session.info(), fixtures, policy: demoNetworkPolicy({ staticFiles }), startPath: "/#!/passwords" });
+    try {
+      if (staticFiles?.length) {
+        await demo.page.getByRole("row", { name: /Email/ }).getByRole("button", { name: "Share" }).waitFor();
+        await demo.page.goto(session.info().baseUrl + "/#!/home");
+        await demo.page.getByText("Total: 3").waitFor();
+      } else {
+        for (let i = 0; i < 200 && !demo.mocks.events().some((event) => event.decision === "blocked"); i++) await delay(25);
+        assert.equal(await demo.page.getByRole("row").count(), 0);
+      }
+      return demo.mocks.events().filter((event) => event.decision === "blocked").map((event) => new URL(event.url).pathname);
+    } finally {
+      await demo.close();
+    }
+  };
+  assert.equal(await session.staticFiles(), undefined);
+  assert.ok((await blocked(undefined)).includes("/views/passwords.html"));
+
+  const confirmed = await session.staticFiles([...views, "/views/missing.html", "/api/summary"]);
+  assert.deepEqual(confirmed, views);
+  assert.deepEqual((await blocked(confirmed)).filter((path) => path.startsWith("/views/")), []);
 });
