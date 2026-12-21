@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:chip-chop:contract:v1:unknown",
+  "title": "Unknown",
+  "description": "Something the deterministic pipeline could not resolve. Deduplicated by id. TypeScript: contracts/unknowns.ts.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "id",
+    "category",
+    "summary",
+    "producer",
+    "fragments",
+    "evidence",
+    "blocks",
+    "severity",
+    "status",
+    "contextHash",
+    "attempts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/schemaVersion"
+    },
+    "id": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/unknownId"
+    },
+    "category": {
+      "enum": [
+        "dynamic-route",
+        "dynamic-endpoint",
+        "missing-fixture",
+        "response-shape",
+        "unresolved-template",
+        "auth-flow",
+        "build-recipe",
+        "locator",
+        "unsupported-pattern",
+        "other"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "producer": {
+      "type": "string",
+      "pattern": "^w[0-9]:[a-z0-9.-]+$"
+    },
+    "fragments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "file",
+          "hash"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "$ref": "urn:chip-chop:contract:v1:common#/$defs/relPath"
+          },
+          "range": {
+            "$ref": "urn:chip-chop:contract:v1:common#/$defs/sourceRange"
+          },
+          "hash": {
+            "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+          }
+        }
+      }
+    },
+    "evidence": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidenceIds"
+    },
+    "blocks": {
+      "type": "object",
+      "required": [],
+      "additionalProperties": false,
+      "properties": {
+        "states": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:chip-chop:contract:v1:common#/$defs/stateId"
+          }
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:chip-chop:contract:v1:common#/$defs/routeId"
+          }
+        },
+        "handlers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "severity": {
+      "enum": [
+        "blocker",
+        "degraded",
+        "info"
+      ]
+    },
+    "status": {
+      "enum": [
+        "open",
+        "resolved-manual",
+        "resolved-ai",
+        "dismissed",
+        "unsupported"
+      ]
+    },
+    "contextHash": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+    },
+    "attempts": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:chip-chop:contract:v1:unknown#/$defs/attempt"
+      }
+    }
+  },
+  "$defs": {
+    "attempt": {
+      "type": "object",
+      "required": [
+        "at",
+        "resolver",
+        "outcome",
+        "contextHash"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/isoTime"
+        },
+        "resolver": {
+          "enum": [
+            "manual",
+            "ai"
+          ]
+        },
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "accepted",
+            "rejected-invalid",
+            "rejected-user",
+            "failed",
+            "budget-exceeded",
+            "cancelled"
+          ]
+        },
+        "contextHash": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+        },
+        "usage": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/usageReport"
+        }
+      }
+    }
+  }
+}

@@ -1,5 +1,10 @@
 # Architecture
 
+> **Reorientation in progress.** This page describes the current (legacy) pipeline. The target
+> architecture, its contracts and the work split are in
+> [ADR 0001](adr/0001-reorientation-contracts.md) and [reorientation/WORKSTREAMS.md](reorientation/WORKSTREAMS.md).
+> The new flow is opt-in (`engine: v2`) until it passes the MVP gates.
+
 ## Principle: deterministic engine, AI-authored inputs
 
 The engine contains no AI. It executes and compares. Understanding the app is

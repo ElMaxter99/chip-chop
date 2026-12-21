@@ -24,7 +24,8 @@
     "desktop:pack": "npm run build && node desktop/prepare-core.mjs && npm install --prefix desktop --no-audit --no-fund && npx electron-builder --projectDir desktop --dir --publish never",
     "desktop:dist": "npm run build && node desktop/prepare-core.mjs && npm install --prefix desktop --no-audit --no-fund && npx electron-builder --projectDir desktop --publish never",
     "docs:check": "node scripts/check-docs.mjs",
-    "docs:screenshots": "node scripts/docs-screenshots.mjs"
+    "docs:screenshots": "node scripts/docs-screenshots.mjs",
+    "baseline:legacy": "node scripts/reorientation-baseline.mjs"
   },
   "devDependencies": {
     "ajv": "^8.17.1",

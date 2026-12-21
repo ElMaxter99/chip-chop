@@ -1,0 +1,667 @@
+[
+  {
+    "schemaVersion": "1.0.0",
+    "runId": "baseline-examples/angularjs-demo/base",
+    "engine": "legacy",
+    "command": "scan (static only)",
+    "commits": [],
+    "startedAt": "2026-12-21T16:52:51.367Z",
+    "finishedAt": "2026-12-21T16:52:51.373Z",
+    "outcome": "ok",
+    "phases": [
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.367Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 3,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.371Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.371Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 1,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.372Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.372Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      }
+    ],
+    "ai": {
+      "invocations": {
+        "status": "not-measured"
+      },
+      "usage": {
+        "calls": {
+          "status": "not-measured"
+        },
+        "inputTokens": {
+          "status": "not-measured"
+        },
+        "outputTokens": {
+          "status": "not-measured"
+        },
+        "costUsd": {
+          "status": "not-measured"
+        },
+        "aiCredits": {
+          "status": "not-measured"
+        },
+        "durationMs": {
+          "status": "not-measured"
+        }
+      }
+    },
+    "coverage": {
+      "routes": {
+        "total": 3,
+        "discovered": 3,
+        "verified": 0,
+        "blocked": 0,
+        "unreachable": 0,
+        "unsupported": 0
+      },
+      "states": {
+        "total": 0,
+        "discovered": 0,
+        "verified": 0,
+        "blocked": 0,
+        "unreachable": 0,
+        "unsupported": 0
+      },
+      "transitions": {
+        "total": 0,
+        "replayed": 0,
+        "failed": 0,
+        "blocked": 0,
+        "staticOnly": 0
+      },
+      "requests": {
+        "mocked": 0,
+        "blocked": 0,
+        "passthrough": 0
+      }
+    },
+    "environment": {
+      "os": "linux",
+      "node": "22.23.5",
+      "chipchop": "0.4.19"
+    },
+    "notes": [
+      "project: examples/angularjs-demo/base",
+      "analyze repeated 5 times (first run includes cold file cache)",
+      "static scan found 3 routes, 0 modals, 3 endpoints (0 unresolved), 0 unresolved items",
+      "AI stages (discover/flows/mocks/repair), build, boot and capture were not measured by this script"
+    ]
+  },
+  {
+    "schemaVersion": "1.0.0",
+    "runId": "baseline-examples/angularjs-demo/feature",
+    "engine": "legacy",
+    "command": "scan (static only)",
+    "commits": [],
+    "startedAt": "2026-12-21T16:52:51.486Z",
+    "finishedAt": "2026-12-21T16:52:51.488Z",
+    "outcome": "ok",
+    "phases": [
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.486Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 1,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.487Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.487Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.487Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.488Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      }
+    ],
+    "ai": {
+      "invocations": {
+        "status": "not-measured"
+      },
+      "usage": {
+        "calls": {
+          "status": "not-measured"
+        },
+        "inputTokens": {
+          "status": "not-measured"
+        },
+        "outputTokens": {
+          "status": "not-measured"
+        },
+        "costUsd": {
+          "status": "not-measured"
+        },
+        "aiCredits": {
+          "status": "not-measured"
+        },
+        "durationMs": {
+          "status": "not-measured"
+        }
+      }
+    },
+    "coverage": {
+      "routes": {
+        "total": 3,
+        "discovered": 3,
+        "verified": 0,
+        "blocked": 0,
+        "unreachable": 0,
+        "unsupported": 0
+      },
+      "states": {
+        "total": 0,
+        "discovered": 0,
+        "verified": 0,
+        "blocked": 0,
+        "unreachable": 0,
+        "unsupported": 0
+      },
+      "transitions": {
+        "total": 0,
+        "replayed": 0,
+        "failed": 0,
+        "blocked": 0,
+        "staticOnly": 0
+      },
+      "requests": {
+        "mocked": 0,
+        "blocked": 0,
+        "passthrough": 0
+      }
+    },
+    "environment": {
+      "os": "linux",
+      "node": "22.23.5",
+      "chipchop": "0.4.19"
+    },
+    "notes": [
+      "project: examples/angularjs-demo/feature",
+      "analyze repeated 5 times (first run includes cold file cache)",
+      "static scan found 3 routes, 0 modals, 5 endpoints (0 unresolved), 0 unresolved items",
+      "AI stages (discover/flows/mocks/repair), build, boot and capture were not measured by this script"
+    ]
+  },
+  {
+    "schemaVersion": "1.0.0",
+    "runId": "baseline-examples/angular-demo",
+    "engine": "legacy",
+    "command": "scan (static only)",
+    "commits": [],
+    "startedAt": "2026-12-21T16:52:51.488Z",
+    "finishedAt": "2026-12-21T16:52:51.489Z",
+    "outcome": "ok",
+    "phases": [
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.488Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.489Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.489Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.489Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.489Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      }
+    ],
+    "ai": {
+      "invocations": {
+        "status": "not-measured"
+      },
+      "usage": {
+        "calls": {
+          "status": "not-measured"
+        },
+        "inputTokens": {
+          "status": "not-measured"
+        },
+        "outputTokens": {
+          "status": "not-measured"
+        },
+        "costUsd": {
+          "status": "not-measured"
+        },
+        "aiCredits": {
+          "status": "not-measured"
+        },
+        "durationMs": {
+          "status": "not-measured"
+        }
+      }
+    },
+    "coverage": {
+      "routes": {
+        "total": 0,
+        "discovered": 0,
+        "verified": 0,
+        "blocked": 0,
+        "unreachable": 0,
+        "unsupported": 0
+      },
+      "states": {
+        "total": 0,
+        "discovered": 0,
+        "verified": 0,
+        "blocked": 0,
+        "unreachable": 0,
+        "unsupported": 0
+      },
+      "transitions": {
+        "total": 0,
+        "replayed": 0,
+        "failed": 0,
+        "blocked": 0,
+        "staticOnly": 0
+      },
+      "requests": {
+        "mocked": 0,
+        "blocked": 0,
+        "passthrough": 0
+      }
+    },
+    "environment": {
+      "os": "linux",
+      "node": "22.23.5",
+      "chipchop": "0.4.19"
+    },
+    "notes": [
+      "project: examples/angular-demo",
+      "analyze repeated 5 times (first run includes cold file cache)",
+      "static scan found 0 routes, 0 modals, 0 endpoints (0 unresolved), 1 unresolved items",
+      "AI stages (discover/flows/mocks/repair), build, boot and capture were not measured by this script"
+    ]
+  },
+  {
+    "schemaVersion": "1.0.0",
+    "runId": "baseline-examples/react-demo",
+    "engine": "legacy",
+    "command": "scan (static only)",
+    "commits": [],
+    "startedAt": "2026-12-21T16:52:51.489Z",
+    "finishedAt": "2026-12-21T16:52:51.490Z",
+    "outcome": "ok",
+    "phases": [
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.489Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 1,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.490Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.490Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.490Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.490Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      }
+    ],
+    "ai": {
+      "invocations": {
+        "status": "not-measured"
+      },
+      "usage": {
+        "calls": {
+          "status": "not-measured"
+        },
+        "inputTokens": {
+          "status": "not-measured"
+        },
+        "outputTokens": {
+          "status": "not-measured"
+        },
+        "costUsd": {
+          "status": "not-measured"
+        },
+        "aiCredits": {
+          "status": "not-measured"
+        },
+        "durationMs": {
+          "status": "not-measured"
+        }
+      }
+    },
+    "coverage": {
+      "routes": {
+        "total": 0,
+        "discovered": 0,
+        "verified": 0,
+        "blocked": 0,
+        "unreachable": 0,
+        "unsupported": 0
+      },
+      "states": {
+        "total": 0,
+        "discovered": 0,
+        "verified": 0,
+        "blocked": 0,
+        "unreachable": 0,
+        "unsupported": 0
+      },
+      "transitions": {
+        "total": 0,
+        "replayed": 0,
+        "failed": 0,
+        "blocked": 0,
+        "staticOnly": 0
+      },
+      "requests": {
+        "mocked": 0,
+        "blocked": 0,
+        "passthrough": 0
+      }
+    },
+    "environment": {
+      "os": "linux",
+      "node": "22.23.5",
+      "chipchop": "0.4.19"
+    },
+    "notes": [
+      "project: examples/react-demo",
+      "analyze repeated 5 times (first run includes cold file cache)",
+      "static scan found 0 routes, 0 modals, 0 endpoints (0 unresolved), 1 unresolved items",
+      "AI stages (discover/flows/mocks/repair), build, boot and capture were not measured by this script"
+    ]
+  },
+  {
+    "schemaVersion": "1.0.0",
+    "runId": "baseline-examples/static-demo",
+    "engine": "legacy",
+    "command": "scan (static only)",
+    "commits": [],
+    "startedAt": "2026-12-21T16:52:51.490Z",
+    "finishedAt": "2026-12-21T16:52:51.494Z",
+    "outcome": "ok",
+    "phases": [
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.490Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 2,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.492Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 1,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.493Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.493Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      },
+      {
+        "phase": "analyze",
+        "startedAt": "2026-12-21T16:52:51.494Z",
+        "durationMs": {
+          "status": "measured",
+          "value": 0,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "outcome": "ok"
+      }
+    ],
+    "ai": {
+      "invocations": {
+        "status": "not-measured"
+      },
+      "usage": {
+        "calls": {
+          "status": "not-measured"
+        },
+        "inputTokens": {
+          "status": "not-measured"
+        },
+        "outputTokens": {
+          "status": "not-measured"
+        },
+        "costUsd": {
+          "status": "not-measured"
+        },
+        "aiCredits": {
+          "status": "not-measured"
+        },
+        "durationMs": {
+          "status": "not-measured"
+        }
+      }
+    },
+    "coverage": {
+      "routes": {
+        "total": 0,
+        "discovered": 0,
+        "verified": 0,
+        "blocked": 0,
+        "unreachable": 0,
+        "unsupported": 0
+      },
+      "states": {
+        "total": 0,
+        "discovered": 0,
+        "verified": 0,
+        "blocked": 0,
+        "unreachable": 0,
+        "unsupported": 0
+      },
+      "transitions": {
+        "total": 0,
+        "replayed": 0,
+        "failed": 0,
+        "blocked": 0,
+        "staticOnly": 0
+      },
+      "requests": {
+        "mocked": 0,
+        "blocked": 0,
+        "passthrough": 0
+      }
+    },
+    "environment": {
+      "os": "linux",
+      "node": "22.23.5",
+      "chipchop": "0.4.19"
+    },
+    "notes": [
+      "project: examples/static-demo",
+      "analyze repeated 5 times (first run includes cold file cache)",
+      "static scan found 0 routes, 0 modals, 0 endpoints (0 unresolved), 3 unresolved items",
+      "AI stages (discover/flows/mocks/repair), build, boot and capture were not measured by this script"
+    ]
+  }
+]

@@ -131,6 +131,29 @@ for (const [name, { kind, data }] of Object.entries(loaded)) {
 const cfg = Object.values(loaded).find((f) => f.kind === "config")?.data;
 if (cfg?.auth?.mock && !mockIds.has(cfg.auth.mock)) fail(`config: auth.mock "${cfg.auth.mock}" does not exist`);
 
+// 5) Reorientation contracts (packages/schemas/contracts/v1): every schema compiles in strict
+// mode with its cross-references. Sample data is validated by the core tests (contracts.test.ts).
+const contractsDir = join(schemaDir, "contracts", "v1");
+if (existsSync(contractsDir)) {
+  const contractAjv = new Ajv2020({ strict: true, strictRequired: false, allErrors: true, validateFormats: false });
+  const files = readdirSync(contractsDir).filter((f) => f.endsWith(".schema.json"));
+  const ids = [];
+  for (const file of files) {
+    const schema = JSON.parse(readFileSync(join(contractsDir, file), "utf8"));
+    if (!schema.$id?.startsWith("urn:chip-chop:contract:v1:")) fail(`contracts/v1/${file}: $id must start with urn:chip-chop:contract:v1:`);
+    contractAjv.addSchema(schema);
+    ids.push([file, schema.$id]);
+  }
+  for (const [file, id] of ids) {
+    try {
+      contractAjv.getSchema(id);
+      console.log(`ok    contracts/v1/${file}`);
+    } catch (error) {
+      fail(`contracts/v1/${file}: ${error.message}`);
+    }
+  }
+}
+
 if (failures) {
   console.error(`\n${failures} problem(s).`);
   process.exit(1);

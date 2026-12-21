@@ -1,0 +1,442 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:chip-chop:contract:v1:inventory",
+  "title": "AppInventory",
+  "description": "Routes, components, actions, services and relations of ONE commit, each with origin and evidence. TypeScript: contracts/inventory.ts.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "repoId",
+    "commit",
+    "adapter",
+    "routePrefix",
+    "routes",
+    "components",
+    "actions",
+    "services",
+    "relations",
+    "evidence",
+    "unknownIds"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/schemaVersion"
+    },
+    "repoId": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/repoId"
+    },
+    "commit": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/commit"
+    },
+    "adapter": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/adapterRef"
+    },
+    "routePrefix": {
+      "enum": [
+        "",
+        "#!",
+        "#"
+      ]
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:chip-chop:contract:v1:inventory#/$defs/route"
+      }
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:chip-chop:contract:v1:inventory#/$defs/component"
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:chip-chop:contract:v1:inventory#/$defs/action"
+      }
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:chip-chop:contract:v1:inventory#/$defs/service"
+      }
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:chip-chop:contract:v1:inventory#/$defs/relation"
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidence"
+      }
+    },
+    "unknownIds": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/unknownIds"
+    }
+  },
+  "$defs": {
+    "jsonSchema": {
+      "type": "object"
+    },
+    "route": {
+      "type": "object",
+      "required": [
+        "id",
+        "path",
+        "params",
+        "abstract",
+        "componentIds",
+        "origin",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/routeId"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "name": {
+          "type": "string"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "optional"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "optional": {
+                "type": "boolean"
+              },
+              "example": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "parentId": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/routeId"
+        },
+        "abstract": {
+          "type": "boolean"
+        },
+        "redirectTo": {
+          "type": "string"
+        },
+        "lazy": {
+          "type": "boolean"
+        },
+        "componentIds": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:chip-chop:contract:v1:common#/$defs/componentId"
+          },
+          "uniqueItems": true
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^/"
+          }
+        },
+        "origin": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/origin"
+        },
+        "evidence": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidenceIds"
+        }
+      }
+    },
+    "component": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "origin",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/componentId"
+        },
+        "kind": {
+          "enum": [
+            "component",
+            "controller",
+            "directive",
+            "template",
+            "view",
+            "modal"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/relPath"
+        },
+        "templateFile": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/relPath"
+        },
+        "origin": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/origin"
+        },
+        "evidence": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidenceIds"
+        }
+      }
+    },
+    "action": {
+      "type": "object",
+      "required": [
+        "id",
+        "componentId",
+        "event",
+        "candidateTargets",
+        "destructive",
+        "origin",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/actionId"
+        },
+        "componentId": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/componentId"
+        },
+        "event": {
+          "enum": [
+            "click",
+            "submit",
+            "change",
+            "input",
+            "navigate",
+            "custom"
+          ]
+        },
+        "handler": {
+          "type": "string"
+        },
+        "locator": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/locator"
+        },
+        "candidateTargets": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "routeId"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "route"
+                  },
+                  "routeId": {
+                    "$ref": "urn:chip-chop:contract:v1:common#/$defs/routeId"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "componentId"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "modal"
+                  },
+                  "componentId": {
+                    "$ref": "urn:chip-chop:contract:v1:common#/$defs/componentId"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "serviceCallId"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "request"
+                  },
+                  "serviceCallId": {
+                    "$ref": "urn:chip-chop:contract:v1:common#/$defs/serviceCallId"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "unknownId"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "unknown"
+                  },
+                  "unknownId": {
+                    "$ref": "urn:chip-chop:contract:v1:common#/$defs/unknownId"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "destructive": {
+          "type": "boolean"
+        },
+        "origin": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/origin"
+        },
+        "evidence": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidenceIds"
+        }
+      }
+    },
+    "serviceCall": {
+      "type": "object",
+      "required": [
+        "id",
+        "method",
+        "urlPattern",
+        "resolved",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/serviceCallId"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "$ref": "urn:chip-chop:contract:v1:common#/$defs/httpMethod"
+            },
+            {
+              "const": "ANY"
+            }
+          ]
+        },
+        "urlPattern": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "requestShape": {
+          "$ref": "urn:chip-chop:contract:v1:inventory#/$defs/jsonSchema"
+        },
+        "responseShape": {
+          "$ref": "urn:chip-chop:contract:v1:inventory#/$defs/jsonSchema"
+        },
+        "unknownId": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/unknownId"
+        },
+        "evidence": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidenceIds"
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "calls",
+        "origin",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/serviceId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/relPath"
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:chip-chop:contract:v1:inventory#/$defs/serviceCall"
+          }
+        },
+        "origin": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/origin"
+        },
+        "evidence": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidenceIds"
+        }
+      }
+    },
+    "relation": {
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "origin",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "string",
+          "pattern": "^(rt|cp|ac|sv|sc)_[0-9a-f]{16}$"
+        },
+        "to": {
+          "type": "string",
+          "pattern": "^(rt|cp|ac|sv|sc)_[0-9a-f]{16}$"
+        },
+        "kind": {
+          "enum": [
+            "route-renders",
+            "route-child",
+            "component-contains",
+            "component-uses-service",
+            "action-triggers"
+          ]
+        },
+        "origin": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/origin"
+        },
+        "evidence": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidenceIds"
+        }
+      }
+    }
+  }
+}
