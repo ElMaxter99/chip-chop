@@ -1,0 +1,201 @@
+import {
+  evidenceId, type AdapterDetection, type BuildRecipe, type Confidence, type Evidence, type PackageManager, type RelPath, type SourceTree,
+} from "../../contracts/index.js";
+import type { HtmlFacts } from "./facts.js";
+import { extractHtml } from "./html.js";
+import { classify, Reader, type FileList } from "./sources.js";
+
+const ANGULARJS_PACKAGES = ["angular", "angularjs", "angular-route", "angular-ui-router", "@uirouter/angularjs"];
+
+export interface Manifest {
+  path: RelPath;
+  dependencies: Record<string, string>;
+  scripts: Record<string, string>;
+  engines?: string;
+}
+
+export async function readManifests(reader: Reader, files: FileList): Promise<Manifest[]> {
+  const out: Manifest[] = [];
+  for (const path of files.config.filter((p) => /(^|\/)(package|bower)\.json$/.test(p))) {
+    const text = await reader.read(path);
+    if (text === undefined) continue;
+    try {
+      const data = JSON.parse(text) as Record<string, unknown>;
+      const table = (key: string): Record<string, string> => Object.fromEntries(Object.entries((data[key] ?? {}) as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"));
+      const node = table("engines")["node"];
+      out.push({ path, dependencies: { ...table("peerDependencies"), ...table("devDependencies"), ...table("dependencies") }, scripts: table("scripts"), ...(node ? { engines: node } : {}) });
+    } catch {
+      reader.diagnostics.push({ level: "warning", code: "manifest-invalid", message: "The manifest is not valid JSON", file: path });
+    }
+  }
+  return out;
+}
+
+const angularScript = (src: string): boolean => /(^|[/@])angular(js)?([@/.-][\w.-]*)*\/?angular(\.min)?\.js|(^|\/)angular([.-]\d[\w.-]*)?(\.min)?\.js/i.test(src);
+
+/** AngularJS version from the manifests or the script tags (`angular@1.5.8`, `angularjs/1.5.8/`). */
+export function angularVersion(manifests: Manifest[], pages: Iterable<HtmlFacts>): string | undefined {
+  for (const m of manifests) {
+    const version = /\b(1\.\d+(?:\.\d+)?)/.exec(m.dependencies["angular"] ?? m.dependencies["angularjs"] ?? "")?.[1];
+    if (version) return version;
+  }
+  for (const page of pages) {
+    for (const src of page.scripts) {
+      const version = angularScript(src) ? /\b(1\.\d+(?:\.\d+)?)/.exec(src)?.[1] : undefined;
+      if (version) return version;
+    }
+  }
+  return undefined;
+}
+
+function configEvidence(tree: SourceTree, file: RelPath, symbol: string, confidence: Confidence = "high"): Evidence {
+  const base = { origin: "static" as const, kind: "config" as const, commit: tree.commit, file, symbol };
+  return { id: evidenceId(base), ...base, confidence, verification: "unverified" };
+}
+
+async function readPages(reader: Reader, files: FileList): Promise<Map<RelPath, HtmlFacts>> {
+  const out = new Map<RelPath, HtmlFacts>();
+  for (const path of files.pages) {
+    const text = await reader.read(path);
+    if (text !== undefined) out.set(path, extractHtml(text));
+  }
+  return out;
+}
+
+export async function detectAngularJs(tree: SourceTree): Promise<AdapterDetection | null> {
+  const reader = new Reader(tree);
+  const files = classify(await tree.list());
+  const manifests = await readManifests(reader, files);
+  const pages = await readPages(reader, files);
+  const evidence: Evidence[] = [];
+  const router = new Set<string>();
+  let modern = false;
+  for (const m of manifests) {
+    for (const name of ANGULARJS_PACKAGES) {
+      // AngularJS never left 1.x.
+      if (Object.hasOwn(m.dependencies, name) && !(name.startsWith("angular") && !name.includes("-") && /^\D*([2-9]|\d\d)/.test(m.dependencies[name]!))) evidence.push(configEvidence(tree, m.path, name));
+    }
+    if (m.dependencies["angular-route"]) router.add("ngRoute");
+    if (m.dependencies["angular-ui-router"] || m.dependencies["@uirouter/angularjs"]) router.add("ui-router");
+    if (m.dependencies["@angular/core"]) modern = true;
+  }
+  let inPages = false;
+  for (const [path, page] of pages) {
+    const loads = page.scripts.some(angularScript);
+    if (page.ngApp || loads) {
+      inPages = true;
+      evidence.push(configEvidence(tree, path, page.ngApp ? "ng-app" : "angular.js", page.ngApp && loads ? "high" : "medium"));
+    }
+    for (const s of page.scripts) {
+      if (/angular-route/i.test(s)) router.add("ngRoute");
+      if (/ui-router/i.test(s)) router.add("ui-router");
+    }
+  }
+  let confidence: Confidence = evidence.some((e) => e.confidence === "high") ? "high" : "medium";
+  if (!evidence.length) {
+    // No manifest and no page: only the code can say it.
+    for (const path of files.scripts) {
+      const text = await reader.read(path);
+      if (text?.includes("angular.module(")) {
+        evidence.push(configEvidence(tree, path, "angular.module", "medium"));
+        break;
+      }
+    }
+    if (!evidence.length) return null;
+  }
+  if (modern) confidence = inPages ? "medium" : "low";
+  const version = angularVersion(manifests, pages.values());
+  const name = ["AngularJS", version, router.size ? `+ ${[...router].sort().join(" + ")}` : undefined, modern ? "(with Angular in the same repository)" : undefined].filter(Boolean).join(" ");
+  return { framework: "angularjs", name, confidence, evidence: [...new Map(evidence.map((e) => [e.id, e])).values()] };
+}
+
+const LOCKFILES: [string, PackageManager, string][] = [
+  ["package-lock.json", "npm", "npm ci"], ["npm-shrinkwrap.json", "npm", "npm ci"], ["yarn.lock", "yarn", "yarn install --frozen-lockfile"], ["pnpm-lock.yaml", "pnpm", "pnpm install --frozen-lockfile"],
+];
+
+/**
+ * How to run the app, only when the repository leaves no doubt: a page whose scripts are all in the
+ * repository (served as files), or a start script that states its port. Otherwise null: a person decides.
+ */
+export async function detectAngularJsRecipe(tree: SourceTree): Promise<BuildRecipe | null> {
+  const reader = new Reader(tree);
+  const paths = await tree.list();
+  const all = new Set(paths);
+  const files = classify(paths);
+  const manifests = await readManifests(reader, files);
+  const pages = await readPages(reader, files);
+  const folder = (path: string): string => path.split("/").slice(0, -1).join("/");
+  const join = (dir: string, name: string): string => (dir ? `${dir}/${name}` : name);
+
+  const manifest = manifests.find((m) => m.path.endsWith("package.json") && ANGULARJS_PACKAGES.some((p) => m.dependencies[p])) ?? manifests.find((m) => m.path.endsWith("package.json"));
+  const bower = manifests.find((m) => m.path.endsWith("bower.json"));
+  const cwd = manifest ? folder(manifest.path) : bower ? folder(bower.path) : "";
+  const lock = manifest ? LOCKFILES.find(([name]) => all.has(join(cwd, name))) : undefined;
+  const packageManager: PackageManager = manifest ? (lock?.[1] ?? "npm") : bower ? "bower" : "none";
+  const install = manifest ? (Object.keys(manifest.dependencies).length ? (lock?.[2] ?? "npm install") : undefined) : bower ? "bower install" : undefined;
+  let nodeVersion: string | undefined;
+  for (const name of [".nvmrc", ".node-version"]) {
+    const text = all.has(join(cwd, name)) ? (await reader.read(join(cwd, name)))?.trim().replace(/^v/, "") : undefined;
+    if (text && /^\d+(\.\d+){0,2}$/.test(text)) nodeVersion ??= text;
+  }
+  // A range (`>=8`) does not say which version to use.
+  if (!nodeVersion && manifest?.engines && /^v?\d+(\.(\d+|x)){0,2}$/.test(manifest.engines.trim())) nodeVersion = manifest.engines.trim().replace(/^v/, "").replace(/\.x.*$/, "");
+  const lockPath = lock ? join(cwd, lock[0]) : undefined;
+  const lockfileHash = lockPath ? await reader.hash(lockPath) : undefined;
+  const common = {
+    packageManager, ...(nodeVersion ? { nodeVersion } : {}), ...(cwd ? { cwd } : {}), ...(install ? { install } : {}),
+    ...(lockfileHash ? { lockfileHash } : {}), origin: "static" as const,
+  };
+  const manifestEvidence = [...(manifest ? [configEvidence(tree, manifest.path, "scripts").id] : bower ? [configEvidence(tree, bower.path, "dependencies").id] : [])];
+
+  // 1. Files served as they are.
+  const installed = new Set([...(manifest && install ? ["node_modules"] : []), ...(bower ? ["bower_components"] : [])]);
+  const candidates: { page: string; dir: string }[] = [];
+  for (const [path, page] of pages) {
+    if (!page.document || !(page.ngApp || page.scripts.some(angularScript))) continue;
+    const local = page.scripts.filter((s) => !/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(s)).map((s) => s.split(/[?#]/)[0]!);
+    if (!local.length || local.some((s) => s.includes("{{") || s.includes("<%"))) continue;
+    // Served root: the folder of the page, or above it when its scripts are outside (`../bower_components`).
+    let dir = folder(path);
+    let own = 0;
+    const ok = local.every((src) => {
+      const segments = src.startsWith("/") ? [] : folder(path).split("/").filter(Boolean);
+      for (const s of src.split("/")) {
+        if (s === "..") {
+          if (!segments.length) return false;
+          segments.pop();
+        } else if (s && s !== ".") segments.push(s);
+      }
+      const target = src.startsWith("/") ? join(folder(path), segments.join("/")) : segments.join("/");
+      const inInstalled = target.split("/").some((s) => installed.has(s));
+      if (!inInstalled && !all.has(target)) return false;
+      if (!inInstalled) own++;
+      while (dir && !target.startsWith(`${dir}/`)) dir = folder(dir);
+      return true;
+    });
+    if (ok && own) candidates.push({ page: path, dir });
+  }
+  if (candidates.length === 1 && !manifest?.scripts["build"]) {
+    const { page, dir } = candidates[0]!;
+    return {
+      ...common,
+      serve: { kind: "static", dir: dir || ".", entry: dir ? page.slice(dir.length + 1) : page, historyFallback: false },
+      evidence: [...new Set([...manifestEvidence, configEvidence(tree, page, "scripts").id])].sort(),
+    };
+  }
+
+  // 2. A script that says where it listens.
+  for (const name of ["start", "serve", "dev"]) {
+    const script = manifest?.scripts[name];
+    if (!script) continue;
+    const port = /(?:--port[= ]|\s-p\s+|\bPORT=)(\d{2,5})\b/.exec(script)?.[1] ?? (/(^|[\s/])(http-server|live-server)\b/.test(script) ? "8080" : undefined);
+    if (!port) continue;
+    return {
+      ...common,
+      ...(manifest!.scripts["build"] ? { build: `${packageManager} run build` } : {}),
+      serve: { kind: "command", command: `${packageManager} run ${name}`, url: `http://localhost:${port}` },
+      evidence: manifestEvidence,
+    };
+  }
+  return null;
+}
