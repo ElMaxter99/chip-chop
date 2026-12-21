@@ -9,6 +9,7 @@ import { FakeResolver, memoryTree } from "../contracts/testing/fakes.js";
 import { sampleRevision } from "../contracts/testing/fixtures.js";
 import { StatefulMockEngine, demoNetworkPolicy, withHandler, type StatefulMockSession } from "../mocks/index.js";
 import { ResolutionSession, ResolutionStore, createTask } from "../resolver/index.js";
+import { artifactDifferences, readArtifacts } from "./acceptance.js";
 import { makeQaRepo, qaFiles, qaFixtureSet, qaFlows, qaInstalled, qaInventory, qaRecipe, qaRevision, qaStaticFiles } from "./fixture.js";
 import { qaDoubles, runRevision, type RevisionResult } from "./harness.js";
 
@@ -105,8 +106,8 @@ test("w3 + w6: a missing endpoint is blocked with zero AI, resolved on request, 
     await local.reset();
     assert.deepEqual(await ask(), first);
     await local.close();
-    const hashes = (r: RevisionResult): string[] => r.snapshot!.artifacts.map((a) => `${a.path} ${a.hash}`).sort();
-    assert.deepEqual(hashes(await run(reviewed)), hashes(applied));
+    const once = await readArtifacts(ports.store, applied.snapshot!);
+    assert.deepEqual(artifactDifferences(once, await readArtifacts(ports.store, (await run(reviewed)).snapshot!)), []);
 
     // 7. The same question later, from disk and without consent: cached, no more calls.
     const later = answering(answer);

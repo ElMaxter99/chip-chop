@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { PNG } from "pngjs";
 import { recordRun } from "../aiUsage.js";
 import { DEFAULT_NETWORK_POLICY, V2_GITIGNORE_LINES, fixtureHashes, storageLayout, validateContract } from "../contracts/index.js";
 import type { AnalyzeOutput, FrameworkAdapter, InterceptedRequest, MockSession, RunMetrics, SnapshotStore } from "../contracts/index.js";
@@ -11,6 +12,7 @@ import { InMemorySnapshotStore } from "../contracts/testing/fakes.js";
 import { BASE_COMMIT, REPO_ID, sampleRunMetrics, sampleSnapshot } from "../contracts/testing/fixtures.js";
 import { appendRunMetrics, createMetricsRecorder } from "../metrics/recorder.js";
 import { validateCatalogDir } from "../validate.js";
+import { artifactDifferences } from "./acceptance.js";
 import { compareBenchmarks, legacyAiMetrics, summarize } from "./benchmark.js";
 import { StatefulMockEngine } from "./doubles.js";
 import { qaPolicy } from "./harness.js";
@@ -148,6 +150,18 @@ test("the npm install retry of a failed npm ci is measured as install, not as bu
   assert.deepEqual(await phases("npm ci --no-audit", "npm install --no-audit"), ["install"]);
   assert.deepEqual(await phases("npm ci --no-audit", "npm install --no-audit", "npm run build"), ["install", "build"]);
   assert.deepEqual(await phases("npm ci --no-audit", "npm run build"), ["install", "build"]);
+});
+
+test("the comparison of two runs sees a changed pixel, another encoding, other content and a missing file", () => {
+  const png = new PNG({ width: 2, height: 2 });
+  png.data.fill(255);
+  const [image, recoded] = [PNG.sync.write(png), PNG.sync.write(png, { deflateLevel: 0 })];
+  png.data[4] = 0;
+  const run = (...files: [string, Buffer][]): Map<string, Buffer> => new Map(files);
+  const base = run(["a.png", image], ["b.json", Buffer.from("[]")]);
+  assert.deepEqual(artifactDifferences(base, base), []);
+  assert.deepEqual(artifactDifferences(base, run(["a.png", PNG.sync.write(png)], ["b.json", Buffer.from("[1]")])), ["a.png: 1 pixels differ: 1,0 ffffffff>00ffffff", "b.json: different content"]);
+  assert.deepEqual(artifactDifferences(base, run(["a.png", recoded])), ["a.png: same pixels, encoded in other bytes", "b.json: only in one run"]);
 });
 
 test("qa flows only use synthetic values and robust locators", () => {
