@@ -58,13 +58,17 @@ function parts(url: string): { origin: string; endpoint: string } {
   return { origin, endpoint: endpointPattern(url.slice(origin.length).replace(/[?#].*$/, "").replace(/(.)\/$/, "$1") || "/") };
 }
 
+export const endpointOf = (urlPattern: string): string => parts(urlPattern).endpoint;
+
 /**
  * The call that explains a request, or a known call given by its pattern. `url` is relative when it is the app's.
+ * The inventory may also write the app's own origin in full: `appOrigin` makes both forms equal.
  * Calls of the same endpoint always give the same site, so the engine and `reconcileFixtures` ask one question.
  */
-export function siteOf(sites: readonly CallSite[], method: string, url: string): CallSite | undefined {
+export function siteOf(sites: readonly CallSite[], method: string, url: string, appOrigin?: string): CallSite | undefined {
   const { origin, endpoint } = parts(url);
-  const candidates = sites.filter((s) => s.method === method && parts(s.urlPattern).origin === origin);
+  const own = (value: string): string => (value === appOrigin ? "" : value);
+  const candidates = sites.filter((s) => s.method === method && own(parts(s.urlPattern).origin) === own(origin));
   const same = candidates.find((s) => parts(s.urlPattern).endpoint === endpoint);
   if (same) return same;
   // A parameter that does not look like an id (`/tags/:slug`). The fewest parameters win.

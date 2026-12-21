@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_NETWORK_POLICY, contentHash, validateContract, type AppInventory, type HttpMethod } from "../contracts/index.js";
-import { memoryTree } from "../contracts/testing/fakes.js";
+import { FakeResolver, memoryTree } from "../contracts/testing/fakes.js";
 import { BASE_COMMIT, sampleFixtureSet, sampleInventory } from "../contracts/testing/fixtures.js";
-import { createTask } from "../resolver/index.js";
+import { ResolutionSession, ResolutionStore, createTask } from "../resolver/index.js";
 import { StatefulMockEngine, callSites, inventoryCalls, reconcileFixtures, sealFixtureSet, type CallSite } from "./index.js";
 
 const SERVICE = "app/contacts/contacts.service.js";
@@ -93,4 +93,32 @@ test("reconcile and the engine agree when a literal and a parameterized call ove
   for (const url of ["/api/contacts/1", "/api/contacts/c-002", "/api/tags/all", "/api/tags/blue", "/api/tags/red"]) seen.add((await missing(sites, "GET", url)).id);
   assert.deepEqual([...seen].sort(), predicted.map((u) => u.id).sort());
   assert.equal(seen.size, 3);
+});
+
+test("two scenarios without the same fixture ask once and both get the answer", async () => {
+  const sites = await callSites(inventory(), tree);
+  const ask = async (id: string) => {
+    const base = sampleFixtureSet();
+    const fixtures = sealFixtureSet({ ...base, scenario: { ...base.scenario, id }, handlers: [] });
+    const s = await new StatefulMockEngine({ callSites: sites }).openSession({ fixtures, sessionId: id, policy: DEFAULT_NETWORK_POLICY, appOrigin: APP });
+    await s.handle({ method: "GET", url: `${APP}/api/contacts`, headers: {}, resourceType: "xhr" });
+    return (await createTask(s.unknowns()[0]!, tree))!;
+  };
+  const [first, second] = [await ask("default"), await ask("errors")];
+  const answer = { ...sampleFixtureSet().handlers[0]!, origin: "ai" as const };
+  const resolver = new FakeResolver({ [first.unknown.id]: answer });
+  const session = new ResolutionSession({ resolver, store: new ResolutionStore(), consent: { scope: "ai", provider: resolver.id, maxCalls: 1, grantedAt: "2026-01-15T09:00:00.000Z" } });
+  await session.run([first]);
+  const [result] = await session.run([second]);
+  assert.ok(result && "outcome" in result && result.outcome.kind === "resolved", JSON.stringify(result));
+  assert.equal(resolver.calls, 1);
+});
+
+test("a call written with the app's own origin explains the request", async () => {
+  const site: CallSite = { method: "GET", urlPattern: `${APP}/api/contacts/:id`, fragments: [{ file: SERVICE, hash: await tree.hash(SERVICE) }] };
+  const unknown = await missing([site], "GET", "/api/contacts/c-001");
+  assert.deepEqual(unknown.fragments, site.fragments);
+  assert.match(unknown.summary, /GET \/api\/contacts\/:id$/);
+  const calls = [{ method: "GET" as const, urlPattern: site.urlPattern, resolved: true, evidence: [] }];
+  assert.equal(reconcileFixtures(sealFixtureSet({ ...sampleFixtureSet(), handlers: [] }), calls, [site]).missing[0]!.id, unknown.id);
 });

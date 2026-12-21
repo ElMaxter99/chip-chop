@@ -1,6 +1,6 @@
 import { CONTRACTS_VERSION, contentHash, unknownId, type FragmentRef, type InterceptedRequest, type Unknown } from "../contracts/index.js";
 import { matchUrl } from "../urlMatch.js";
-import { siteOf, type CallSite } from "./callsites.js";
+import { endpointOf, siteOf, type CallSite } from "./callsites.js";
 
 const ID_SEGMENT = /^(?::.+|\{.+\}|\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{16,}|[a-z]{1,4}[-_]\d+)$/i;
 
@@ -39,7 +39,8 @@ export interface MissingEndpoint {
 
 /**
  * The question "which fixture answers this endpoint?". With `source` it points at the code that makes the call,
- * and W6 can build a task from it. Without it, the fragment is only an identity: the scenario's fixture file and a
+ * and W6 can build a task from it. It is then the same question in every scenario (same fragments, same id), so the
+ * text does not name one: a different text would block the second scenario instead of reusing the answer. Without it, the fragment is only an identity: the scenario's fixture file and a
  * hash of the endpoint. That question is for a person, because there is no code to show. Ids and query values never
  * create duplicates and never end up in the text.
  */
@@ -50,7 +51,7 @@ export function missingFixture(scenarioId: string, missing: MissingEndpoint, sev
     schemaVersion: CONTRACTS_VERSION,
     id: unknownId("missing-fixture", fragments),
     category: "missing-fixture",
-    summary: `No hay fixture para ${label} en el escenario «${scenarioId}»`.slice(0, 300),
+    summary: `No hay fixture para ${label}${source ? "" : ` en el escenario «${scenarioId}»`}`.slice(0, 300),
     producer: "w3:mocks",
     fragments,
     evidence: [],
@@ -70,8 +71,8 @@ export function missingFixtureFor(scenarioId: string, req: InterceptedRequest, a
   const declared = (context.nonEssential ?? []).some((pattern) => URL.parse(pattern)?.origin === url.origin && matchUrl(pattern, req.url));
   const origin = url.origin === appOrigin ? "" : url.origin;
   // Every GraphQL operation shares one call site, which would merge different questions.
-  const site = operation ? undefined : siteOf(context.callSites ?? [], req.method, origin + url.pathname);
-  const endpoint = endpointPattern(site ? site.urlPattern.slice(origin.length) : url.pathname);
+  const site = operation ? undefined : siteOf(context.callSites ?? [], req.method, origin + url.pathname, appOrigin);
+  const endpoint = site ? endpointOf(site.urlPattern) : endpointPattern(url.pathname);
   return missingFixture(
     scenarioId,
     { method: req.method, endpoint: origin + endpoint, ...(operation ? { operation } : {}) },
