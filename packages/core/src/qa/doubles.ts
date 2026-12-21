@@ -227,7 +227,9 @@ export class FlowReplayExplorer implements Explorer {
     const flows = (input.seedFlows ?? []).filter((f) => f.steps[0]?.kind !== "goto" || findRoute(routes, f.steps[0].value ?? ""));
     let stoppedBy: ExplorationResult["stoppedBy"];
 
-    const browser = await chromium.launch();
+    // With LCD text, a glyph paints a coloured fringe one pixel outside its box. When only part of the page is repainted, Chromium
+    // sometimes leaves that pixel of the previous view, and two captures of the same commit differ (Chromium 161, Ubuntu 26.04).
+    const browser = await chromium.launch({ args: ["--disable-lcd-text"] });
     const stop = (): void => { void browser.close(); };
     signal?.addEventListener("abort", stop, { once: true });
     try {
