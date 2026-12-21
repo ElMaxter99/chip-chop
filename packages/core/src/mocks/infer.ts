@@ -61,7 +61,7 @@ export function reconcileFixtures(set: FixtureSet, calls: KnownCall[], sites: re
     }
     const answer = sampleAnswer(c, set);
     if (answer === undefined) {
-      const unknown = missingFixture(set.scenario.id, { method: c.method, endpoint: endpointPattern(withoutOrigin(c.urlPattern)) }, "blocker", siteOf(sites, c.method, concrete(c.urlPattern))?.fragments);
+      const unknown = missingFixture(set.scenario.id, { method: c.method, endpoint: endpointPattern(withoutOrigin(c.urlPattern)) }, "blocker", siteOf(sites, c.method, c.urlPattern)?.fragments);
       missing.set(unknown.id, unknown);
       continue;
     }

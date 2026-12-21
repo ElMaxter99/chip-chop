@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_NETWORK_POLICY, validateContract, type AppInventory, type HttpMethod } from "../contracts/index.js";
+import { DEFAULT_NETWORK_POLICY, contentHash, validateContract, type AppInventory, type HttpMethod } from "../contracts/index.js";
 import { memoryTree } from "../contracts/testing/fakes.js";
 import { BASE_COMMIT, sampleFixtureSet, sampleInventory } from "../contracts/testing/fixtures.js";
 import { createTask } from "../resolver/index.js";
@@ -64,4 +64,26 @@ test("a call to a third party does not block the view unless the scenario simula
   const s = await new StatefulMockEngine().openSession({ fixtures, sessionId: "s", policy: DEFAULT_NETWORK_POLICY, appOrigin: APP });
   await s.handle({ method: "GET", url: "https://api.example.com/rates", headers: {}, resourceType: "fetch" });
   assert.equal(s.unknowns()[0]!.severity, "blocker");
+});
+
+test("requests that need different fixtures never share a question", async () => {
+  const inv = inventory();
+  Object.assign(inv.services[0]!.calls[0]!, { method: "ANY", urlPattern: "/api/any" });
+  Object.assign(inv.services[0]!.calls[1]!, { urlPattern: "/api/files/*" });
+  const sites = await callSites(inv, tree);
+  assert.notEqual((await missing(sites, "GET", "/api/any")).id, (await missing(sites, "DELETE", "/api/any")).id);
+  assert.notEqual((await missing(sites, "GET", "/api/files/a")).id, (await missing(sites, "GET", "/api/files/b")).id);
+  const own: CallSite[] = [{ method: "GET", urlPattern: "/v1/me", fragments: [{ file: SERVICE, hash: await tree.hash(SERVICE) }] }];
+  assert.notEqual((await missing(own, "GET", "/v1/me")).id, (await missing(own, "GET", "https://api.example.com/v1/me")).id);
+});
+
+test("reconcile and the engine agree when a literal and a parameterized call overlap", async () => {
+  const patterns = ["/api/contacts/1", "/api/contacts/:id", "/api/tags/all", "/api/tags/:slug"];
+  const sites = patterns.map((urlPattern, i): CallSite => ({ method: "GET", urlPattern, fragments: [{ file: `f${i}.js`, hash: contentHash(urlPattern) }] }));
+  const calls = patterns.map((urlPattern) => ({ method: "GET" as const, urlPattern, resolved: true, evidence: [] }));
+  const { missing: predicted } = reconcileFixtures(sealFixtureSet({ ...sampleFixtureSet(), handlers: [] }), calls, sites);
+  const seen = new Set<string>();
+  for (const url of ["/api/contacts/1", "/api/contacts/c-002", "/api/tags/all", "/api/tags/blue", "/api/tags/red"]) seen.add((await missing(sites, "GET", url)).id);
+  assert.deepEqual([...seen].sort(), predicted.map((u) => u.id).sort());
+  assert.equal(seen.size, 3);
 });

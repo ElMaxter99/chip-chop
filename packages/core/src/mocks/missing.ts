@@ -57,11 +57,14 @@ export function missingFixtureFor(fixtures: FixtureSet, req: InterceptedRequest,
   // A call to another origin is often telemetry that the view does not need. It is essential only if the
   // scenario already simulates that origin.
   const essential = url.origin === appOrigin || fixtures.handlers.some((h) => URL.parse(h.match.urlPattern)?.origin === url.origin);
+  const origin = url.origin === appOrigin ? "" : url.origin;
+  // Every GraphQL operation shares one call site, which would merge different questions.
+  const site = operation ? undefined : siteOf(sites, req.method, origin + url.pathname);
+  const endpoint = endpointPattern(site ? site.urlPattern.slice(origin.length) : url.pathname);
   return missingFixture(
     fixtures.scenario.id,
-    { method: req.method, endpoint: (url.origin === appOrigin ? "" : url.origin) + endpointPattern(url.pathname), ...(operation ? { operation } : {}) },
+    { method: req.method, endpoint: origin + endpoint, ...(operation ? { operation } : {}) },
     !needed ? "info" : essential ? "blocker" : "degraded",
-    // Every GraphQL operation shares one call site, which would merge different questions.
-    operation ? undefined : siteOf(sites, req.method, req.url)?.fragments,
+    site?.fragments,
   );
 }

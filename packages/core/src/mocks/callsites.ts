@@ -1,5 +1,6 @@
 import { contentHash, type AppInventory, type FragmentRef, type ServiceCall, type SourceTree } from "../contracts/index.js";
 import { matchUrl } from "../urlMatch.js";
+import { endpointPattern } from "./missing.js";
 
 /** Where the code makes a call and who reads its answer. */
 export interface CallSite {
@@ -36,7 +37,8 @@ export async function callSites(inventory: AppInventory, tree: Pick<SourceTree, 
       if (text !== undefined && text.length <= MAX_READER_CHARS) readers.push({ file, hash: await tree.hash(file) });
     }
     for (const call of service.calls) {
-      if (!/[A-Za-z0-9]/.test(call.urlPattern)) continue; // `*`: the URL is not known at all
+      // One reference for several requests would merge questions that need different fixtures.
+      if (call.method === "ANY" || call.urlPattern.includes("*")) continue;
       const source = call.evidence.map((id) => evidence.get(id)).find((e) => e?.file && e.range);
       const text = source && (await read(source.file!));
       if (!source || text === undefined) continue;
@@ -50,10 +52,23 @@ export async function callSites(inventory: AppInventory, tree: Pick<SourceTree, 
   return [...sites.values()].flatMap((same) => (same.every((s) => s.method === same[0]!.method && s.urlPattern === same[0]!.urlPattern) ? [same[0]!] : []));
 }
 
-/** The call that explains a request. A literal path is preferred over one with parameters or wildcards. */
+/** Splits an absolute URL or pattern; a relative one belongs to the app's origin (`""`). */
+function parts(url: string): { origin: string; endpoint: string } {
+  const origin = /^[a-z][a-z0-9+.-]*:\/\/[^/]+/i.exec(url)?.[0] ?? "";
+  return { origin, endpoint: endpointPattern(url.slice(origin.length).replace(/[?#].*$/, "").replace(/(.)\/$/, "$1") || "/") };
+}
+
+/**
+ * The call that explains a request, or a known call given by its pattern. `url` is relative when it is the app's.
+ * Calls of the same endpoint always give the same site, so the engine and `reconcileFixtures` ask one question.
+ */
 export function siteOf(sites: readonly CallSite[], method: string, url: string): CallSite | undefined {
-  const loose = (s: CallSite): number => (s.urlPattern.match(/\*|:[A-Za-z_]/g) ?? []).length + (s.urlPattern.includes("*") ? 100 : 0);
-  return sites
-    .filter((s) => (s.method === "ANY" || method === "ANY" || s.method === method) && matchUrl(s.urlPattern, url))
-    .sort((a, b) => loose(a) - loose(b))[0];
+  const { origin, endpoint } = parts(url);
+  const candidates = sites.filter((s) => s.method === method && parts(s.urlPattern).origin === origin);
+  const same = candidates.find((s) => parts(s.urlPattern).endpoint === endpoint);
+  if (same) return same;
+  // A parameter that does not look like an id (`/tags/:slug`). The fewest parameters win.
+  const params = (s: CallSite): number => s.urlPattern.split("/:").length;
+  const matched = candidates.filter((s) => matchUrl(s.urlPattern, url)).sort((a, b) => params(a) - params(b))[0];
+  return matched && candidates.find((s) => parts(s.urlPattern).endpoint === parts(matched.urlPattern).endpoint);
 }
