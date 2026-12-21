@@ -7,7 +7,8 @@
 //    or changes how a deterministic id is computed. Needs a new ADR and a migration.
 // Every stored artifact carries `schemaVersion` so readers can refuse what they do not understand.
 
-export const CONTRACTS_VERSION = "1.0.0" as const;
+export const CONTRACTS_VERSION = "1.1.0" as const;
+// 1.1.0 (MINOR): runtime isolation and static files of a session (session.ts). Nothing persisted changes.
 export const CONTRACTS_MAJOR = 1 as const;
 
 /** JSON Schema ids of the v1 contracts (files in packages/schemas/contracts/v1). */
