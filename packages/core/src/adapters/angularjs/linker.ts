@@ -127,10 +127,12 @@ class Linker {
   private readonly listeners = new Map<string, { unit: Unit; method: string }[]>();
   private readonly rootMethods = new Map<string, Unit>();
 
-  private readonly stateRoutes = new Map<string, { id?: string; path: string }>();
+  private readonly stateRoutes = new Map<string, { id?: string; path: string; params: RouteParam[] }>();
   private readonly modalIds = new Map<string, string>();
   private readonly inlineModals: { id: string; file: string; triggers: string[]; units: string[] }[] = [];
   private readonly rendered = new Set<string>();
+  /** Templates being rendered now, to stop at one that includes itself. */
+  private readonly rendering = new Set<string>();
   private readonly usedTemplates = new Set<string>();
   private readonly pending: PendingAction[] = [];
   private readonly calls = new Map<string, CallRow>();
@@ -412,6 +414,7 @@ class Linker {
     const key = `${owner}|${template.key}|${states.join(",")}|${contexts.map((c) => `${c.unit?.id ?? ""}@${c.as ?? ""}`).join(";")}`;
     if (this.rendered.has(key)) return;
     this.rendered.add(key);
+    this.rendering.add(template.key);
     const { html, file } = template;
     const scopes: { owner: string; contexts: Context[] }[] = [];
     for (const s of html.scopes) {
@@ -457,9 +460,11 @@ class Linker {
       const evidence = this.evidenceFor(file, include.loc, url);
       const id = this.component("template", found.templateFile ?? found.file, url!, evidence, found.templateFile);
       this.relate("component-contains", at.owner, id, [evidence]);
-      this.render(found, id, at.contexts, states);
+      if (this.rendering.has(found.key)) this.diagnose("info", "recursive-template", `Template ${url} includes itself: only its first level is analyzed`, file, include.loc);
+      else this.render(found, id, at.contexts, states);
     }
     for (const event of html.events) this.pending.push({ event, file, owner: scopes[event.scope]!.owner, contexts: scopes[event.scope]!.contexts, states });
+    this.rendering.delete(template.key);
   }
 
   // ---------- components ----------
@@ -580,7 +585,7 @@ class Linker {
       for (const fact of facts.routes) {
         if (fact.router === "ngRoute") {
           const path = fixed(this.value(fact.url!, file));
-          if (path !== undefined) this.route(file, fact, path, undefined);
+          if (path !== undefined) this.route(file, fact, parseRouteUrl(path, fact.optionalParams), undefined);
           else this.raise("dynamic-route", "dynamic-route-path", "The path of an ngRoute route is built at runtime", file, fact.loc);
           continue;
         }
@@ -615,7 +620,7 @@ class Linker {
     }
     if (!raw) {
       // Same URL as the parent: it is another view of that route, not a route.
-      this.stateRoutes.set(name, { ...(above?.id ? { id: above.id } : {}), path: above?.path ?? "" });
+      this.stateRoutes.set(name, { ...(above?.id ? { id: above.id } : {}), path: above?.path ?? "", params: above?.params ?? [] });
       const target = above?.id ? this.routes.get(above.id) : undefined;
       const components = this.routeViews(fact, file, `state ${name}`, target?.id, [name]);
       if (target) {
@@ -631,8 +636,9 @@ class Linker {
     }
     const own = parseRouteUrl(raw, fact.optionalParams);
     const path = own.absolute || !above ? own.path : joinPath(above.path, own.path);
-    const id = this.route(file, fact, path, above?.id, name);
-    this.stateRoutes.set(name, { id, path });
+    const params = own.absolute || !above ? own.params : [...above.params, ...own.params];
+    const id = this.route(file, fact, { path, params }, above?.id, name);
+    this.stateRoutes.set(name, { id, path, params });
     // Layout states without URL are also on screen.
     for (let p = parent; p && !this.stateRoutes.get(p)?.id; p = parentOf(states.get(p)!.fact)) {
       const layout = this.orphanViews.get(p) ?? [];
@@ -644,13 +650,11 @@ class Linker {
 
   private readonly orphanViews = new Map<string, string[]>();
 
-  private route(file: string, fact: RouteFact, rawPath: string, parentId: string | undefined, name?: string): string {
-    const parsed = parseRouteUrl(rawPath, fact.optionalParams);
-    const path = normalizeRoutePattern(parsed.path);
+  private route(file: string, fact: RouteFact, url: { path: string; params: RouteParam[] }, parentId: string | undefined, name?: string): string {
+    const path = normalizeRoutePattern(url.path);
     const id = routeId(path);
     const evidence = this.evidenceFor(file, fact.loc, name ?? path, { ...(fact.dynamicRedirect ? { note: "redirectTo is decided at runtime" } : {}) });
     if (fact.dynamicRedirect) this.raise("dynamic-route", "dynamic-redirect", `Route ${path} decides its redirection at runtime`, file, fact.loc, "info", { routes: [id] });
-    const params: RouteParam[] = parsed.params;
     const known = this.routes.get(id);
     if (known) {
       known.evidence = union(known.evidence, [evidence]);
@@ -662,7 +666,7 @@ class Linker {
       if (!known.lazy) delete known.lazy;
     } else {
       this.routes.set(id, {
-        id, path, ...(name ? { name } : {}), params, ...(parentId && parentId !== id ? { parentId } : {}), abstract: fact.abstract,
+        id, path, ...(name ? { name } : {}), params: url.params, ...(parentId && parentId !== id ? { parentId } : {}), abstract: fact.abstract,
         ...(fact.lazy ? { lazy: true } : {}), componentIds: [], origin: "static", evidence: [evidence],
       });
     }

@@ -296,6 +296,15 @@ test("ui-router: absolute URLs, regular expressions with braces, future states a
   assert.deepEqual(codes(o).filter((c) => /state/.test(c)).sort(), ["dynamic-state", "parent-state-not-found"]);
 });
 
+test("ui-router: example values satisfy the declared type, also in inherited parameters", async () => {
+  const o = await code(`app.config(function ($stateProvider) {
+    $stateProvider.state("day", { url: "/day/{on:date}" }).state("day.tag", { url: "/{tag:[a-z]+}" }).state("odd", { url: "/odd/{code:[A-Z]{3}}" });
+  });`);
+  const params = (path: string): unknown => o.inventory.routes.find((r) => r.path === path)!.params;
+  assert.deepEqual(params("/day/:on/:tag"), [{ name: "on", optional: false, example: "2026-01-15" }, { name: "tag", optional: false, example: "example" }]);
+  assert.deepEqual(params("/odd/:code"), [{ name: "code", optional: false }]);
+});
+
 test("an abstract parent and its child with an empty URL are one route, named after the visible one", async () => {
   const o = await code(`app.config(function ($stateProvider) {
     $stateProvider.state("shop", { url: "/shop", abstract: true, template: "<ui-view></ui-view>" }).state("shop.home", { url: "", template: "<p>home</p>" });
@@ -399,6 +408,17 @@ test("inline templates, $templateCache, ng-include, nested controllers and direc
   assert.deepEqual(targets(o, 'element.on("drop")'), ["request POST /upload"]);
   assert.equal(codes(o).filter((c) => c === "dynamic-template").length, 1);
   assert.ok(!codes(o).includes("handler-not-found"));
+});
+
+test("a template that includes itself, directly or through another, ends and is reported", async () => {
+  const o = await code('app.controller("NodeCtrl", function () { this.open = function () {}; });', {
+    "tree.html": `<li ng-controller="NodeCtrl as n"><a ng-click="n.open()">x</a><div ng-include="'branch.html'"></div></li>`,
+    "branch.html": `<ul ng-controller="NodeCtrl as b"><li ng-include="'tree.html'"></li></ul>`,
+    "index.html": `<div ng-app="app"><div ng-include="'tree.html'"></div></div>`,
+  });
+  assertClosed(o);
+  assert.ok(codes(o).includes("recursive-template"));
+  assert.ok(action(o, "n.open()"));
 });
 
 test("templates that are missing, ambiguous or in Pug are reported", async () => {

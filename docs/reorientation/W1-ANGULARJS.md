@@ -28,6 +28,7 @@ Los tres son JavaScript puro. Babel sustituye al `acorn` que proponía WORKSTREA
 ## Criterios
 
 - Un valor que ocupa un segmento entero de la URL es un parámetro (`"/contacts/" + id` → `/contacts/:id`). En cualquier otro caso la URL queda con comodín, `resolved: false` y una `Unknown`.
+- Una plantilla que se incluye a sí misma se analiza una vez y se avisa con `recursive-template`.
 - Dos estados de ui-router con la misma URL son una sola ruta, porque `routeId` depende solo del patrón.
 - Una petición hecha fuera de un servicio registrado se agrupa en un servicio `<componente>:$http`.
 - `destructive` es verdadero si la acción alcanza una petición que cambia datos (salvo sesión o búsqueda) o, con destino desconocido, si su nombre indica borrado.
