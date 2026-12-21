@@ -47,7 +47,7 @@ La captura ocupa alrededor del 95 % del tiempo sin IA. En `feature` la mediana p
 
 | Ejecución | Total | Exploración | Rutas verificadas | Estados verificados | Llamadas a IA |
 |---|---|---|---|---|---|
-| Completa | 7954 (7866–8451) | 7891 (7790–8334) | 7 de 7 | 9 de 9 | 0 |
+| Completa | 8145 (8063–8349) | 8069 (7997–8244) | 7 de 7 | 9 de 9 | 0 |
 | Repetida con el snapshot ya guardado | 0 (0–0) | no se ejecuta | — | — | 0 |
 
 **No es la velocidad del producto.** El runtime, los mocks, el explorador y el almacén son los dobles de W8 (`packages/core/src/qa`), que reproducen flujos ya grabados, y el almacén está en memoria. Tampoco se puede comparar con 2.1: es otra app, con otro número de capturas. Sirve para comprobar que la medición funciona de extremo a extremo y para repetirla, sin cambios, con los módulos reales. El arranque del navegador que averigua su versión queda fuera de las fases.
@@ -88,22 +88,25 @@ El primero mide checkout, instalación, build, arranque, captura y comparación 
 
 La suite `v2Acceptance` (`packages/core/src/qa/acceptance.ts`) recibe los puertos v1 y se ejecuta hoy con los dobles. El integrador la llama con los módulos reales desde `v2-acceptance.e2e.ts`.
 
-| Caso del plan | Con los dobles | Con los módulos reales |
+La tercera columna es una **prueba local, sin fusionar nada**, del 21 de diciembre de 2026: esta rama más W1 `3a52510`, W2 `27388bd`, W3 `a54028c`, W5 `f3d8109` y W6 `4a6536d` en un árbol de trabajo desechable. El runtime, los mocks, el almacén y el comparador eran los reales, a la vez (19 de 19); el explorador seguía siendo el doble, porque W4 no existe todavía. El adaptador de W1 se probó aparte (7 de 7 revisiones). «Sí» significa que pasó ahí, no que esté integrado: hay que repetirlo en la rama de integración.
+
+| Caso del plan | Con los dobles | Prueba local con los módulos reales |
 |---|---|---|
-| Rutas anidadas, parámetros y carga diferida | Sí | Pendiente de W2–W4 |
-| Análisis estático de las 7 revisiones | Casos listos (`qaAdapterCases`) | Pendiente de W1 |
-| Login correcto, rechazado y sin sesión | Sí | Pendiente de W3 y W4 |
-| CRUD, reset y sesiones aisladas | Sí | Pendiente de W3 |
+| Rutas anidadas, parámetros y carga diferida | Sí | Sí con W2 y W3; pendiente de W4 |
+| Análisis estático de las 7 revisiones | Casos listos (`qaAdapterCases`) | Sí con W1 |
+| Login correcto, rechazado y sin sesión | Sí | Sí con W3; pendiente de W4 |
+| CRUD, reset y sesiones aisladas | Sí | CRUD, sí con W3; reset y aislamiento, solo en sus pruebas |
 | Modal y pestaña | Sí | Pendiente de W4 |
-| Respuesta vacía y error 500 | Sí | Pendiente de W3 y W4 |
-| Mock que falta: bloqueado, nunca retirado | Sí | Pendiente de W3–W5 |
-| Cambio de CSS: mismos estados, solo cambian píxeles | Sí, comparando los PNG | Pendiente de W5 (`visual-only`) |
-| Ruta añadida y ruta retirada | Sí | Pendiente de W4 y W5 |
-| Cambio de navegación | Sí, comparando transiciones | Pendiente de W5 (`transitions.changed`) |
-| Build fallido | Sí | Pendiente de W2 |
-| Cancelar durante el build y durante la exploración | Sí | Pendiente de W2 y W4 |
-| Sin tráfico fuera del navegador (servidor testigo) | Sí | Pendiente de W3 |
-| Cero IA (CLI de IA sustituidos por testigos) | Sí | Pendiente de integración |
+| Respuesta vacía y error 500 | Sí | Sí con W3; pendiente de W4 |
+| Mock que falta: bloqueado, nunca retirado | Sí | Sí con W3 y W5; pendiente de W4 |
+| Cambio de CSS: mismos estados, solo cambian píxeles | Sí, comparando los PNG | Sí con W5 (`visual-only`) |
+| Ruta añadida y ruta retirada | Sí | Sí con W5; pendiente de W4 |
+| Cambio de navegación | Sí, comparando transiciones | Sí con W5 (`transitions.changed`) |
+| Build fallido | Sí | Sí con W2 |
+| Cancelar durante el build y durante la exploración | Sí | Build, sí con W2; exploración, pendiente de W4 |
+| Sin tráfico fuera del navegador (servidor testigo) | Sí | Sí con W3 |
+| Archivos de la app sin mock; una ruta del backend que lo parece, bloqueada | Sí | Sí con W3 |
+| Cero IA (CLI de IA sustituidos por testigos) | Sí | Sí con W2, W3 y W5; sin el pipeline |
 | Estado retirado en el motor legacy | — | Sí (`legacy-regression.e2e.ts`) |
 | App AngularJS real del propietario | — | Pendiente: solo en local |
 
