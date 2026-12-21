@@ -87,7 +87,7 @@ El aislamiento necesita `unshare` (util-linux) y uno de `ip`, `ifconfig`, `perl`
 ## Límites conocidos
 
 - **`install` tiene red y ejecuta scripts de dependencias.** No es un entorno para código en el que no confías: los comandos corren con tu usuario y pueden leer los archivos que tú puedes leer, aunque `HOME` apunte a una carpeta vacía.
-- `git worktree add` anota el worktree en `.git/worktrees` mientras dura la sesión. No cambian archivos, índice, ramas ni `HEAD`.
+- `git worktree add` anota el worktree en `.git/worktrees` mientras dura la sesión. No cambian archivos, índice, ramas ni `HEAD`. ChipChop los registra de uno en uno y, si otro proceso está registrando el suyo en ese instante, lo reintenta.
 - Los registros privados de npm no funcionan sin `passEnv`, porque no se lee `~/.npmrc`. `passEnv` solo llega a `install`.
 - Un build que descarga algo falla (por ejemplo, fuentes en línea de Angular). Hay que pasar esa descarga a `install`.
 - No se inicializan submódulos. `SourceTree` no lista enlaces simbólicos ni submódulos y ve los punteros de Git LFS, no su contenido.

@@ -11,7 +11,7 @@ import {
   type RuntimeSession,
 } from "../contracts/index.js";
 import { createMetricsRecorder } from "../metrics/recorder.js";
-import { ownedName } from "./git.js";
+import { addWorktree, openRepository, ownedName, prepareCacheDir, removeWorktree } from "./git.js";
 import { GitRuntimeProvider, recipeCommands, resolveRevision, type GitRuntimeOptions, type GitRuntimeSession, type UnisolatedConsent } from "./index.js";
 import { openSandbox } from "./sandbox.js";
 
@@ -375,6 +375,39 @@ test("worktrees left by a process that no longer exists are removed; the user's 
   assert.equal(existsSync(left), false);
   await session.dispose();
   assert.deepEqual(readdirSync(join(app.dir, ".git", "worktrees")), ["wt"], "the user's worktree is still registered");
+});
+
+test("many worktrees of the same repository are created and removed at the same time", async () => {
+  const app = makeApp();
+  const repo = await openRepository(app.dir);
+  await prepareCacheDir(app.dir);
+  const { commit } = await resolveRevision(app.dir, "main");
+  await Promise.all(Array.from({ length: 16 }, async (_, index) => {
+    const dir = await addWorktree(repo, app.dir, commit, { empty: index % 4 === 0 });
+    assert.equal(existsSync(join(dir, "server.mjs")), index % 4 !== 0);
+    await removeWorktree(repo, dir);
+  }));
+  assert.equal(app.git("worktree", "list", "--porcelain").match(/^worktree /gm)?.length, 1);
+});
+
+test("a worktree that another process has half registered only delays the checkout", async () => {
+  const app = makeApp();
+  const repo = await openRepository(app.dir);
+  await prepareCacheDir(app.dir);
+  const { commit } = await resolveRevision(app.dir, "main");
+  const other = join(repo.commonDir, "worktrees", "other");
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, "gitdir"), join(app.dir, "..", "other", ".git") + "\n");
+  writeFileSync(join(other, "HEAD"), commit + "\n");
+  // Created but not written yet: git answers "failed to read .../commondir".
+  writeFileSync(join(other, "commondir"), "");
+  assert.throws(() => app.git("worktree", "add", "--detach", join(app.dir, "direct"), commit), /commondir/);
+  const [dir] = await Promise.all([
+    addWorktree(repo, app.dir, commit, {}),
+    delay(150).then(() => writeFileSync(join(other, "commondir"), "../..\n")),
+  ]);
+  assert.ok(existsSync(join(dir, "server.mjs")));
+  await removeWorktree(repo, dir);
 });
 
 test("the measured phases are valid run metrics", async () => {

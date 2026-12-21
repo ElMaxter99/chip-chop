@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promi
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { STORAGE_LAYOUT_VERSION, contentHash, repoIdFromRootCommit, storageLayout, type CommitSha, type ProjectRevision } from "../contracts/index.js";
 
 /** Variables that would point git at another repository, e.g. when ChipChop runs from a git hook. */
@@ -97,16 +98,44 @@ export async function prepareCacheDir(projectDir: string): Promise<void> {
 
 // ---------- Worktrees ----------
 
+/**
+ * `git worktree add` and `remove` read the folders of every other worktree and fail when one of
+ * them is half created. Sessions run in parallel (base and head), so these steps go one by one.
+ */
+const registrations = new Map<string, Promise<unknown>>();
+
+function oneByOne<T>(repo: Repository, step: () => Promise<T>): Promise<T> {
+  const turn = (registrations.get(repo.commonDir) ?? Promise.resolve()).then(step, step);
+  registrations.set(repo.commonDir, turn.catch(() => undefined));
+  return turn;
+}
+
+/** Another process can still be registering its own worktree at that moment. */
+const collidedWithAnother = (error: unknown): boolean => error instanceof Error && /worktrees[\\/].*[\\/](commondir|gitdir|HEAD)\b/.test(error.message);
+
+async function registerWorktree(repo: Repository, args: string[], signal?: AbortSignal): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return void await git(repo.root, args, signal);
+    } catch (error) {
+      if (attempt === 5 || !collidedWithAnother(error)) throw error;
+      await setTimeout(100 * attempt, undefined, signal ? { signal } : {});
+    }
+  }
+}
+
 export async function addWorktree(repo: Repository, projectDir: string, commit: CommitSha, options: { empty?: boolean; signal?: AbortSignal }): Promise<string> {
   const parent = await realpath(storageLayout(projectDir).cache.worktrees);
   const dir = join(parent, ownedName("wt"));
+  const config = [
+    // The user's post-checkout hook is not covered by the execution consent.
+    "-c", `core.hooksPath=${join(parent, ".no-hooks")}`,
+    ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
+  ];
   try {
-    await git(repo.root, [
-      // The user's post-checkout hook is not covered by the execution consent.
-      "-c", `core.hooksPath=${join(parent, ".no-hooks")}`,
-      ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
-      "worktree", "add", "--detach", "--force", ...(options.empty ? ["--no-checkout"] : []), dir, commit,
-    ], options.signal);
+    await oneByOne(repo, () => registerWorktree(repo, [...config, "worktree", "add", "--detach", "--force", "--no-checkout", dir, commit], options.signal));
+    // Same step git does by itself; apart, so that a big checkout does not hold up other sessions.
+    if (!options.empty) await git(dir, [...config, "reset", "--hard", "--quiet", "--no-recurse-submodules"], options.signal);
   } catch (error) {
     await removeWorktree(repo, dir);
     throw error;
@@ -115,7 +144,11 @@ export async function addWorktree(repo: Repository, projectDir: string, commit: 
 }
 
 /** Removes only this worktree. Never `git worktree prune`: it would also touch the user's own ones. */
-export async function removeWorktree(repo: Repository, dir: string): Promise<void> {
+export function removeWorktree(repo: Repository, dir: string): Promise<void> {
+  return oneByOne(repo, () => unregisterWorktree(repo, dir));
+}
+
+async function unregisterWorktree(repo: Repository, dir: string): Promise<void> {
   const link = await readFile(join(dir, ".git"), "utf8").catch(() => "");
   const target = /^gitdir: (.+)$/m.exec(link)?.[1]?.trim();
   const admin = target ? resolve(dir, target) : join(repo.commonDir, "worktrees", basename(dir));
