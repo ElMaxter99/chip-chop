@@ -3,12 +3,13 @@ import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { chromium, type Page } from "playwright";
 import { after, before, test } from "node:test";
 import { angularJsDemoModules, angularJsInstalled } from "../demoRepo.js";
 import type { FixtureSet, MockHandler, RuntimeSessionInfo } from "../contracts/index.js";
 import { FakeRuntimeProvider } from "../contracts/testing/fakes.js";
 import { sampleFixtureSet, sampleRecipe, sampleRevision } from "../contracts/testing/fixtures.js";
-import { emptyScenario, errorScenario, loadingScenario, sealFixtureSet, withHandler } from "../mocks/index.js";
+import { StatefulMockEngine, demoNetworkPolicy, emptyScenario, errorScenario, loadingScenario, sealFixtureSet, withHandler } from "../mocks/index.js";
 import { openDemo, type DemoOptions, type DemoSession } from "./index.js";
 
 if (!angularJsInstalled() && process.env.CI) throw new Error('AngularJS is missing: run "npm install --prefix examples/angularjs-demo"');
@@ -106,10 +107,12 @@ function agenda(session: FixtureSet["session"] = { kind: "anonymous" }): Fixture
   });
 }
 const loggedIn = () => agenda(sampleFixtureSet().session);
+/** The app's real templates; nothing else passes by XHR. */
+const policy = demoNetworkPolicy({ staticFiles: Object.keys(FILES).filter((path) => path.endsWith(".html")) });
 const SEED = ["Lucía Ejemplo", "Marcos Ficticio", "Irene Inventada"];
 
 async function withDemo(options: Partial<DemoOptions>, run: (demo: DemoSession) => Promise<void>): Promise<void> {
-  const demo = await openDemo({ runtime, fixtures: loggedIn(), ...options });
+  const demo = await openDemo({ runtime, fixtures: loggedIn(), policy, ...options });
   try {
     await run(demo);
   } finally {
@@ -279,6 +282,17 @@ test("redirects inside the app still work, from the server and from a mock", { s
   });
 });
 
+test("an API path that looks like a file never reaches the app's server", { skip }, async () => {
+  await withDemo({}, async (demo) => {
+    await seeList(demo, SEED);
+    appHits.length = 0;
+    const paths = ["/api/report.html", "/api/chart.svg", "/api/i18n/es.json"];
+    assert.deepEqual(await demo.page.evaluate((all) => Promise.all(all.map((p) => fetch(p).then(() => "ok", () => "blocked"))), paths), ["blocked", "blocked", "blocked"]);
+    assert.equal(demo.missing().length, 3);
+    assert.deepEqual(appHits, []);
+  });
+});
+
 test("a mocked POST that redirects to a static file only reads it", { skip }, async () => {
   const fixtures = withHandler(loggedIn(), handler("export", "POST", "/api/export", { kind: "static", response: { status: 303, headers: { Location: "/views/list.html" } } }));
   await withDemo({ fixtures }, async (demo) => {
@@ -289,16 +303,72 @@ test("a mocked POST that redirects to a static file only reads it", { skip }, as
   });
 });
 
-test("closing the mocks leaves the page without network; detaching removes the interception", { skip }, async () => {
+test("closing the mocks leaves the page without network", { skip }, async () => {
   await withDemo({}, async (demo) => {
     await seeList(demo, SEED);
     await demo.mocks.close();
     assert.equal(await demo.page.evaluate(() => fetch("/index.html").then(() => "ok", () => "blocked")), "blocked");
-    await demo.reset();
-    const detach = await demo.mocks.attach(demo.page.context());
-    await detach();
-    await seeList(demo, SEED);
   });
+});
+
+test("a context stays blocked after detach and after a failed attach, and can be attached again", { skip }, async () => {
+  // A plain browser: only the interception protects it, not the isolation arguments of the demo.
+  const browser = await chromium.launch();
+  try {
+    const engine = new StatefulMockEngine();
+    const appOrigin = new URL(runtime.baseUrl!).origin;
+    const openMocks = (sessionId: string) => engine.openSession({ fixtures: loggedIn(), sessionId, policy, appOrigin });
+    for (const failure of [undefined, "addInitScript", "routeWebSocket"] as const) {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const session = await openMocks("first");
+      let page: Page | undefined;
+      if (failure) {
+        const original = context[failure];
+        context[failure] = async () => { throw new Error("attach broke"); };
+        await assert.rejects(session.attach(context), /attach broke/);
+        context[failure] = original as never;
+        if (failure === "routeWebSocket") {
+          await assert.rejects(context.newPage(), /closed/, "without the socket barrier the context is closed");
+          continue;
+        }
+      } else {
+        const detach = await session.attach(context);
+        page = await context.newPage();
+        await page.goto(appOrigin);
+        await page.getByRole("listitem").first().waitFor();
+        await detach();
+      }
+      page ??= await context.newPage();
+      appHits.length = 0;
+      outsideHits.length = 0;
+      const results: string[] = await page.evaluate(async (targets) => {
+        const out: string[] = [];
+        for (const url of targets) {
+          out.push(await fetch(url, { mode: "no-cors" }).then(() => "ok", () => "blocked"));
+          out.push(await new Promise<string>((done) => {
+            const socket = new WebSocket(url.replace("http", "ws"));
+            socket.onclose = (event) => done(event.code === 1008 ? "blocked" : `closed ${event.code}`);
+          }));
+        }
+        return out;
+      }, [`${appOrigin}/index.html`, `${outsideUrl}/after`]);
+      assert.deepEqual(results, ["blocked", "blocked", "blocked", "blocked"], failure ?? "detach");
+      await assert.rejects(page.goto(appOrigin));
+      assert.deepEqual([...appHits, ...outsideHits], []);
+
+      await (await openMocks("second")).attach(context);
+      const next = await context.newPage();
+      await next.goto(appOrigin);
+      await next.getByRole("listitem").first().waitFor();
+      await context.close();
+    }
+    const late = await browser.newContext();
+    await late.newPage();
+    await assert.rejects((await openMocks("late")).attach(late), /before opening pages/);
+    await assert.rejects(late.newPage(), /closed/);
+  } finally {
+    await browser.close();
+  }
 });
 
 test("the demo refuses a runtime that is not ready or not local", { skip }, async () => {

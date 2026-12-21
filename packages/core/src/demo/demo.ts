@@ -6,7 +6,10 @@ export interface DemoOptions {
   /** A `ready` runtime session (W2). The demo does not stop it. */
   runtime: RuntimeSessionInfo;
   fixtures: FixtureSet;
-  /** Default: `demoNetworkPolicy()`. */
+  /**
+   * Default: `demoNetworkPolicy()`, which lets no XHR through. Apps that load templates with XHR (AngularJS)
+   * need `demoNetworkPolicy({ staticFiles: staticFilesIn(servedDir) })`.
+   */
   policy?: NetworkPolicy;
   /** Path opened first and after each reset, e.g. `/#!/contacts`. */
   startPath?: string;

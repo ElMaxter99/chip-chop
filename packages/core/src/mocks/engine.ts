@@ -84,7 +84,8 @@ export class StatefulMockSession implements MockSession {
 
   /**
    * Installs interception plus the fictitious session, clock and random seed of the scenario.
-   * Attach before opening the app. The context must be created with `serviceWorkers: "block"`.
+   * Attach before opening the app. Detaching, or a failed attach, leaves the context without any network.
+   * The context must be created with `serviceWorkers: "block"`.
    */
   attach(context: BrowserContext): Promise<() => Promise<void>> {
     if (this.closing.signal.aborted) return Promise.reject(new Error(`mock session ${this.sessionId} is closed`));

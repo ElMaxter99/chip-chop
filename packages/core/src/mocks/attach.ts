@@ -11,39 +11,49 @@ export interface AttachHost {
 
 const RESOURCE_TYPES = new Set<ResourceType>(["document", "xhr", "fetch", "script", "stylesheet", "image", "font", "media", "websocket", "eventsource"]);
 const MAX_REDIRECTS = 10;
+/** Contexts whose pages all opened behind the barriers. */
+const protectedContexts = new WeakSet<BrowserContext>();
 
 export async function attachToContext(context: BrowserContext, host: AttachHost): Promise<() => Promise<void>> {
-  let attached = true;
+  const detached = new AbortController();
+  const closed = AbortSignal.any([host.closed, detached.signal]);
+  const live: AttachHost = {
+    ...host,
+    closed,
+    handle: (request) => (closed.aborted ? Promise.reject(new Error("mock session detached")) : host.handle(request)),
+  };
   let seedUrl: string | undefined;
 
   const onRoute = async (route: Route, request: Request): Promise<void> => {
     try {
       if (request.url() === seedUrl) return await route.fulfill({ contentType: "text/html", body: "<!doctype html>" });
       if (/^(?:data|blob|about):/.test(request.url())) return await route.continue();
-      await respond(route, toIntercepted(request), host);
+      await respond(route, toIntercepted(request), live);
     } catch {
       // Page gone, session closed or static server down. Whatever it was, the request must not go out.
       await route.abort("failed").catch(() => {});
     }
   };
   const onSocket = async (socket: WebSocketRoute): Promise<void> => {
-    if (!attached) return void socket.connectToServer();
-    await host.handle({ method: "GET", url: socket.url(), headers: {}, resourceType: "websocket" }).catch(() => {});
+    await live.handle({ method: "GET", url: socket.url(), headers: {}, resourceType: "websocket" }).catch(() => {});
     await socket.close({ code: 1008, reason: "blocked by chip-chop" }).catch(() => {});
   };
 
-  const detach = async (): Promise<void> => {
-    attached = false;
-    await context.unroute("**/*", onRoute);
-  };
-  await context.route("**/*", onRoute);
+  // The barriers are never removed: without a session they block everything, so a context that stays open
+  // has no network. Attaching another session to it works, because the newest route answers first.
+  const detach = async (): Promise<void> => detached.abort();
   try {
+    // Playwright replaces WebSocket when a page loads: in one that is already open, sockets would be real.
+    if (!protectedContexts.has(context) && context.pages().length) throw new Error("attach the mock session before opening pages in the context");
+    await context.route("**/*", onRoute);
     await context.routeWebSocket(/.*/, onSocket);
+    protectedContexts.add(context);
     await context.clock.setFixedTime(new Date(host.fixtures.clock.fixedTime));
     await context.addInitScript(seedRandom, host.fixtures.seed);
     await seedSession(context, host, (url) => { seedUrl = url; });
   } catch (error) {
-    await detach().catch(() => {});
+    await detach();
+    if (!protectedContexts.has(context)) await context.close().catch(() => {}); // a barrier is missing: do not leave it usable
     throw error;
   }
   return detach;

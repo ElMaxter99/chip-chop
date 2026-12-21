@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { DEFAULT_NETWORK_POLICY, validateContract, type FixtureSet, type InterceptedRequest, type MockHandler, type MockSession, type NetworkPolicy } from "../contracts/index.js";
 import { mockEngineConformance } from "../contracts/testing/conformance.js";
 import { sampleFixtureSet } from "../contracts/testing/fixtures.js";
-import { StatefulMockEngine, demoNetworkPolicy, emptyScenario, errorScenario, loadingScenario, sealFixtureSet, withHandler } from "./index.js";
+import { StatefulMockEngine, demoNetworkPolicy, emptyScenario, errorScenario, loadingScenario, sealFixtureSet, staticFilesIn, withHandler } from "./index.js";
 
 mockEngineConformance(() => new StatefulMockEngine());
 
@@ -126,19 +129,38 @@ test("CORS: preflight and cross-origin answers; a preflight without handler is b
 });
 
 test("policy: only reads pass, and a pattern without origin is limited to the app", async () => {
-  const s = await open(agenda(), demoNetworkPolicy(["/legacy/**", "https://fonts.example.com/**"]));
+  const s = await open(agenda(), demoNetworkPolicy({ staticFiles: ["/views/home.html", "/i18n/es.json"], passthrough: ["/legacy/**", "https://fonts.example.com/**"] }));
   const kind = async (method: InterceptedRequest["method"], url: string, resourceType: InterceptedRequest["resourceType"] = "xhr") => {
     const d = await send(s, method, url, undefined, { resourceType });
     return "kind" in d ? d.kind : "fulfill";
   };
   assert.equal(await kind("GET", "/views/home.html"), "passthrough");
   assert.equal(await kind("GET", "/i18n/es.json"), "passthrough");
+  for (const api of ["/api/report.html", "/api/chart.svg", "/api/i18n/es.json", "/data/users.json", "/views/other.html"]) assert.equal(await kind("GET", api), "blocked", api);
   assert.equal(await kind("GET", "/legacy/data"), "passthrough");
   assert.equal(await kind("GET", "https://fonts.example.com/a.css"), "passthrough");
   assert.equal(await kind("GET", "https://evil.example.net/views/home.html"), "blocked");
   assert.equal(await kind("GET", "https://evil.example.net/legacy/data"), "blocked");
   assert.equal(await kind("POST", "/views/home.html"), "blocked");
   assert.equal(await kind("POST", "/login", "document"), "blocked");
+});
+
+test("without known files nothing passes by XHR, whatever its extension", async () => {
+  const s = await open(agenda(), demoNetworkPolicy());
+  for (const path of ["/views/home.html", "/logo.svg", "/i18n/es.json"]) assert.equal((await send(s, "GET", path) as { reason: string }).reason, "missing-mock");
+});
+
+test("staticFilesIn lists what is really served, without hidden files, dependencies or links", () => {
+  const dir = mkdtempSync(join(tmpdir(), "chipchop-static-"));
+  try {
+    for (const file of ["index.html", "views/mi vista.html", "i18n/es.json", ".env.json", ".git/x.html", "node_modules/a/b.html", "app.js"]) {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), "");
+    }
+    assert.deepEqual(staticFilesIn(dir), ["/i18n/es.json", "/index.html", "/views/mi%20vista.html"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a broad mock does not replace the app's own page or scripts", async () => {

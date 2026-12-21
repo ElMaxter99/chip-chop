@@ -5,18 +5,19 @@ Implementa los puertos `MockEngine` y `MockSession` de los [contratos v1](../adr
 ## Uso
 
 ```ts
-import { demoNetworkPolicy, loadFixtureSets, withHandler } from "./mocks/index.js";
+import { demoNetworkPolicy, loadFixtureSets, staticFilesIn, withHandler } from "./mocks/index.js";
 import { openDemo } from "./demo/index.js";
 
 const [fixtures] = loadFixtureSets(projectDir);            // .chipchop/fixtures/<escenario>.fixtures.json
-const demo = await openDemo({ runtime: await session.whenReady(), fixtures, startPath: "/#!/contacts", headed: true });
+const policy = demoNetworkPolicy({ staticFiles: staticFilesIn(servedDir), passthrough: config.passthrough });
+const demo = await openDemo({ runtime: await session.whenReady(), fixtures, policy, startPath: "/#!/contacts", headed: true });
 demo.missing();                                            // Unknown[] «missing-fixture»
 await demo.reset({ fixtures: withHandler(demo.fixtures, handler) }); // resolver y reintentar
 await demo.reset();                                        // vuelve a la semilla
 await demo.close();
 ```
 
-Quien no use la demo (W4) crea el navegador con `ISOLATED_BROWSER_ARGS`, el contexto con `serviceWorkers: "block"` y llama a `session.attach(context)` antes de abrir la app.
+Quien no use la demo (W4) crea el navegador con `ISOLATED_BROWSER_ARGS`, el contexto con `serviceWorkers: "block"` y llama a `session.attach(context)` antes de abrir ninguna página; si ya hay alguna, `attach` falla y cierra el contexto.
 
 ## Reglas
 
@@ -30,7 +31,9 @@ Quien no use la demo (W4) crea el navegador con `ISOLATED_BROWSER_ARGS`, el cont
 
 **Bloqueos.** Mismo origen: `missing-mock`. Otro origen: `egress-denied`. WebSocket y EventSource: `unsupported-protocol`. Una llamada de API bloqueada lleva su `Unknown`, una por endpoint: los ids de la ruta se reducen a `:id` y los valores de la query no aparecen.
 
-**Red.** `DEFAULT_NETWORK_POLICY` no deja pasar nada por XHR, y AngularJS carga así sus plantillas. La demo usa `demoNetworkPolicy()`, que añade `.html`, `.svg` y los JSON de `assets`, `static`, `i18n`, `locales` y `lang` del propio origen; acepta los patrones `passthrough` de `config.yaml`. Solo pasan lecturas (GET y HEAD). Cada salto de una redirección vuelve a pasar por la política. Los archivos permitidos los pide Node, así que el navegador de la demo funciona sin resolver ningún nombre.
+**Red.** `DEFAULT_NETWORK_POLICY` no deja pasar nada por XHR, y AngularJS carga así sus plantillas. `demoNetworkPolicy()` añade solo rutas concretas: los archivos que existen en la carpeta servida (`staticFilesIn`) y los patrones `passthrough` que autoriza la persona. La extensión no basta: `/api/informe.html` se bloquea si no es un archivo conocido. Con un servidor propio de la app o con archivos montados bajo otro prefijo no hay carpeta que listar, y hay que declararlos en `passthrough`. Solo pasan lecturas (GET y HEAD). Cada salto de una redirección vuelve a pasar por la política. Los archivos permitidos los pide Node, así que el navegador de la demo funciona sin resolver ningún nombre.
+
+**Desacoplar.** Tras `detach()`, `close()` o un `attach` fallido, el contexto se queda sin red: las barreras no se retiran. Si faltó por instalar alguna, el contexto se cierra. Se le puede acoplar otra sesión.
 
 **Datos (`crud`).** `POST` crea (201) y continúa los ids de la semilla (`c-003` → `c-004`, `3` → `4`; si no hay patrón, se derivan de `seed`). Un id borrado no se reutiliza. `PUT` sustituye; `PATCH` y `POST` sobre un elemento cambian solo lo enviado. `DELETE` da 204; un id que no existe, 404.
 

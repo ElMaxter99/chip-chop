@@ -3,4 +3,4 @@ export { InvalidFixturesError, StatefulMockEngine, StatefulMockSession } from ".
 export { emptyScenario, errorScenario, loadFixtureSets, loadingScenario, sealFixtureSet, withHandler, writeFixtureSet } from "./fixtures.js";
 export { inventoryCalls, openApiCalls, reconcileFixtures, type KnownCall, type Reconciliation } from "./infer.js";
 export { fixturesFromLegacy, fixturesFromLegacyFlows, type LegacyConversion } from "./legacy.js";
-export { ISOLATED_BROWSER_ARGS, demoNetworkPolicy } from "./policy.js";
+export { ISOLATED_BROWSER_ARGS, demoNetworkPolicy, staticFilesIn, type StaticAccess } from "./policy.js";

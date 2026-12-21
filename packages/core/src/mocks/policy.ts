@@ -1,3 +1,5 @@
+import { readdirSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { DEFAULT_NETWORK_POLICY, type InterceptedRequest, type NetworkPolicy } from "../contracts/index.js";
 import { matchUrl } from "../urlMatch.js";
 
@@ -24,23 +26,38 @@ export function allowedBy(policy: NetworkPolicy, appOrigin: string, req: Pick<In
   return undefined;
 }
 
+export interface StaticAccess {
+  /** URL paths of files that exist in what the app serves, e.g. `staticFilesIn(dir)`. */
+  staticFiles?: string[];
+  /** Patterns a person authorized: `passthrough` in config.yaml. */
+  passthrough?: string[];
+}
+
 /**
- * DEFAULT_NETWORK_POLICY plus the static files that apps load with XHR: AngularJS `templateUrl`,
- * inline SVG and translation JSON. `passthrough` takes the patterns of the same name in config.yaml.
+ * DEFAULT_NETWORK_POLICY plus the files that apps load with XHR, such as AngularJS `templateUrl` or
+ * translations. A file passes because it is known to exist or because someone authorized its path, never
+ * because of its extension: `/api/report.html` may well be a backend.
  */
-export function demoNetworkPolicy(passthrough: string[] = []): NetworkPolicy {
-  const patterns = ["/**.html", "/**.svg", "/**assets/**.json", "/**static/**.json", "/**i18n/**.json", "/**locale/**.json", "/**locales/**.json", "/**lang/**.json", ...passthrough];
+export function demoNetworkPolicy({ staticFiles = [], passthrough = [] }: StaticAccess = {}): NetworkPolicy {
+  const rule = (pattern: string, reason: string): NetworkPolicy["allow"][number] => ({ match: { kind: "url-pattern", pattern }, resourceTypes: ["xhr", "fetch"], reason });
   return {
     default: "deny",
     allow: [
       ...DEFAULT_NETWORK_POLICY.allow,
-      ...patterns.map((pattern) => ({
-        match: { kind: "url-pattern" as const, pattern },
-        resourceTypes: ["xhr" as const, "fetch" as const],
-        reason: `static file of the app loaded with XHR (${pattern})`,
-      })),
+      ...staticFiles.filter((path) => !/[*:]/.test(path)).map((path) => rule(path, "static file served by the app")), // * and : are pattern syntax
+      ...passthrough.map((pattern) => rule(pattern, `authorized in passthrough (${pattern})`)),
     ],
   };
+}
+
+/** URL paths of the templates, translations and similar files under the folder the app is served from. */
+export function staticFilesIn(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.(?:html?|svg|json|txt|xml)$/i.test(entry.name))
+    .map((entry) => relative(dir, join(entry.parentPath, entry.name)).split(sep))
+    .filter((parts) => !parts.some((part) => part.startsWith(".") || part === "node_modules"))
+    .map((parts) => `/${parts.map(encodeURIComponent).join("/")}`)
+    .sort();
 }
 
 /**
