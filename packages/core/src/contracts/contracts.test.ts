@@ -220,6 +220,38 @@ test("a failed build ends the runtime session without calling AI", async () => {
   assert.equal(resolver.calls, 0);
 });
 
+test("runtime isolation: unisolated runs need their own consent for the same recipe", async () => {
+  const revision = sampleRevision();
+  const consent = { scope: "execute" as const, commands: ["npm ci"], recipeHash: revision.buildRecipeHash, grantedAt: revision.resolvedAt, grantedBy: "user" as const };
+  const base = { projectDir: "/work/app", revision, recipe: sampleRecipe(), consent, reuseBuild: false };
+  const runtime = new FakeRuntimeProvider({ canIsolate: false });
+  const refused = await runtime.start(base);
+  await assert.rejects(refused.whenReady());
+  assert.equal(refused.info().failure?.code, "isolation-unavailable", "distinct from consent-missing");
+  const otherRecipe = await runtime.start({ ...base, unisolatedConsent: { scope: "run-unisolated", recipeHash: contentHash("another recipe"), grantedAt: revision.resolvedAt, grantedBy: "user" } });
+  assert.equal(otherRecipe.info().failure?.code, "isolation-unavailable");
+  const allowed = await runtime.start({ ...base, unisolatedConsent: { scope: "run-unisolated", recipeHash: revision.buildRecipeHash, grantedAt: revision.resolvedAt, grantedBy: "user" } });
+  assert.equal((await allowed.whenReady()).isolation, "unisolated");
+  assert.equal((await (await new FakeRuntimeProvider().start(base)).whenReady()).isolation, "isolated");
+  const noCommands = { ...base, recipe: { ...sampleRecipe(), install: undefined } };
+  assert.equal((await (await new FakeRuntimeProvider({ canIsolate: false }).start(noCommands)).whenReady()).isolation, "not-needed");
+});
+
+test("static files: full list for static serving, only confirmed candidates for a command server", async () => {
+  const revision = sampleRevision();
+  const consent = { scope: "execute" as const, commands: [], recipeHash: revision.buildRecipeHash, grantedAt: revision.resolvedAt, grantedBy: "user" as const };
+  const files = ["/app/views/list.html", "/app/views/detail.html"];
+  const start = (serve: ReturnType<typeof sampleRecipe>["serve"]) =>
+    new FakeRuntimeProvider({ files }).start({ projectDir: "/work/app", revision, recipe: { ...sampleRecipe(), serve }, consent, reuseBuild: false });
+  const asStatic = await start({ kind: "static", dir: "." });
+  assert.deepEqual(await asStatic.staticFiles!(), [...files].sort());
+  const asCommand = await start({ kind: "command", command: "npm start", url: "http://localhost:8080" });
+  assert.equal(await asCommand.staticFiles!(), undefined, "no candidates: nothing is allowed");
+  assert.deepEqual(await asCommand.staticFiles!(["/app/views/list.html", "/api/report.html"]), ["/app/views/list.html"]);
+  await asCommand.dispose();
+  await assert.rejects(asCommand.staticFiles!(["/app/views/list.html"]), "only a ready session answers");
+});
+
 // ---------- Metrics never invent numbers ----------
 
 test("metrics recorder measures phases and leaves the rest as not-measured", async () => {

@@ -93,7 +93,7 @@ Calculado por `storageLayout(projectDir)` (`contracts/storage.ts`, sin E/S):
 
 ### D6. Versionado de esquemas
 
-- `CONTRACTS_VERSION = "1.0.0"`; todo artefacto persistido lleva `schemaVersion`.
+- `CONTRACTS_VERSION` empezó en `"1.0.0"` (hoy `"1.1.0"`: aislamiento y recursos estáticos de la sesión, sin cambios en lo persistido); todo artefacto persistido lleva `schemaVersion`.
 - Un lector acepta la misma MAJOR (`isCompatibleSchemaVersion`). Los esquemas exigen `^1\.\d+\.\d+$`.
 - PATCH: documentación o validación más estricta de algo que ya era inválido. MINOR: campos opcionales o valores de enum nuevos que un lector puede ignorar. MAJOR: cambia el significado de datos guardados, el nombre de un campo o el cálculo de un id; requiere un ADR nuevo y migración.
 - Tras aprobar esta PR los contratos quedan congelados: solo los cambia el integrador (W0) mediante PR propia; ningún workstream los modifica en su PR.
@@ -103,6 +103,8 @@ Calculado por `storageLayout(projectDir)` (`contracts/storage.ts`, sin E/S):
 - `NetworkPolicy.default` es siempre `deny`. `DEFAULT_NETWORK_POLICY` solo deja pasar los archivos estáticos del origen de la app (documento, scripts, estilos, imágenes, fuentes). Una llamada XHR/fetch sin handler se bloquea como `missing-mock`, otro origen como `egress-denied`, WebSocket/SSE como `unsupported-protocol`. Nunca se reenvía a un backend.
 - Tres consentimientos distintos: `ExecutionConsent` (ejecutar install/build/serve, ligado al hash de la receta), `AiConsent` (enviar fragmentos cerrados a un proveedor, con límite de llamadas) y `RecordingConsent` (importar flujos grabados). Ninguno implica a otro.
 - Un fallo de build o de mock no lanza IA: produce `RuntimeFailure` o `Unknown` con diagnóstico y opción manual.
+- **Aislamiento (1.1.0).** `RuntimeSessionInfo.isolation` dice cómo corrieron los comandos: `isolated`, `unisolated`, `not-needed` (sin comandos) o `pending`. Describe solo la garantía que el proveedor demuestra, nunca una seguridad absoluta. Con el sandbox de W2, `isolated` significa que el checkout del usuario y su `.git` quedan protegidos contra escritura y que build y serve corren sin red. La instalación puede usar la red con consentimiento, y no es un sandbox para código no confiable: no garantiza que nada se escriba fuera del worktree. La interfaz lo muestra así, separando instalación de ejecución. Si falta (proveedores anteriores a 1.1.0), se trata como no aislada; una sesión `unisolated` nunca se presenta como aislada. Donde el sistema no puede aislar, ejecutar exige un cuarto consentimiento, `UnisolatedConsent` (`scope: "run-unisolated"`, ligado al mismo `recipeHash`), que llega en `RuntimeRequest.unisolatedConsent`. Sin él, el fallo es `isolation-unavailable`, distinto de `consent-missing` (falta el permiso de ejecutar).
+- **Recursos estáticos (1.1.0).** `RuntimeSession.staticFiles(candidates?)` devuelve rutas URL exactas que la sesión sirve, para la política de red del navegador. Con `serve: static`, la lista completa. Con `serve: command`, solo las candidatas confirmadas como archivos de la revisión servidos por ese servidor, y `undefined` sin candidatas (entonces no se permite nada más). Nunca patrones ni extensiones. W4 y W7 usan este método del contrato, no los de una clase concreta.
 
 ### D8. IA acotada
 
