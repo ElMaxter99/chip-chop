@@ -2,9 +2,11 @@
 // applies it. The provider is `FakeResolver`: this counts calls, it says nothing about the quality or the cost of a real AI.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createAdapters } from "../adapters/registry.js";
 import { routeId } from "../contracts/index.js";
 import type { AiConsent, FixtureSet, MockEngine, MockHandler, ResolutionTask, Unknown } from "../contracts/index.js";
 import { FakeResolver, memoryTree } from "../contracts/testing/fakes.js";
+import { sampleRevision } from "../contracts/testing/fixtures.js";
 import { StatefulMockEngine, demoNetworkPolicy, withHandler, type StatefulMockSession } from "../mocks/index.js";
 import { ResolutionSession, ResolutionStore, createTask } from "../resolver/index.js";
 import { makeQaRepo, qaFiles, qaFixtureSet, qaFlows, qaInstalled, qaInventory, qaRecipe, qaRevision, qaStaticFiles } from "./fixture.js";
@@ -122,4 +124,15 @@ test("w3 + w6: createTask accepts the unknown that the mock engine raises", {
 }, async () => {
   const task = await createTask(await missingReport(), memoryTree("0".repeat(40), qaFiles("base")));
   assert.equal(task?.expectedSchema, HANDLER);
+});
+
+test("w1 + w6: createTask accepts the unknowns that the analyzer raises", {
+  todo: "W1 hashes the exact range, columns included; W6 only checks whole lines: createTask throws «stale fragment»",
+}, async () => {
+  const tree = memoryTree("0".repeat(40), qaFiles("base"));
+  const { unknowns } = await createAdapters().find((a) => a.id === "angularjs")!.analyze({ revision: sampleRevision(), tree });
+  const endpoint = unknowns.find((u) => u.category === "dynamic-endpoint");
+  assert.ok(endpoint, "the report URL is built at runtime");
+  const task = await createTask(endpoint, tree);
+  assert.match(task!.fragments[0]!.text, /\/api\/reports\//);
 });
