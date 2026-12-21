@@ -153,11 +153,11 @@ test("without known files nothing passes by XHR, whatever its extension", async 
 test("staticFilesIn lists what is really served, without hidden files, dependencies or links", () => {
   const dir = mkdtempSync(join(tmpdir(), "chipchop-static-"));
   try {
-    for (const file of ["index.html", "views/mi vista.html", "i18n/es.json", ".env.json", ".git/x.html", "node_modules/a/b.html", "app.js"]) {
+    for (const file of ["index.html", "views/mi vista.html", "views/a@b+c (1).html", "i18n/es.json", ".env.json", ".git/x.html", "node_modules/a/b.html", "app.js"]) {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
       writeFileSync(join(dir, file), "");
     }
-    assert.deepEqual(staticFilesIn(dir), ["/i18n/es.json", "/index.html", "/views/mi%20vista.html"]);
+    assert.deepEqual(staticFilesIn(dir), ["/i18n/es.json", "/index.html", "/views/a@b+c%20(1).html", "/views/mi%20vista.html"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

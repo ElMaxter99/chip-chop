@@ -8,7 +8,7 @@ export interface DemoOptions {
   fixtures: FixtureSet;
   /**
    * Default: `demoNetworkPolicy()`, which lets no XHR through. Apps that load templates with XHR (AngularJS)
-   * need `demoNetworkPolicy({ staticFiles: staticFilesIn(servedDir) })`.
+   * need `demoNetworkPolicy({ staticFiles: await session.staticFiles() })`.
    */
   policy?: NetworkPolicy;
   /** Path opened first and after each reset, e.g. `/#!/contacts`. */

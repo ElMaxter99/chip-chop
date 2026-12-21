@@ -5,11 +5,11 @@ Implementa los puertos `MockEngine` y `MockSession` de los [contratos v1](../adr
 ## Uso
 
 ```ts
-import { demoNetworkPolicy, loadFixtureSets, staticFilesIn, withHandler } from "./mocks/index.js";
+import { demoNetworkPolicy, loadFixtureSets, withHandler } from "./mocks/index.js";
 import { openDemo } from "./demo/index.js";
 
 const [fixtures] = loadFixtureSets(projectDir);            // .chipchop/fixtures/<escenario>.fixtures.json
-const policy = demoNetworkPolicy({ staticFiles: staticFilesIn(servedDir), passthrough: config.passthrough });
+const policy = demoNetworkPolicy({ staticFiles: await session.staticFiles(), passthrough: config.passthrough });
 const demo = await openDemo({ runtime: await session.whenReady(), fixtures, policy, startPath: "/#!/contacts", headed: true });
 demo.missing();                                            // Unknown[] «missing-fixture»
 await demo.reset({ fixtures: withHandler(demo.fixtures, handler) }); // resolver y reintentar
@@ -31,7 +31,7 @@ Quien no use la demo (W4) crea el navegador con `ISOLATED_BROWSER_ARGS`, el cont
 
 **Bloqueos.** Mismo origen: `missing-mock`. Otro origen: `egress-denied`. WebSocket y EventSource: `unsupported-protocol`. Una llamada de API bloqueada lleva su `Unknown`, una por endpoint: los ids de la ruta se reducen a `:id` y los valores de la query no aparecen.
 
-**Red.** `DEFAULT_NETWORK_POLICY` no deja pasar nada por XHR, y AngularJS carga así sus plantillas. `demoNetworkPolicy()` añade solo rutas concretas: los archivos que existen en la carpeta servida (`staticFilesIn`) y los patrones `passthrough` que autoriza la persona. La extensión no basta: `/api/informe.html` se bloquea si no es un archivo conocido. Con un servidor propio de la app o con archivos montados bajo otro prefijo no hay carpeta que listar, y hay que declararlos en `passthrough`. Solo pasan lecturas (GET y HEAD). Cada salto de una redirección vuelve a pasar por la política. Los archivos permitidos los pide Node, así que el navegador de la demo funciona sin resolver ningún nombre.
+**Red.** `DEFAULT_NETWORK_POLICY` no deja pasar nada por XHR, y AngularJS carga así sus plantillas. `demoNetworkPolicy()` añade solo rutas concretas: los archivos que sirve la app (`session.staticFiles()` de W2, o `staticFilesIn(carpeta)` sin esa sesión) y los patrones `passthrough` que autoriza la persona. La extensión no basta: `/api/informe.html` se bloquea si no es un archivo conocido. Si la app usa su propio servidor (`serve.kind: "command"`), W2 no puede dar la lista y hay que declarar las rutas en `passthrough`. Solo pasan lecturas (GET y HEAD). Cada salto de una redirección vuelve a pasar por la política. Los archivos permitidos los pide Node, así que el navegador de la demo funciona sin resolver ningún nombre.
 
 **Desacoplar.** Tras `detach()`, `close()` o un `attach` fallido, el contexto se queda sin red: las barreras no se retiran. Si faltó por instalar alguna, el contexto se cierra. Se le puede acoplar otra sesión.
 
@@ -54,5 +54,5 @@ Quien no use la demo (W4) crea el navegador con `ISOLATED_BROWSER_ARGS`, el cont
 - `list` devuelve la colección entera: no filtra, ordena ni pagina por query.
 - Un WebSocket abierto dentro de un Worker lo corta el aislamiento del navegador, no la intercepción, así que no aparece en `events()`.
 - WebRTC no se intercepta ni se ha probado.
-- Si el servidor de la app (W2) consulta por su cuenta un backend (SSR, proxy de desarrollo), esa petición no pasa por el navegador y este motor no la ve.
+- Si el servidor de la app (W2) consulta por su cuenta un backend (SSR, proxy de desarrollo), esa petición no pasa por el navegador y este motor no la ve. Según W2, su modo `isolated` la corta y `unisolated` no: una demo en ese segundo modo no debe presentarse como aislada.
 - No se deducen fixtures de DTO ni de tests del proyecto.
