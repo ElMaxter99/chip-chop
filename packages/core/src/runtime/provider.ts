@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, realpath } from "node:fs/promises";
+import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -379,8 +379,6 @@ export class GitRuntimeSession implements RuntimeSession {
 
   private async isolate(repo: Repository, worktree: string): Promise<void> {
     this.home = await mkdtemp(join(await realpath(tmpdir()), "chip-chop-home-"));
-    // npm on Windows fails with ENOENT when these folders of the profile do not exist.
-    if (process.platform === "win32") await Promise.all([["Roaming", "npm"], ["Local"]].map((parts) => mkdir(join(this.home!, "AppData", ...parts), { recursive: true })));
     this.sandbox = await openSandbox({ ...repo, worktree, signal: this.signal });
     if (this.sandbox) {
       this.isolationLevel = "isolated";
