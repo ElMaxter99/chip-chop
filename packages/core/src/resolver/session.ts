@@ -150,7 +150,9 @@ export class ResolutionSession {
     if (measured(outcome.usage.calls) === 0) return { unknown, outcome };
     const next = this.merge(task.unknown);
     next.attempts.push(this.attempt(next, "ai", ATTEMPT_OUTCOME[outcome.kind], outcome.usage));
-    return { unknown: this.save({ ...next, status: outcome.kind === "resolved" ? "resolved-ai" : "open" }), outcome };
+    // `merge` already brings a decision that a person made while the call was running: it wins.
+    if (next.status === "open" && outcome.kind === "resolved") next.status = "resolved-ai";
+    return { unknown: this.save(next), outcome };
   }
 
   private async call(task: ResolutionTask, budget: ResolutionBudget, signal?: AbortSignal): Promise<ResolutionOutcome> {

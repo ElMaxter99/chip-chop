@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { contentHash, storageLayout, unknownId, validateContract } from "../contracts/index.js";
+import { V2_GITIGNORE_LINES, contentHash, storageLayout, unknownId, validateContract } from "../contracts/index.js";
 import type { AiConsent, PipelineEvent, ResolutionBudget, ResolutionOutcome, ResolutionTask, UnknownResolver } from "../contracts/index.js";
 import { FakeResolver, memoryTree } from "../contracts/testing/fakes.js";
 import { BASE_COMMIT, sampleUnknown } from "../contracts/testing/fixtures.js";
@@ -163,6 +163,29 @@ test("a person can reject an answer or resolve by hand", async () => {
   assert.deepEqual(validateContract("unknown", manual), []);
   assert.deepEqual(summary(await s.run([t], { authorized: [t.unknown.id] })), ["not-open"]);
   assert.equal(resolver.calls, 1);
+});
+
+test("a decision by a person during the call wins over its result", async () => {
+  for (const kind of [undefined, "failed", "cancelled"] as const) {
+    const t = task();
+    const resolver = new ScriptedResolver(kind ? { kind } : {});
+    const store = new ResolutionStore();
+    const s = session(resolver, { store });
+    const running = s.run([t]);
+    while (!resolver.budgets.length) await new Promise((r) => setTimeout(r, 1));
+    s.resolveManually(t, { ...handler, origin: "manual" });
+    const [result] = await running;
+    assert.equal(result!.unknown.status, "resolved-manual");
+    assert.equal(store.unknown(t.unknown.id)?.status, "resolved-manual");
+    assert.deepEqual(result!.unknown.attempts.map((a) => a.resolver), ["manual", "ai"]);
+  }
+});
+
+test("a project without .gitignore gets one before the cache is written", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-session-"));
+  const t = task();
+  await session(answers(t), { store: new ResolutionStore(dir) }).run([t]);
+  assert.deepEqual(readFileSync(join(dir, ".chipchop", ".gitignore"), "utf8").trim().split("\n"), [...V2_GITIGNORE_LINES]);
 });
 
 test("the consent limits every call of the session, repairs included", async () => {

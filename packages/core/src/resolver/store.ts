@@ -110,8 +110,7 @@ function prepareLayout(layout: StorageLayout): void {
   mkdirSync(layout.root, { recursive: true });
   if (!existsSync(layout.layoutFile)) writeFileSync(layout.layoutFile, JSON.stringify({ storageLayoutVersion: STORAGE_LAYOUT_VERSION }) + "\n");
   const file = join(layout.root, ".gitignore");
-  if (!existsSync(file)) return;
-  const current = readFileSync(file, "utf8");
+  const current = existsSync(file) ? readFileSync(file, "utf8") : "";
   const lines = current.split("\n").map((l) => l.trim());
   const missing = V2_GITIGNORE_LINES.filter((l) => !lines.includes(l));
   if (missing.length) appendFileSync(file, `${current.endsWith("\n") || !current ? "" : "\n"}${missing.join("\n")}\n`);
