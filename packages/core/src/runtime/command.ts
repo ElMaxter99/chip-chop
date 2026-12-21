@@ -14,7 +14,10 @@ export interface RunningCommand {
   closed: Promise<CommandResult>;
   /** Set as soon as the command has ended. */
   result(): CommandResult | undefined;
-  /** Stops the whole process tree, also what the command left in the background. */
+  /**
+   * Stops the whole process tree. On Linux and macOS also what a finished command left in the
+   * background; on Windows that survives, because the tree cannot be followed once its root is gone.
+   */
   stop(): Promise<void>;
 }
 

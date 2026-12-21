@@ -81,7 +81,7 @@ await provider.start({ ...request, unisolatedConsent: { scope: "run-unisolated",
 | Red en build y servidor | Bloqueada por el núcleo; solo su propio loopback | **No bloqueada.** Solo variables de proxy, que un programa puede ignorar |
 | Escribir en el checkout o en `.git` | Bloqueado (solo lectura) | **Posible** si el comando sale de su carpeta |
 | `node_modules` del checkout | Ocultos | **Visibles** para la resolución de Node, porque el worktree está dentro del proyecto |
-| Procesos que se desligan (`setsid`) | Terminan con la sesión | Pueden sobrevivir |
+| Procesos que se desligan (`setsid`) | Terminan con la sesión | Pueden sobrevivir. En Windows, también cualquiera que `install` o `build` deje en segundo plano al terminar |
 | Variables de entorno del equipo | Lista permitida y `HOME` vacío | Igual |
 
 El aislamiento necesita `unshare` (util-linux) y uno de `ip`, `ifconfig`, `perl` o `python3`. Ubuntu 23.10 y posteriores pueden restringir estos espacios con AppArmor; se comprueba en cada arranque.
