@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { contentHash, repoIdFromRootCommit } from "../contracts/index.js";
 import { memoryTree } from "../contracts/testing/fakes.js";
 import { gitSourceTree, resolveRevision } from "./index.js";
@@ -23,6 +24,12 @@ function repo(files: Record<string, string | Buffer>) {
   };
   git("init", "-q", "-b", "main");
   return { dir, git, commit, first: commit(files) };
+}
+
+/** Windows keeps a folder locked while a process runs in it: let the idle `git cat-file` end first. */
+async function remove(dir: string): Promise<void> {
+  await delay(500);
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 
 test("the git tree behaves like the in-memory double, in any commit", async () => {
@@ -45,7 +52,7 @@ test("the git tree behaves like the in-memory double, in any commit", async () =
     await assert.rejects(gitSourceTree(app.dir, "main"), /SHA completo/);
     await assert.rejects(gitSourceTree(app.dir, "f".repeat(40)));
   } finally {
-    rmSync(app.dir, { recursive: true, force: true });
+    await remove(app.dir);
   }
 });
 
@@ -65,7 +72,7 @@ test("concurrent and large reads keep every file apart, also after the reader we
     await new Promise((done) => setTimeout(done, 400));
     await check();
   } finally {
-    rmSync(app.dir, { recursive: true, force: true });
+    await remove(app.dir);
   }
 });
 
@@ -82,6 +89,6 @@ test("a revision keeps its commit when the branch moves, and its repository id a
     await assert.rejects(resolveRevision(app.dir, "does-not-exist"));
     await assert.rejects(resolveRevision(app.dir, "--all"));
   } finally {
-    rmSync(app.dir, { recursive: true, force: true });
+    await remove(app.dir);
   }
 });
