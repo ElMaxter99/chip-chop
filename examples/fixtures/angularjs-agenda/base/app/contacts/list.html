@@ -1,0 +1,6 @@
+<h1>Contacts</h1>
+<button type="button" ng-click="vm.askExport()">Export</button>
+<contact-row ng-repeat="c in vm.items track by c.id" contact="c" on-open="vm.open(contact)"></contact-row>
+<div class="modal" role="dialog" id="export-dialog" ng-if="vm.exporting">
+  <button type="button" ng-click="vm.closeExport()">Close</button>
+</div>
