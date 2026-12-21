@@ -36,6 +36,10 @@ export interface FakeRuntimeOptions {
   baseUrl?: string;
   /** Make `start` end in this failure instead of `ready`. */
   failWith?: RuntimeFailureCode;
+  /** false = this "system" cannot isolate commands: needs an UnisolatedConsent for the recipe. Default true. */
+  canIsolate?: boolean;
+  /** URL paths the served revision has. `staticFiles()` answers from here. */
+  files?: string[];
 }
 
 export class FakeRuntimeProvider implements RuntimeProvider {
@@ -58,11 +62,22 @@ export class FakeRuntimeProvider implements RuntimeProvider {
       phases: [],
       tools: {},
     };
-    info = this.options.failWith
-      ? { ...info, lifecycle: "failed", failure: { phase: "building", code: this.options.failWith, message: "fake failure", logTail: [] } }
-      : { ...info, lifecycle: "ready", baseUrl: this.options.baseUrl ?? "http://127.0.0.1:4999" };
+    const hasCommands = !!(request.recipe.install || request.recipe.build || request.recipe.serve.kind === "command");
+    const unisolatedOk = request.unisolatedConsent?.scope === "run-unisolated" && request.unisolatedConsent.recipeHash === request.revision.buildRecipeHash;
+    const isolation = !hasCommands ? "not-needed" : this.options.canIsolate !== false ? "isolated" : unisolatedOk ? "unisolated" : undefined;
+    const failWith = this.options.failWith ?? (isolation ? undefined : "isolation-unavailable");
+    info = failWith
+      ? { ...info, lifecycle: "failed", isolation: isolation ?? "pending", failure: { phase: "building", code: failWith, message: "fake failure", logTail: [] } }
+      : { ...info, lifecycle: "ready", isolation: isolation!, baseUrl: this.options.baseUrl ?? "http://127.0.0.1:4999" };
+    const files = [...(this.options.files ?? [])].sort();
     return {
       info: () => info,
+      staticFiles: async (candidates) => {
+        if (info.lifecycle !== "ready") throw new Error("session is not ready");
+        if (request.recipe.serve.kind === "static") return files;
+        if (!candidates) return undefined;
+        return [...new Set(candidates.filter((c) => files.includes(c)))].sort();
+      },
       whenReady: async () => {
         if (info.lifecycle !== "ready") throw Object.assign(new Error(info.failure?.message ?? "not ready"), { failure: info.failure });
         return info;
