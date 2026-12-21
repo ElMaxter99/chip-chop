@@ -7,7 +7,7 @@ import { contentHash, storageLayout } from "../contracts/index.js";
 import type { RevisionSnapshot, SnapshotStatus, SnapshotWriter } from "../contracts/index.js";
 import { snapshotStoreConformance } from "../contracts/testing/conformance.js";
 import { BASE_COMMIT, HEAD_COMMIT, STATES, sampleInventory, sampleSnapshot } from "../contracts/testing/fixtures.js";
-import { DiskSnapshotStore, artifactReader } from "./index.js";
+import { DiskSnapshotStore, artifactReader, ensureV2Layout } from "./index.js";
 
 const root = mkdtempSync(join(tmpdir(), "chip-chop-store-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -224,4 +224,29 @@ test("staging of a run in progress survives another begin", async () => {
   assert.ok(stagingOf(dir).includes(name!), "a recent ctime protects it");
   await Promise.all([running.abort(), other.abort()]);
   assert.deepEqual(stagingOf(dir), []);
+});
+
+test("runs that prepare a new project at the same time do not trip over each other", async () => {
+  for (let round = 0; round < 40; round++) {
+    const dir = project();
+    // Staggered, so that some read while others write.
+    await Promise.all(Array.from({ length: 12 }, async (_, i) => {
+      for (let turn = 0; turn < i; turn++) await new Promise(setImmediate);
+      await ensureV2Layout(dir);
+    }));
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, ".chipchop", "layout.json"), "utf8")), { storageLayoutVersion: 1 });
+    assert.equal(readFileSync(join(dir, ".chipchop", ".gitignore"), "utf8"), "cache/\nsnapshots/\ncomparisons/\nmetrics/\nlayout.json\n");
+    assert.deepEqual(readdirSync(join(dir, ".chipchop")).sort(), [".gitignore", "layout.json"], "no temporary files are left");
+  }
+});
+
+test("a layout file cut by an interrupted run is written again", async () => {
+  const dir = project();
+  const file = join(dir, ".chipchop", "layout.json");
+  mkdirSync(join(dir, ".chipchop"));
+  for (const cut of ["", '{"storageLay']) {
+    writeFileSync(file, cut);
+    await ensureV2Layout(dir);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { storageLayoutVersion: 1 });
+  }
 });
