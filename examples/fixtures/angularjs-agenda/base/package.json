@@ -1,0 +1,9 @@
+{
+  "name": "agenda-fixture",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "angular": "1.8.3",
+    "angular-ui-router": "1.0.30"
+  }
+}
