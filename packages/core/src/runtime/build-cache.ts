@@ -6,7 +6,8 @@ import { abandoned, ownedName, removeDir } from "./git.js";
 
 // cache/builds/<fingerprint16>/<platform>-<arch>/{manifest.json,tree/}
 // Only successful builds get here, with one rename at the end. The platform is a subfolder because
-// native packages differ and the same .chipchop may be shared (WSL, containers).
+// native packages differ and the same .chipchop may be shared (WSL, containers). Builds made without
+// isolation go to `<platform>-<arch>-unisolated/`, so they never pass for isolated ones.
 
 interface BuildManifest {
   fingerprint: ContentHash;
@@ -14,12 +15,12 @@ interface BuildManifest {
   createdAt: string;
 }
 
-const entryDir = (projectDir: string, fingerprint: ContentHash): string =>
-  join(storageLayout(projectDir).cache.build(fingerprint), `${process.platform}-${process.arch}`);
+const entryDir = (projectDir: string, fingerprint: ContentHash, isolated: boolean): string =>
+  join(storageLayout(projectDir).cache.build(fingerprint), `${process.platform}-${process.arch}${isolated ? "" : "-unisolated"}`);
 
 /** Folder of a finished build of exactly this fingerprint. Read-only: other sessions may be serving it. */
-export async function findBuild(projectDir: string, fingerprint: ContentHash): Promise<string | undefined> {
-  const dir = entryDir(projectDir, fingerprint);
+export async function findBuild(projectDir: string, fingerprint: ContentHash, isolated: boolean): Promise<string | undefined> {
+  const dir = entryDir(projectDir, fingerprint, isolated);
   try {
     const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")) as Partial<BuildManifest>;
     const tree = join(dir, "tree");
@@ -46,9 +47,10 @@ export async function copyTree(from: string, to: string, signal: AbortSignal): P
   });
 }
 
-export async function publishBuild(projectDir: string, fingerprint: ContentHash, commit: CommitSha, worktree: string, signal: AbortSignal): Promise<void> {
-  if (await findBuild(projectDir, fingerprint)) return;
-  const dir = entryDir(projectDir, fingerprint);
+export async function publishBuild(projectDir: string, fingerprint: ContentHash, build: { commit: CommitSha; worktree: string; isolated: boolean }, signal: AbortSignal): Promise<void> {
+  const { commit, worktree, isolated } = build;
+  if (await findBuild(projectDir, fingerprint, isolated)) return;
+  const dir = entryDir(projectDir, fingerprint, isolated);
   const builds = dirname(dirname(dir));
   const staging = join(builds, ownedName("staging"));
   try {
@@ -59,7 +61,7 @@ export async function publishBuild(projectDir: string, fingerprint: ContentHash,
     await mkdir(dirname(dir), { recursive: true });
     await rename(staging, dir).catch(async (error: unknown) => {
       // Another session finished the same build first.
-      if (!await findBuild(projectDir, fingerprint)) throw error;
+      if (!await findBuild(projectDir, fingerprint, isolated)) throw error;
     });
   } finally {
     await removeDir(staging);

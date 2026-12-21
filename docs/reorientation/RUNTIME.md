@@ -30,15 +30,32 @@ await session.dispose();
 | `checkout` | `git worktree` propio en `.chipchop/cache/worktrees/`, sin ejecutar los hooks del usuario. |
 | `install` | Única fase con red. |
 | `build` | Sin red. Si termina bien, la carpeta se guarda en `cache/builds/<fingerprint>/<sistema>-<arquitectura>/`. |
-| `boot` | Servidor estático propio o comando del proyecto, y espera a que responda sin seguir redirecciones. |
+| `boot` | Servidor estático propio o comando del proyecto, y espera a que la página esperada responda 2xx. |
 
 Si hay un build guardado del mismo commit, receta, lockfile y versiones, `install` y `build` no se ejecutan. El build fallido o cancelado no se guarda. Al terminar, fallar o cancelar se paran los procesos y se borra el worktree; los que dejó un proceso de ChipChop que murió se borran en el siguiente arranque.
+
+La app está lista cuando `serve.url` + `serve.readyPath` responde 2xx. Las redirecciones se siguen solo dentro de la propia app; una que lleve a otro origen o puerto no se sigue y no cuenta. Un 4xx tiene 10 segundos para cambiar y un 5xx hasta el límite de arranque, porque algunos servidores de desarrollo responden así mientras compilan. Después el arranque falla con `boot-failed` e indica qué respondió. Si la portada exige iniciar sesión con un 401, `readyPath` debe apuntar a una página pública.
 
 No hay reintentos automáticos: el legacy cambia `npm ci` por `npm install` si falla, y aquí eso sería un comando sin permiso. Se propone en `failure.hint`.
 
 ## Aislamiento
 
-| | Linux con espacios de nombres de usuario | Windows, macOS y Linux sin ellos |
+**Si el sistema no puede aislar los comandos, no se ejecuta ninguno.** El arranque termina en `consent-missing`, porque `ExecutionConsent` no autoriza a perder el aislamiento (ADR 0001 §D7).
+
+| Sistema | Por defecto | Con permiso aparte |
+|---|---|---|
+| Linux con espacios de nombres de usuario | Aislado | No hace falta |
+| Linux sin ellos, Windows y macOS | Se niega. Solo sirve revisiones sin comandos (archivos estáticos) | Ejecuta **sin** aislamiento |
+
+El permiso va por receta y se pide después de mostrar el riesgo:
+
+```ts
+new GitRuntimeProvider({ unisolatedConsents: [{ scope: "run-unisolated", recipeHash, grantedAt, grantedBy: "user" }] });
+```
+
+`session.isolation()` devuelve `isolated`, `unisolated` o `not-needed`. Una sesión `unisolated` no se debe presentar como demo aislada. Los builds hechos sin aislamiento se guardan en una carpeta aparte y solo se reutilizan con ese permiso.
+
+| Protección | Aislado | Sin aislamiento |
 |---|---|---|
 | Red en build y servidor | Bloqueada por el núcleo; solo su propio loopback | **No bloqueada.** Solo variables de proxy, que un programa puede ignorar |
 | Escribir en el checkout o en `.git` | Bloqueado (solo lectura) | **Posible** si el comando sale de su carpeta |
@@ -46,7 +63,7 @@ No hay reintentos automáticos: el legacy cambia `npm ci` por `npm install` si f
 | Procesos que se desligan (`setsid`) | Terminan con la sesión | Pueden sobrevivir |
 | Variables de entorno del equipo | Lista permitida y `HOME` vacío | Igual |
 
-Sin aislamiento se avisa en el registro y se continúa. `new GitRuntimeProvider({ networkIsolation: "required" })` se niega a ejecutar comandos en ese caso. Necesita `unshare` (util-linux) y uno de `ip`, `ifconfig`, `perl` o `python3`. Ubuntu 23.10 y posteriores pueden restringir estos espacios con AppArmor; se comprueba en cada arranque.
+El aislamiento necesita `unshare` (util-linux) y uno de `ip`, `ifconfig`, `perl` o `python3`. Ubuntu 23.10 y posteriores pueden restringir estos espacios con AppArmor; se comprueba en cada arranque.
 
 ## Límites conocidos
 

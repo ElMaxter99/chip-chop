@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  buildFingerprint, contentHash, recipeHash, type BuildRecipe, type PhaseName, type RuntimeFailure, type RuntimeFailureCode,
+  buildFingerprint, contentHash, recipeHash, type BuildRecipe, type ContentHash, type IsoDateTime, type PhaseName, type RuntimeFailure, type RuntimeFailureCode,
   type RuntimeLifecycle, type RuntimeProvider, type RuntimeRequest, type RuntimeSession, type RuntimeSessionInfo, type SourceTree,
 } from "../contracts/index.js";
 import { createMetricsRecorder } from "../metrics/recorder.js";
@@ -18,13 +18,26 @@ import { gitSourceTree } from "./git-tree.js";
 import { createRedactor } from "./redact.js";
 import { exposePort, openSandbox, type Sandbox } from "./sandbox.js";
 
+/**
+ * Permission to run one recipe although this system cannot isolate it: its commands may use the
+ * network and write outside the worktree. ExecutionConsent does not include it (ADR 0001 §D7).
+ */
+export interface UnisolatedConsent {
+  scope: "run-unisolated";
+  recipeHash: ContentHash;
+  grantedAt: IsoDateTime;
+  grantedBy: "user";
+}
+
+/** `not-needed`: the revision has no commands, only files for the built-in server. */
+export type RuntimeIsolation = "pending" | "isolated" | "unisolated" | "not-needed";
+
 export interface GitRuntimeOptions {
   /**
-   * `auto` (default): build and serve run without network where the system allows it (Linux user
-   * namespaces); elsewhere they run with a warning and only proxy variables stand in the way.
-   * `required`: refuse to run commands that cannot be isolated.
+   * Without one for the recipe, a system that cannot isolate the commands refuses to run them.
+   * Ask for it after showing the warning, separately from the execution consent.
    */
-  networkIsolation?: "auto" | "required";
+  unisolatedConsents?: readonly UnisolatedConsent[];
   /** Names of extra host variables for the install command only, e.g. a private registry token. */
   passEnv?: readonly string[];
   /** Limit for install and for build, each. Default: 20 minutes. */
@@ -89,7 +102,7 @@ function checkRecipe(recipe: BuildRecipe): void {
   if (serve.readyPath !== undefined && !serve.readyPath.startsWith("/")) throw new Failure("boot-failed", "serve.readyPath debe empezar por «/».", hint);
 }
 
-class GitRuntimeSession implements RuntimeSession {
+export class GitRuntimeSession implements RuntimeSession {
   private readonly id = `rs-${randomUUID()}`;
   private lifecycle: RuntimeLifecycle = "pending";
   private readonly recorder: ReturnType<typeof createMetricsRecorder>;
@@ -99,6 +112,7 @@ class GitRuntimeSession implements RuntimeSession {
   private readonly recipeHash: string;
   private fingerprint: string;
   private reusedBuild = false;
+  private isolationLevel: RuntimeIsolation = "pending";
   private baseUrl: string | undefined;
   private failure: RuntimeFailure | undefined;
   private tools: ProjectTools = { path: process.env.PATH ?? process.env.Path ?? "" };
@@ -140,6 +154,9 @@ class GitRuntimeSession implements RuntimeSession {
       tools: { ...(node ? { node } : {}), ...(packageManager ? { packageManager } : {}) },
     });
   }
+
+  /** RuntimeSessionInfo has no field for this yet; an `unisolated` session must not be shown as isolated. */
+  isolation(): RuntimeIsolation { return this.isolationLevel; }
 
   async whenReady(): Promise<RuntimeSessionInfo> {
     await this.settled;
@@ -264,8 +281,13 @@ class GitRuntimeSession implements RuntimeSession {
     await sweepBuilds(projectDir);
 
     const produces = !!(recipe.install?.trim() || recipe.build?.trim());
-    const cached = produces && reuseBuild ? await findBuild(projectDir, this.fingerprint) : undefined;
-    if (cached) return this.reuse(cached, repo);
+    if (!commands.length) this.isolationLevel = "not-needed";
+    if (produces && reuseBuild) {
+      for (const isolated of this.mayRunUnisolated() ? [true, false] : [true]) {
+        const cached = await findBuild(projectDir, this.fingerprint, isolated);
+        if (cached) return this.reuse(cached, isolated, repo);
+      }
+    }
 
     const worktree = await this.phase("checkout", async () => {
       this.log(`Preparando ${revision.ref ?? "revisión"} (${commit.slice(0, 7)}) en una carpeta aislada`);
@@ -276,7 +298,7 @@ class GitRuntimeSession implements RuntimeSession {
     await this.command("build", recipe.build, worktree);
     if (produces) {
       try {
-        await publishBuild(projectDir, this.fingerprint, commit, worktree, this.signal);
+        await publishBuild(projectDir, this.fingerprint, { commit, worktree, isolated: this.isolationLevel === "isolated" }, this.signal);
       } catch (error) {
         this.signal.throwIfAborted();
         this.log(`El build no se guardará para reutilizarlo: ${message(error)}`);
@@ -285,13 +307,14 @@ class GitRuntimeSession implements RuntimeSession {
     return worktree;
   }
 
-  private async reuse(cached: string, repo: Repository): Promise<string> {
+  private async reuse(cached: string, isolated: boolean, repo: Repository): Promise<string> {
     this.reusedBuild = true;
     this.log(`Se reutiliza el build de ${this.request.revision.commit.slice(0, 7)}`);
     this.recorder.skip("install");
     if (this.request.recipe.serve.kind === "static") {
       // The built-in server only reads, so the cached folder is served as it is.
       this.recorder.skip("checkout");
+      this.isolationLevel = isolated ? "isolated" : "unisolated";
       return this.phase("build", async () => cached, { reused: true });
     }
     // The project's server may write: it gets its own copy, linked to the right commit for git.
@@ -299,6 +322,7 @@ class GitRuntimeSession implements RuntimeSession {
     this.lifecycle = "building";
     await this.phase("build", () => copyTree(cached, worktree, this.signal), { reused: true });
     await this.isolate(repo, worktree);
+    if (!isolated) this.isolationLevel = "unisolated";
     return worktree;
   }
 
@@ -336,10 +360,21 @@ class GitRuntimeSession implements RuntimeSession {
   private async isolate(repo: Repository, worktree: string): Promise<void> {
     this.home = await mkdtemp(join(await realpath(tmpdir()), "chip-chop-home-"));
     this.sandbox = await openSandbox({ ...repo, worktree, signal: this.signal });
-    if (this.sandbox) this.log("Aislamiento: checkout en solo lectura; build y servidor sin red.");
-    else if (this.options.networkIsolation === "required") {
-      throw new Failure("checkout-failed", "Este sistema no permite ejecutar el proyecto sin red y el aislamiento es obligatorio.", "Usa Linux con espacios de nombres de usuario activados o permite el modo «auto».");
-    } else this.log("Aviso: este sistema no permite aislar los comandos del proyecto. Se ejecutan con tu usuario y podrían usar la red o escribir fuera de su carpeta.");
+    if (this.sandbox) {
+      this.isolationLevel = "isolated";
+      this.log("Aislamiento: checkout en solo lectura; build y servidor sin red.");
+      return;
+    }
+    if (!this.mayRunUnisolated()) {
+      throw new Failure("consent-missing", "Este sistema no puede aislar los comandos del proyecto: podrían usar la red real o escribir fuera de su carpeta. No se ha ejecutado ninguno.",
+        "Usa Linux con espacios de nombres de usuario o, si aceptas el riesgo, autoriza aparte la ejecución sin aislamiento de esta receta.");
+    }
+    this.isolationLevel = "unisolated";
+    this.log("Aviso: ejecución SIN aislamiento, autorizada para esta receta. Los comandos corren con tu usuario y podrían usar la red o escribir fuera de su carpeta.");
+  }
+
+  private mayRunUnisolated(): boolean {
+    return !!this.options.unisolatedConsents?.some((consent) => consent.scope === "run-unisolated" && consent.recipeHash === this.recipeHash);
   }
 
   private async commandCwd(worktree: string): Promise<string> {
@@ -414,12 +449,18 @@ class GitRuntimeSession implements RuntimeSession {
     });
   }
 
+  /**
+   * Ready = the expected page answers 2xx, directly or after redirects inside the app. A process that
+   * listens but answers 4xx, or sends to another origin, is not a ready app.
+   */
   private async waitUntilReady(url: string, server: RunningCommand): Promise<void> {
     const timeoutMs = this.options.readyTimeoutMs ?? 120_000;
     const deadline = Date.now() + timeoutMs;
     // "localhost" may resolve to ::1 while the server listens on IPv4 only, or the reverse.
     const candidates = new Set([url, url.replace("//localhost", "//127.0.0.1")]);
-    while (Date.now() < deadline) {
+    let answer: Answer | undefined;
+    let refusedSince: number | undefined;
+    while (Date.now() < deadline && !(refusedSince && Date.now() - refusedSince > refusalGraceMs)) {
       const result = server.result();
       if (result) {
         await server.closed;
@@ -428,18 +469,47 @@ class GitRuntimeSession implements RuntimeSession {
       }
       for (const candidate of candidates) {
         try {
-          // Redirects are not followed: a login redirect could lead to a real service.
-          const response = await fetch(candidate, { redirect: "manual", signal: AbortSignal.any([this.signal, AbortSignal.timeout(3000)]) });
-          await response.body?.cancel();
-          if (response.status < 500) return;
+          answer = await probe(candidate, this.signal);
+          if (answer.ready) return;
         } catch {
           this.signal.throwIfAborted();
         }
       }
+      // A 5xx may be a dev server still compiling; other answers get a short time to change.
+      if (!answer || answer.starting) refusedSince = undefined;
+      else refusedSince ??= Date.now();
       await delay(150, undefined, { signal: this.signal });
     }
+    if (answer) throw new Failure("boot-failed", `El servidor funciona, pero ${url} ${answer.detail}.`, "Indica en serve.readyPath una página de la app que responda 2xx sin iniciar sesión, y revisa que la ruta exista en esta rama.");
     throw new Failure("boot-timeout", `La app no respondió en ${Math.round(timeoutMs / 1000)} s en ${url}.`, "Comprueba que el servidor escucha en {port} y que serve.url y readyPath son correctos.");
   }
+}
+
+const refusalGraceMs = 10_000;
+
+interface Answer {
+  ready: boolean;
+  starting: boolean;
+  detail: string;
+}
+
+/** One request to the app. Follows redirects only inside it: another origin could be a real service. */
+async function probe(start: string, signal: AbortSignal): Promise<Answer> {
+  let url = new URL(start);
+  for (let hop = 0; hop < 5; hop++) {
+    const response = await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
+    await response.body?.cancel();
+    const location = response.headers.get("location");
+    if (response.status < 300 || response.status >= 400 || !location) {
+      return { ready: response.ok, starting: response.status >= 500, detail: `respondió HTTP ${response.status}` };
+    }
+    const next = URL.parse(location, url);
+    const local = next?.protocol === "http:" && ["localhost", "127.0.0.1"].includes(next.hostname) && next.port === url.port;
+    if (!next || !local) return { ready: false, starting: false, detail: `redirige fuera de la app (${next?.origin ?? "dirección no válida"}), y no se ha seguido` };
+    next.hostname = url.hostname;
+    url = next;
+  }
+  return { ready: false, starting: false, detail: "redirige en bucle" };
 }
 
 /** W2: runs one commit in its own worktree and returns a local URL. See docs/reorientation/RUNTIME.md. */
@@ -447,7 +517,7 @@ export class GitRuntimeProvider implements RuntimeProvider {
   readonly id = "git-worktree";
   constructor(private readonly options: GitRuntimeOptions = {}) {}
 
-  async start(request: RuntimeRequest): Promise<RuntimeSession> {
+  async start(request: RuntimeRequest): Promise<GitRuntimeSession> {
     return new GitRuntimeSession(request, this.options);
   }
 }

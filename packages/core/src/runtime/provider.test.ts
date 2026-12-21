@@ -12,7 +12,7 @@ import {
 } from "../contracts/index.js";
 import { createMetricsRecorder } from "../metrics/recorder.js";
 import { ownedName } from "./git.js";
-import { GitRuntimeProvider, recipeCommands, resolveRevision, type GitRuntimeOptions } from "./index.js";
+import { GitRuntimeProvider, recipeCommands, resolveRevision, type GitRuntimeOptions, type GitRuntimeSession, type UnisolatedConsent } from "./index.js";
 import { openSandbox } from "./sandbox.js";
 
 // Every app here is synthetic and has no dependencies: nothing is downloaded.
@@ -27,13 +27,23 @@ const serverScript = `
 import { createServer } from "node:http";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 writeFileSync("served.txt", "the server may write in its own folder");
+const started = Date.now();
 const page = existsSync("dist/index.html") ? readFileSync("dist/index.html", "utf8") : "no build";
 createServer((req, res) => {
   if (req.url === "/exit") process.exit(3);
-  if (req.url === "/login") return res.writeHead(302, { location: "http://production.invalid/" }).end();
+  const code = Number(/^\\/status\\/(\\d+)/.exec(req.url)?.[1]);
+  if (code) return res.writeHead(code).end();
+  if (req.url === "/late") return res.writeHead(Date.now() - started < 600 ? 404 : 200).end();
+  const redirect = { "/inside": "/", "/outside": "http://production.invalid/", "/other-port": "http://127.0.0.1:9/", "/to-missing": "/status/404", "/loop": "/loop" }[req.url];
+  if (redirect) return res.writeHead(302, { location: redirect }).end();
   res.end(page);
 }).listen(Number(process.argv[2]), "127.0.0.1");
 `;
+
+const probeDir = mkdtempSync(join(tmpdir(), "chipchop-probe-"));
+mkdirSync(join(probeDir, "wt"));
+const isolated = !!await openSandbox({ root: probeDir, commonDir: probeDir, worktree: join(probeDir, "wt"), signal: new AbortController().signal });
+rmSync(probeDir, { recursive: true, force: true });
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
@@ -75,8 +85,11 @@ async function request(app: App, recipe: BuildRecipe, extra: Partial<RuntimeRequ
   };
 }
 
-async function start(req: RuntimeRequest, options?: GitRuntimeOptions): Promise<RuntimeSession> {
-  const session = await new GitRuntimeProvider(options).start(req);
+const unisolated = (recipe: BuildRecipe): UnisolatedConsent => ({ scope: "run-unisolated", recipeHash: recipeHash(recipe), grantedAt: new Date().toISOString(), grantedBy: "user" });
+
+/** Where the system cannot isolate, the tests give the separate permission; its absence has its own test. */
+async function start(req: RuntimeRequest, options: GitRuntimeOptions = {}): Promise<GitRuntimeSession> {
+  const session = await new GitRuntimeProvider({ ...(isolated ? {} : { unisolatedConsents: [unisolated(req.recipe)] }), ...options }).start(req);
   cleanups.push(() => session.dispose());
   return session;
 }
@@ -337,8 +350,7 @@ test("project commands do not see host credentials; passEnv is only for install"
 
 test("a server that dies after being ready is reported and cleaned up", async () => {
   const app = makeApp();
-  const session = await start(await request(app, serverRecipe({ serve: { kind: "command", command: "node server.mjs {port}", url: "http://localhost:{port}", readyPath: "/login" } })));
-  // readyPath answers with a redirect to another host: it counts as ready and is not followed.
+  const session = await start(await request(app, serverRecipe({ serve: { kind: "command", command: "node server.mjs {port}", url: "http://localhost:{port}" } })));
   const { baseUrl } = await session.whenReady();
   await fetch(baseUrl + "/exit").catch(() => undefined);
   for (let i = 0; i < 200 && session.info().lifecycle === "ready"; i++) await delay(25);
@@ -376,11 +388,6 @@ test("the measured phases are valid run metrics", async () => {
 
 // ---------- Isolation ----------
 
-const probeDir = mkdtempSync(join(tmpdir(), "chipchop-probe-"));
-mkdirSync(join(probeDir, "wt"));
-const isolated = !!await openSandbox({ root: probeDir, commonDir: probeDir, worktree: join(probeDir, "wt"), signal: new AbortController().signal });
-rmSync(probeDir, { recursive: true, force: true });
-
 /** Tries a TCP connection to a server of the test and records whether it got through. */
 const connectScript = `
 import { connect } from "node:net";
@@ -405,8 +412,9 @@ test("only install reaches the network; build and server are cut off", { skip: !
   const session = await start(await request(app, {
     ...serverRecipe(), install: `node connect.mjs install ${port}`, build: `node connect.mjs build ${port}`,
     serve: { kind: "command", command: "node serve.mjs", url: "http://localhost:{port}", readyPath: "/index.html" },
-  }), { networkIsolation: "required" });
+  }));
   const { baseUrl } = await session.whenReady();
+  assert.equal(session.isolation(), "isolated");
   const read = async (path: string) => (await fetch(baseUrl + path)).text();
   assert.equal(await read("/install.txt"), "open");
   assert.equal(await read("/build.txt"), "ECONNREFUSED");
@@ -439,20 +447,80 @@ test("commands cannot write in the checkout, use its node_modules or leave a dae
   assert.deepEqual(checkoutState(app), before);
 });
 
-test("without system isolation it warns and runs, or refuses when isolation is required", { skip: process.platform === "win32" }, async () => {
+/** Hides `unshare` on Linux; Windows and macOS already lack this isolation. */
+function withoutIsolation(): void {
+  if (process.platform !== "linux") return;
   const bin = mkdtempSync(join(tmpdir(), "chipchop-bin-"));
   cleanups.push(() => rmSync(bin, { recursive: true, force: true }));
   for (const tool of ["git", "sh"]) symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim(), join(bin, tool));
   symlinkSync(process.execPath, join(bin, "node"));
   const path = process.env.PATH;
-  process.env.PATH = bin; // no `unshare` here
+  process.env.PATH = bin;
   cleanups.push(() => { process.env.PATH = path; });
-  const app = makeApp();
+}
+
+test("without system isolation nothing runs unless this recipe has its own permission", async () => {
+  withoutIsolation();
+  const marker = join(mkdtempSync(join(tmpdir(), "chipchop-marker-")), "ran");
+  cleanups.push(() => rmSync(join(marker, ".."), { recursive: true, force: true }));
+  const app = makeApp({ "mark.mjs": `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "x");` });
+  const recipe = serverRecipe({ install: "node mark.mjs" });
+  const req = await request(app, recipe);
+  for (const unisolatedConsents of [undefined, [], [unisolated(serverRecipe())]]) {
+    const session = await new GitRuntimeProvider(unisolatedConsents ? { unisolatedConsents } : {}).start(req);
+    cleanups.push(() => session.dispose());
+    const error = await failure(session);
+    assert.equal(error.code, "consent-missing");
+    assert.match(error.message, /no puede aislar/);
+    assert.equal(session.isolation(), "pending");
+    assert.equal(existsSync(marker), false, "a command ran without isolation or permission");
+  }
+  assertClean(app);
+
   const lines: string[] = [];
-  const session = await start(await request(app, serverRecipe(), { log: (line) => lines.push(line) }));
+  const options = { unisolatedConsents: [unisolated(recipe)] };
+  const allowed = await start({ ...req, log: (line) => lines.push(line) }, options);
+  await allowed.whenReady();
+  assert.match(await page(allowed), /<title>main/);
+  assert.equal(allowed.isolation(), "unisolated");
+  assert.ok(lines.some((line) => line.startsWith("Aviso: ejecución SIN aislamiento")));
+  await allowed.dispose();
+
+  // The stored build keeps its origin: without the permission it is not reused either.
+  const again = await start(req, options);
+  assert.equal((await again.whenReady()).reusedBuild, true);
+  assert.equal(again.isolation(), "unisolated");
+  const refused = await start(req, { unisolatedConsents: [] });
+  assert.equal((await failure(refused)).code, "consent-missing");
+});
+
+test("a revision without commands needs no isolation", async () => {
+  withoutIsolation();
+  const app = makeApp();
+  const { build: _, ...recipe } = staticRecipe({ serve: { kind: "static", dir: "." } });
+  const session = await start(await request(app, recipe), { unisolatedConsents: [] });
   await session.whenReady();
-  assert.match(await page(session), /<title>main/);
-  assert.ok(lines.some((line) => line.startsWith("Aviso: este sistema no permite aislar")));
-  const refused = await start(await request(app, serverRecipe(), { reuseBuild: false }), { networkIsolation: "required" });
-  assert.match((await failure(refused)).message, /aislamiento es obligatorio/);
+  assert.equal(session.isolation(), "not-needed");
+});
+
+test("the app is ready only when the expected page answers 2xx inside the app", async () => {
+  const app = makeApp();
+  const run = async (readyPath: string) => {
+    const recipe = serverRecipe({ serve: { kind: "command", command: "node server.mjs {port}", url: "http://localhost:{port}", readyPath } });
+    return start(await request(app, recipe), { readyTimeoutMs: 8000 });
+  };
+  await Promise.all([
+    ...["/", "/inside", "/late"].map(async (path) => {
+      const session = await run(path);
+      assert.equal((await session.whenReady()).lifecycle, "ready", path);
+    }),
+    ...([["/status/404", /HTTP 404/], ["/status/401", /HTTP 401/], ["/status/500", /HTTP 500/], ["/to-missing", /HTTP 404/],
+      ["/outside", /redirige fuera de la app \(http:\/\/production\.invalid\)/], ["/other-port", /redirige fuera/], ["/loop", /bucle/]] as const).map(async ([path, expected]) => {
+      const error = await failure(await run(path));
+      assert.equal(error.code, "boot-failed", path);
+      assert.match(error.message, expected);
+      assert.match(error.hint!, /readyPath/);
+    }),
+  ]);
+  assert.equal(app.git("status", "--porcelain"), "");
 });
