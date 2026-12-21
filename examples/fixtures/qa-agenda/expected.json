@@ -30,5 +30,6 @@
   },
   "route-removed": { "removeRoutes": ["/reports"], "dynamicCalls": [] },
   "nav-changed": {},
-  "broken-build": { "build": "fails" }
+  "broken-build": { "build": "fails" },
+  "hanging-build": { "build": "hangs" }
 }

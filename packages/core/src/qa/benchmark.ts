@@ -12,16 +12,17 @@ import { createMetricsRecorder, usageFromLegacy } from "../metrics/recorder.js";
 import { loadCatalog } from "../catalog.js";
 import { chipDir } from "../paths.js";
 import { prepareTarget } from "../runner.js";
-import { makeQaRepo, qaFixtureSet, qaFlows, qaInventory, qaModules, qaRecipe, qaRevision } from "./fixture.js";
+import { makeQaRepo, qaFixtureSet, qaFlows, qaInventory, qaRecipe, qaRevision, qaStaticFiles } from "./fixture.js";
 import { qaDoubles, runRevision } from "./harness.js";
 import { trackPreparation } from "./measure.js";
 
 const projectNote = (label: string): string => `project: ${label}`;
 export const projectOf = (m: RunMetrics): string => m.notes?.find((n) => n.startsWith("project: "))?.slice(9) ?? "unknown";
 
-const withModules = async <T>(modules: string, fn: () => Promise<T>): Promise<T> => {
+/** The build of the AngularJS demo looks for its libraries in NODE_PATH. */
+const withDemoModules = async <T>(fn: () => Promise<T>): Promise<T> => {
   const before = process.env.NODE_PATH;
-  process.env.NODE_PATH = [modules, before].filter(Boolean).join(delimiter);
+  process.env.NODE_PATH = [angularJsDemoModules, before].filter(Boolean).join(delimiter);
   try { return await fn(); } finally { if (before === undefined) delete process.env.NODE_PATH; else process.env.NODE_PATH = before; }
 };
 
@@ -29,21 +30,19 @@ const withModules = async <T>(modules: string, fn: () => Promise<T>): Promise<T>
 export async function benchmarkFixture(options: { repeat: number; chipchop: string }): Promise<RunMetrics[]> {
   const repo = makeQaRepo();
   try {
-    return await withModules(qaModules, async () => {
-      const runs: RunMetrics[] = [];
-      const revision = qaRevision(repo, "base");
-      for (let i = 0; i < options.repeat; i++) {
-        const ports = qaDoubles();
-        for (const reuse of [false, true]) {
-          const { metrics } = await runRevision(ports, {
-            projectDir: repo.dir, revision, recipe: qaRecipe(), inventory: qaInventory("base", revision.repoId, revision.commit), fixtures: qaFixtureSet("default"),
-            flows: qaFlows(), reuse, chipchop: options.chipchop, notes: [projectNote("examples/fixtures/qa-agenda"), "runtime, mocks, explorer and snapshot store are the W8 test doubles, not the product"],
-          });
-          runs.push(reuse ? { ...metrics, command: "snapshot (reused)" } : metrics);
-        }
+    const runs: RunMetrics[] = [];
+    const revision = qaRevision(repo, "base");
+    for (let i = 0; i < options.repeat; i++) {
+      const ports = qaDoubles();
+      for (const reuse of [false, true]) {
+        const { metrics } = await runRevision(ports, {
+          projectDir: repo.dir, revision, recipe: qaRecipe(), inventory: qaInventory("base", revision.repoId, revision.commit), fixtures: qaFixtureSet("default"),
+          flows: qaFlows(), staticFiles: qaStaticFiles("base"), reuse, chipchop: options.chipchop, notes: [projectNote("examples/fixtures/qa-agenda"), "runtime, mocks, explorer and snapshot store are the W8 test doubles, not the product"],
+        });
+        runs.push(reuse ? { ...metrics, command: "snapshot (reused)" } : metrics);
       }
-      return runs;
-    });
+    }
+    return runs;
   } finally { repo.remove(); }
 }
 
@@ -101,7 +100,7 @@ export async function measureLegacyCompare(run: LegacyRun): Promise<RunMetrics> 
 export async function benchmarkLegacyDemo(options: { repeat: number; chipchop: string }): Promise<RunMetrics[]> {
   const dir = makeAngularJsRepo();
   try {
-    return await withModules(angularJsDemoModules, async () => {
+    return await withDemoModules(async () => {
       const runs: RunMetrics[] = [];
       for (let i = 0; i < options.repeat; i++) {
         for (const [head, mode] of [["restyle", "restyle"], ["feature", "flow-audit"]] as const) {

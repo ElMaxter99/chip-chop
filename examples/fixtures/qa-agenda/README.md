@@ -16,6 +16,7 @@ App AngularJS 1.8 + ui-router inventada para probar el motor v2 de ChipChop (W8)
 | `route-removed` | Desaparece `/reports` | Un estado retirado |
 | `nav-changed` | Al guardar se vuelve a la lista | Mismos estados, otro destino |
 | `broken-build` | El build nombra un archivo que no existe | `build-failed`, sin snapshot |
+| `hanging-build` | El build no termina | Se cancela y no queda nada en marcha |
 
 Escenarios: `default` (tres contactos), `empty` (ninguno), `server-error` (la lista responde 500), `missing-endpoint` (sin mock de informes) y `anonymous` (sin sesión y con login rechazado).
 
@@ -23,13 +24,15 @@ La app incluye a propósito un estado abstracto con plantilla inline, vistas ani
 
 ## Uso
 
-`packages/core/src/qa/fixture.ts` monta un repositorio git temporal con una rama por revisión y siempre los mismos commits.
+`packages/core/src/qa/fixture.ts` monta un repositorio git temporal con una rama por revisión y siempre los mismos commits. AngularJS y ui-router no se guardan aquí: se copian de npm (`npm install --prefix examples/angularjs-demo`) a `vendor/` dentro de ese repositorio, así el build no necesita red, instalación ni variables del equipo.
 
 ```ts
-// W1: el adaptador encuentra lo que dice expected.json en las seis revisiones
+// W1: el adaptador encuentra lo que dice expected.json en las siete revisiones
 adapterConformance(() => new AngularJsAdapter(), qaAdapterCases());
 // Integración: toda la suite con los módulos reales
-v2Acceptance("engine v2", () => ({ runtime, mocks, policy, explorer, store, comparator, comparesPixels: true, aiCalls }));
+v2Acceptance("engine v2", () => ({
+  runtime, mocks, policy: (staticFiles) => demoNetworkPolicy({ staticFiles }), explorer, store, comparator, comparesPixels: true, aiCalls,
+}));
 ```
 
 Al cambiar un escenario hay que recalcular `contractHash` y `fixtureHash` con `fixtureHashes` (`contracts/ids.ts`); la prueba falla y muestra los valores correctos.

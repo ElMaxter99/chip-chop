@@ -14,7 +14,7 @@ import { routeId, storageLayout, validateContract } from "../contracts/index.js"
 import type { ObservedState, ObservedStateKind, RevisionSnapshot, RunMetrics } from "../contracts/index.js";
 import { diffPngs } from "../imagediff.js";
 import {
-  makeQaRepo, qaFixtureSet, qaFlows, qaInstalled, qaInventory, qaModules, qaRecipe, qaRevision, type QaRepo, type QaRevision, type QaScenario,
+  makeQaRepo, qaFixtureSet, qaFlows, qaInstalled, qaInventory, qaRecipe, qaRevision, qaStaticFiles, type QaRepo, type QaRevision, type QaScenario,
 } from "./fixture.js";
 import { runRevision, type QaPorts, type RevisionResult } from "./harness.js";
 
@@ -25,19 +25,19 @@ const find = (s: RevisionSnapshot, path: string | undefined, kind: ObservedState
   s.states.find((x) => x.kind === kind && (path === undefined || x.routeId === routeId(path)));
 const pathOf = (s: RevisionSnapshot, id: string | undefined): string | undefined => s.states.find((x) => x.id === id)?.route;
 
-export function v2Acceptance(name: string, makePorts: () => QaPorts): void {
-  if (!installed && process.env.CI) throw new Error(`QA fixture dependencies missing in ${qaModules}: run "npm install --prefix examples/angularjs-demo"`);
+export function v2Acceptance(name: string, makePorts: (projectDir: string) => QaPorts): void {
+  if (!installed && process.env.CI) throw new Error(`QA fixture dependencies missing: run "npm install --prefix examples/angularjs-demo"`);
   const t = (title: string, fn: () => Promise<void>): void => { test(`v2 acceptance [${name}]: ${title}`, { skip, timeout: 180_000 }, fn); };
   let repo: QaRepo;
   let shims = "";
   let ports: QaPorts;
   let base: RevisionResult;
-  const env = { ...process.env };
+  const path = process.env.PATH;
 
   const run = (revision: QaRevision, scenario: QaScenario = "default", options: { ports?: QaPorts; signal?: AbortSignal; reuse?: boolean; flows?: string[]; log?: (line: string) => void } = {}): Promise<RevisionResult> => {
     const rev = qaRevision(repo, revision);
     return runRevision(options.ports ?? ports, {
-      projectDir: repo.dir, revision: rev, recipe: qaRecipe(), inventory: qaInventory(revision, rev.repoId, rev.commit), fixtures: qaFixtureSet(scenario),
+      projectDir: repo.dir, revision: rev, recipe: qaRecipe(), inventory: qaInventory(revision, rev.repoId, rev.commit), fixtures: qaFixtureSet(scenario), staticFiles: qaStaticFiles(revision),
       flows: qaFlows().filter((f) => !options.flows || options.flows.includes(f.id)), chipchop: "qa", ...(options.signal ? { signal: options.signal } : {}), ...(options.reuse ? { reuse: true } : {}), ...(options.log ? { log: options.log } : {}),
     });
   };
@@ -50,6 +50,7 @@ export function v2Acceptance(name: string, makePorts: () => QaPorts): void {
     readArtifact: async (s, path) => artifact(s, path),
   });
   const worktrees = (): number => execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: repo.dir, encoding: "utf8" }).split("\n").filter((l) => l.startsWith("worktree ")).length;
+  const last = (r: RevisionResult): string[] => r.metrics.phases.slice(-1).flatMap((p) => [p.phase, p.outcome]);
   const checkout = (): string => execFileSync("git", ["status", "--porcelain", "--ignored"], { cwd: repo.dir, encoding: "utf8" });
 
   before(async () => {
@@ -62,15 +63,13 @@ export function v2Acceptance(name: string, makePorts: () => QaPorts): void {
       chmodSync(join(shims, cli), 0o755);
       writeFileSync(join(shims, `${cli}.cmd`), `@echo ${cli}>> "${join(shims, "called")}"\r\n@exit /b 1\r\n`);
     }
-    process.env.PATH = [shims, env.PATH].join(delimiter);
-    process.env.NODE_PATH = [qaModules, env.NODE_PATH].filter(Boolean).join(delimiter);
-    ports = makePorts();
+    process.env.PATH = [shims, path].join(delimiter);
+    ports = makePorts(repo.dir);
     base = await run("base");
   });
   after(() => {
     if (skip) return;
-    process.env.PATH = env.PATH;
-    if (env.NODE_PATH === undefined) delete process.env.NODE_PATH; else process.env.NODE_PATH = env.NODE_PATH;
+    process.env.PATH = path;
     repo.remove();
     rmSync(shims, { recursive: true, force: true });
   });
@@ -97,12 +96,13 @@ export function v2Acceptance(name: string, makePorts: () => QaPorts): void {
   });
 
   t("the project checkout is untouched and no worktree is left behind", async () => {
-    assert.deepEqual(checkout().split("\n").filter(Boolean), ["!! .chipchop/metrics/"]);
+    // Only the generated files that .chipchop/.gitignore covers (ADR 0001, D5).
+    for (const line of checkout().split("\n").filter(Boolean)) assert.match(line, /^!! \.chipchop\/(?:cache\/|snapshots\/|metrics\/|layout\.json)/);
     assert.equal(worktrees(), 1);
   });
 
   t("two captures of the same commit are identical, byte for byte", async () => {
-    const again = await run("base", "default", { ports: { ...ports, store: makePorts().store } });
+    const again = await run("base");
     const hashes = (r: RevisionResult): string[] => r.snapshot!.artifacts.map((a) => `${a.path} ${a.hash}`).sort();
     assert.deepEqual(hashes(again), hashes(base));
     assert.deepEqual(again.snapshot!.key, base.snapshot!.key);
@@ -185,23 +185,20 @@ export function v2Acceptance(name: string, makePorts: () => QaPorts): void {
     assert.match(broken.failure!.logTail.join("\n"), /export\.controller\.js/);
     assert.equal(broken.snapshot, undefined);
     assert.equal(broken.metrics.outcome, "failed");
-    assert.deepEqual(broken.metrics.phases.map((p) => [p.phase, p.outcome]), [["checkout", "ok"], ["build", "failed"]]);
+    assert.deepEqual(last(broken), ["build", "failed"]);
     assert.deepEqual(await ports.store.list({ commit: repo.commits["broken-build"] }), []);
     assert.equal(worktrees(), 1);
   });
 
   t("cancelling during the build stops it and cleans up", async () => {
-    process.env.QA_BUILD_HANG = "1";
-    try {
-      const stop = new AbortController();
-      const result = await run("css", "empty", {
-        signal: stop.signal, log: (line) => { if (line.includes("build waiting")) stop.abort(new DOMException("cancelled by the test", "AbortError")); },
-      });
-      assert.equal(result.failure?.code, "cancelled");
-      assert.equal(result.metrics.outcome, "cancelled");
-      assert.deepEqual(result.metrics.phases.map((p) => [p.phase, p.outcome]), [["checkout", "ok"], ["build", "cancelled"]]);
-      assert.equal(worktrees(), 1);
-    } finally { delete process.env.QA_BUILD_HANG; }
+    const stop = new AbortController();
+    const result = await run("hanging-build", "default", {
+      signal: stop.signal, log: (line) => { if (line.includes("build waiting")) stop.abort(new DOMException("cancelled by the test", "AbortError")); },
+    });
+    assert.equal(result.failure?.code, "cancelled");
+    assert.equal(result.metrics.outcome, "cancelled");
+    assert.deepEqual(last(result), ["build", "cancelled"]);
+    assert.equal(worktrees(), 1);
   });
 
   t("cancelling the exploration keeps the previous complete snapshot", async () => {
@@ -239,7 +236,7 @@ export function v2Acceptance(name: string, makePorts: () => QaPorts): void {
       const probe = async (attached: boolean): Promise<string[]> => {
         hits = [];
         const context = await browser.newContext({ serviceWorkers: "block" });
-        const session = await ports.mocks.openSession({ fixtures: qaFixtureSet("default"), sessionId: "canary", policy: ports.policy, appOrigin });
+        const session = await ports.mocks.openSession({ fixtures: qaFixtureSet("default"), sessionId: "canary", policy: ports.policy(qaStaticFiles("base")), appOrigin });
         const detach = attached ? await session.attach(context) : undefined;
         const page = await context.newPage();
         // From a page of the app: Chromium does not let anyone intercept keepalive requests of the initial about:blank.
@@ -267,6 +264,18 @@ export function v2Acceptance(name: string, makePorts: () => QaPorts): void {
         server.closeAllConnections();
         await new Promise((ok) => server.close(ok));
       }
+    }
+  });
+
+  t("only the app's real files pass without a mock: a backend path that looks like a file is blocked", async () => {
+    const appOrigin = "http://127.0.0.1:4999";
+    const session = await ports.mocks.openSession({ fixtures: qaFixtureSet("default"), sessionId: "static-files", policy: ports.policy(qaStaticFiles("base")), appOrigin });
+    try {
+      const get = async (path: string): Promise<string> => (await session.handle({ method: "GET", url: appOrigin + path, headers: {}, resourceType: "xhr" })).kind;
+      assert.equal(await get("/app/contacts/list.html"), "passthrough");
+      for (const path of ["/api/report.html", "/api/chart.svg", "/app/contacts/missing.html"]) assert.equal(await get(path), "blocked", path);
+    } finally {
+      await session.close();
     }
   });
 

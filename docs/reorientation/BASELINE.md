@@ -91,7 +91,7 @@ La suite `v2Acceptance` (`packages/core/src/qa/acceptance.ts`) recibe los puerto
 | Caso del plan | Con los dobles | Con los módulos reales |
 |---|---|---|
 | Rutas anidadas, parámetros y carga diferida | Sí | Pendiente de W2–W4 |
-| Análisis estático de las 6 revisiones | Casos listos (`qaAdapterCases`) | Pendiente de W1 |
+| Análisis estático de las 7 revisiones | Casos listos (`qaAdapterCases`) | Pendiente de W1 |
 | Login correcto, rechazado y sin sesión | Sí | Pendiente de W3 y W4 |
 | CRUD, reset y sesiones aisladas | Sí | Pendiente de W3 |
 | Modal y pestaña | Sí | Pendiente de W4 |

@@ -18,10 +18,11 @@ export interface QaPorts {
   runtime: RuntimeProvider;
   mocks: MockEngine;
   /**
-   * Policy of every session. AngularJS loads each `templateUrl` with an XHR, which DEFAULT_NETWORK_POLICY blocks
-   * (ADR 0001, D7), so no view renders without a rule for templates. W3 exports its own (`demoNetworkPolicy`).
+   * Policy of a session, given the files the app serves (URL paths). AngularJS loads each `templateUrl` with an XHR,
+   * which DEFAULT_NETWORK_POLICY blocks (ADR 0001, D7), so no view renders unless those exact files are allowed.
+   * Never by extension: `/api/report.html` is backend. With W3: `(staticFiles) => demoNetworkPolicy({ staticFiles })`.
    */
-  policy: NetworkPolicy;
+  policy(staticFiles: string[]): NetworkPolicy;
   explorer: Explorer;
   store: SnapshotStore;
   comparator: SnapshotComparator;
@@ -31,15 +32,15 @@ export interface QaPorts {
   aiCalls(): number;
 }
 
-const QA_POLICY: NetworkPolicy = {
+export const qaPolicy = (staticFiles: string[]): NetworkPolicy => ({
   ...DEFAULT_NETWORK_POLICY,
-  allow: [...DEFAULT_NETWORK_POLICY.allow, { match: { kind: "url-pattern", pattern: "/**.html" }, resourceTypes: ["xhr", "fetch"], reason: "AngularJS templates of the app" }],
-};
+  allow: [...DEFAULT_NETWORK_POLICY.allow, ...staticFiles.map((pattern) => ({ match: { kind: "url-pattern" as const, pattern }, resourceTypes: ["xhr" as const, "fetch" as const], reason: "static file of the app" }))],
+});
 
 export function qaDoubles(): QaPorts {
   const resolver = new FakeResolver();
   return {
-    runtime: new LegacyRuntimeProvider(), mocks: new StatefulMockEngine(), policy: QA_POLICY, explorer: new FlowReplayExplorer(), store: new InMemorySnapshotStore(),
+    runtime: new LegacyRuntimeProvider(), mocks: new StatefulMockEngine(), policy: qaPolicy, explorer: new FlowReplayExplorer(), store: new InMemorySnapshotStore(),
     comparator: new IdOnlyComparator(), comparesPixels: false, aiCalls: () => resolver.calls,
   };
 }
@@ -51,6 +52,8 @@ export interface RevisionRun {
   inventory: AppInventory;
   fixtures: FixtureSet;
   flows: RecordedFlow[];
+  /** URL paths of the files the built app serves. */
+  staticFiles: string[];
   viewports?: ViewportSpec[];
   /** Use a complete snapshot with the same key instead of building and capturing again. */
   reuse?: boolean;
@@ -118,7 +121,7 @@ export async function runRevision(ports: QaPorts, run: RevisionRun): Promise<Rev
     const failure = session.info().failure;
     if (!ready) return finish(failure?.code === "cancelled" ? "cancelled" : "failed", failure ? { failure } : {});
 
-    const mocks = await rec.phase("mocks", () => ports.mocks.openSession({ fixtures, sessionId: ready.id, policy: ports.policy, appOrigin: new URL(ready.baseUrl!).origin }));
+    const mocks = await rec.phase("mocks", () => ports.mocks.openSession({ fixtures, sessionId: ready.id, policy: ports.policy(run.staticFiles), appOrigin: new URL(ready.baseUrl!).origin }));
     const writer = await ports.store.begin(key);
     try {
       const artifacts: ArtifactRef[] = [];

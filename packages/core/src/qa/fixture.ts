@@ -2,9 +2,9 @@
 // scenarios, recorded flows and hand-written ground truth. Test support only: nothing in production imports it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CONTRACTS_VERSION, assertContract, contentHash, evidenceId, recipeHash, repoIdFromRootCommit, routeId, serviceCallId, serviceId, unknownId,
@@ -20,7 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const fixturesRoot = resolve(here, "../../../../examples/fixtures");
 const qaDir = join(fixturesRoot, "qa-agenda");
 
-export const QA_REVISIONS = ["base", "css", "route-added", "route-removed", "nav-changed", "broken-build"] as const;
+export const QA_REVISIONS = ["base", "css", "route-added", "route-removed", "nav-changed", "broken-build", "hanging-build"] as const;
 export type QaRevision = (typeof QA_REVISIONS)[number];
 export const QA_SCENARIOS = ["default", "empty", "server-error", "missing-endpoint", "anonymous"] as const;
 export type QaScenario = (typeof QA_SCENARIOS)[number];
@@ -63,8 +63,11 @@ export function qaFiles(revision: QaRevision): Record<RelPath, string> {
   return { ...files, ...readTree(join(dir, "files")) };
 }
 
+/** URL paths of the app's own files once built: what an XHR may read without a mock. */
+export const qaStaticFiles = (revision: QaRevision): string[] => Object.keys(qaFiles(revision)).filter((f) => /^(?:app|css)\//.test(f)).map((f) => `/${f}`);
+
 export interface QaExpected {
-  build: "ok" | "fails";
+  build: "ok" | "fails" | "hangs";
   abstractStates: string[];
   routes: { path: string; name: string; file: RelPath }[];
   serviceCalls: { method: HttpMethod; url: string; file: RelPath }[];
@@ -90,9 +93,8 @@ export const qaFixtureSet = (scenario: QaScenario): FixtureSet => assertContract
 export const qaFlows = (): RecordedFlow[] => readJson(join(qaDir, "flows.json"));
 
 /** AngularJS and ui-router come from npm, installed with the AngularJS demo (CI already does it). */
-export const qaModules = angularJsDemoModules;
-export const qaInstalled = (): boolean =>
-  existsSync(join(qaModules, "angular", "angular.min.js")) && existsSync(join(qaModules, "@uirouter", "angularjs", "release", "angular-ui-router.min.js"));
+const VENDOR = [["angular", "angular.min.js"], ["@uirouter", "angularjs", "release", "angular-ui-router.min.js"]].map((p) => join(angularJsDemoModules, ...p));
+export const qaInstalled = (): boolean => VENDOR.every((f) => existsSync(f));
 
 export interface QaRepo {
   dir: string;
@@ -111,6 +113,7 @@ export function makeQaRepo(): QaRepo {
     }).trim();
   const commits = {} as Record<QaRevision, CommitSha>;
   git("init", "-q", "-b", "main");
+  const vendor = VENDOR.filter((f) => existsSync(f));
   for (const revision of QA_REVISIONS) {
     if (revision !== "base") {
       git("checkout", "-q", "-b", revision, "main");
@@ -120,6 +123,8 @@ export function makeQaRepo(): QaRepo {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
       writeFileSync(join(dir, file), text);
     }
+    if (vendor.length) mkdirSync(join(dir, "vendor"), { recursive: true });
+    for (const file of vendor) copyFileSync(file, join(dir, "vendor", basename(file)));
     git("add", "-A");
     git("commit", "-qm", revision);
     commits[revision] = git("rev-parse", "HEAD");

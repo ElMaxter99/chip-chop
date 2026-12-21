@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { recordRun } from "../aiUsage.js";
-import { DEFAULT_NETWORK_POLICY, fixtureHashes, storageLayout, validateContract } from "../contracts/index.js";
+import { DEFAULT_NETWORK_POLICY, V2_GITIGNORE_LINES, fixtureHashes, storageLayout, validateContract } from "../contracts/index.js";
 import type { AnalyzeOutput, FrameworkAdapter, InterceptedRequest, MockSession, RunMetrics, SnapshotStore } from "../contracts/index.js";
 import { adapterConformance, mockEngineConformance } from "../contracts/testing/conformance.js";
 import { InMemorySnapshotStore } from "../contracts/testing/fakes.js";
@@ -13,6 +13,7 @@ import { appendRunMetrics } from "../metrics/recorder.js";
 import { validateCatalogDir } from "../validate.js";
 import { compareBenchmarks, legacyAiMetrics, summarize } from "./benchmark.js";
 import { StatefulMockEngine } from "./doubles.js";
+import { qaPolicy } from "./harness.js";
 import {
   QA_REVISIONS, QA_SCENARIOS, fixturesRoot, listFiles, makeQaRepo, qaAdapterCases, qaExpected, qaFiles, qaFixtureSet, qaFlows, qaInventory, type QaRevision,
 } from "./fixture.js";
@@ -41,6 +42,7 @@ test("qa-agenda: each revision changes exactly what it declares", () => {
   assert.deepEqual(changed("css"), ["css/contacts.css"]);
   assert.deepEqual(changed("nav-changed"), ["app/contacts/form.controller.js"]);
   assert.deepEqual(changed("broken-build"), ["build.files.json"]);
+  assert.deepEqual(changed("hanging-build"), ["build.mjs"]);
   assert.deepEqual(changed("route-added"), ["app/app.routes.js", "app/layout/layout.controller.js", "app/settings/settings.controller.js", "app/settings/settings.html", "build.files.json", "index.html"]);
   assert.deepEqual(changed("route-removed"), ["app/app.routes.js", "app/layout/layout.controller.js", "app/reports/reports.controller.js", "app/reports/reports.html", "build.files.json", "index.html"]);
 });
@@ -63,6 +65,7 @@ test("qa-agenda: the repository has the same commits on every machine, and a val
     assert.deepEqual(a.commits, b.commits);
     assert.equal(new Set(Object.values(a.commits)).size, QA_REVISIONS.length);
     assert.deepEqual(validateCatalogDir(a.dir).filter((i) => i.severity === "error" && /config/.test(i.file)), []);
+    assert.deepEqual(readFileSync(join(a.dir, ".chipchop", ".gitignore"), "utf8").trim().split("\n"), [...V2_GITIGNORE_LINES]);
   } finally { a.remove(); b.remove(); }
 });
 
@@ -124,13 +127,13 @@ test("crud: create, read, update, delete and reset; ids are deterministic and se
 });
 
 test("templates pass only with a policy rule, only from the app and only to read", async () => {
-  const policy = { ...DEFAULT_NETWORK_POLICY, allow: [...DEFAULT_NETWORK_POLICY.allow, { match: { kind: "url-pattern" as const, pattern: "/**.html" }, reason: "templates" }] };
+  const policy = qaPolicy(["/app/list.html"]);
   assert.equal((await ask(await open(), "GET", "/app/list.html")).kind, "blocked");
   const s = await open("t", policy);
   assert.equal((await ask(s, "GET", "/app/list.html")).kind, "passthrough");
   assert.equal((await ask(s, "POST", "/app/list.html")).kind, "blocked");
   assert.equal((await ask(s, "GET", "https://cdn.example.com/app/list.html")).kind, "blocked");
-  assert.equal((await ask(s, "GET", "/api/unknown")).kind, "blocked");
+  assert.equal((await ask(s, "GET", "/api/report.html")).kind, "blocked");
 });
 
 test("qa flows only use synthetic values and robust locators", () => {
