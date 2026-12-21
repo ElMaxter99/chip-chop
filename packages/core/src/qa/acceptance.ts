@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright";
+import { PNG } from "pngjs";
 import { routeId, storageLayout, validateContract } from "../contracts/index.js";
 import type { ObservedState, ObservedStateKind, RevisionSnapshot, RunMetrics } from "../contracts/index.js";
 import { diffPngs } from "../imagediff.js";
@@ -24,6 +25,17 @@ const skip = installed ? false : `AngularJS and ui-router are not installed (run
 const find = (s: RevisionSnapshot, path: string | undefined, kind: ObservedStateKind = "page"): ObservedState | undefined =>
   s.states.find((x) => x.kind === kind && (path === undefined || x.routeId === routeId(path)));
 const pathOf = (s: RevisionSnapshot, id: string | undefined): string | undefined => s.states.find((x) => x.id === id)?.route;
+
+/** Where two captures differ and by how much: enough to tell a border, a caret or text drawn in another way without the images. */
+function pixelChanges(a: Buffer, b: Buffer): string {
+  const [x, y] = [PNG.sync.read(a), PNG.sync.read(b)];
+  if (x.width !== y.width || x.height !== y.height) return `${x.width}x${x.height} and ${y.width}x${y.height}`;
+  const at = (png: PNG, i: number): string => png.data.subarray(i, i + 3).toString("hex");
+  const changed = Array.from({ length: x.width * x.height }, (_, p) => p).filter((p) => at(x, p * 4) !== at(y, p * 4));
+  const [cols, rows] = [changed.map((p) => p % x.width), changed.map((p) => Math.floor(p / x.width))];
+  const range = (n: number[]): string => `${n.reduce((m, v) => Math.min(m, v), Infinity)}-${n.reduce((m, v) => Math.max(m, v), 0)}`;
+  return `${changed.length} pixels differ, x ${range(cols)}, y ${range(rows)}: ${changed.slice(0, 12).map((p) => `${p % x.width},${Math.floor(p / x.width)} ${at(x, p * 4)}>${at(y, p * 4)}`).join("; ")}`;
+}
 
 export function v2Acceptance(name: string, makePorts: (projectDir: string) => QaPorts): void {
   if (!installed && process.env.CI) throw new Error(`QA fixture dependencies missing: run "npm install --prefix examples/angularjs-demo"`);
@@ -103,6 +115,10 @@ export function v2Acceptance(name: string, makePorts: (projectDir: string) => Qa
 
   t("two captures of the same commit are identical, byte for byte", async () => {
     const again = await run("base");
+    for (const { path, hash } of base.snapshot!.artifacts.filter((a) => a.path.endsWith(".png"))) {
+      if (again.snapshot!.artifacts.find((a) => a.path === path)?.hash === hash) continue;
+      assert.fail(`${path} (${base.snapshot!.states.find((s) => path.includes(s.id))?.route}): ${pixelChanges(await artifact(base.snapshot!, path), await artifact(again.snapshot!, path))}`);
+    }
     const hashes = (r: RevisionResult): string[] => r.snapshot!.artifacts.map((a) => `${a.path} ${a.hash}`).sort();
     assert.deepEqual(hashes(again), hashes(base));
     assert.deepEqual(again.snapshot!.key, base.snapshot!.key);
