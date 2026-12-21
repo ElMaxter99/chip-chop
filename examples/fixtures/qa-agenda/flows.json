@@ -1,0 +1,52 @@
+[
+  {
+    "id": "login", "title": "Entrar con un usuario ficticio", "origin": "manual",
+    "steps": [
+      { "kind": "goto", "value": "/login" },
+      { "kind": "fill", "locator": { "testId": "user" }, "value": "ana.prueba" },
+      { "kind": "fill", "locator": { "testId": "password" }, "value": "clave-ficticia" },
+      { "kind": "click", "locator": { "testId": "login" } }
+    ]
+  },
+  {
+    "id": "detail", "title": "Lista, ficha, notas y diálogo de borrado", "origin": "manual",
+    "steps": [
+      { "kind": "goto", "value": "/contacts" },
+      { "kind": "click", "locator": { "testId": "contact-c-001" } },
+      { "kind": "click", "locator": { "testId": "notes" } },
+      { "kind": "click", "locator": { "testId": "data" } },
+      { "kind": "click", "locator": { "testId": "delete-contact" } },
+      { "kind": "click", "locator": { "testId": "cancel-delete" } }
+    ]
+  },
+  {
+    "id": "create", "title": "Crear un contacto", "origin": "manual",
+    "steps": [
+      { "kind": "goto", "value": "/contacts" },
+      { "kind": "click", "locator": { "testId": "new-contact" } },
+      { "kind": "fill", "locator": { "testId": "name" }, "value": "Nora Inventada" },
+      { "kind": "fill", "locator": { "testId": "phone" }, "value": "600 000 004" },
+      { "kind": "click", "locator": { "testId": "save-contact" } }
+    ]
+  },
+  {
+    "id": "edit", "title": "Editar un contacto", "origin": "manual",
+    "steps": [
+      { "kind": "goto", "value": "/contacts/c-002" },
+      { "kind": "click", "locator": { "testId": "edit-contact" } },
+      { "kind": "fill", "locator": { "testId": "name" }, "value": "Marcos Editado" },
+      { "kind": "click", "locator": { "testId": "save-contact" } }
+    ]
+  },
+  {
+    "id": "delete", "title": "Eliminar un contacto", "origin": "manual",
+    "steps": [
+      { "kind": "goto", "value": "/contacts/c-003" },
+      { "kind": "click", "locator": { "testId": "delete-contact" } },
+      { "kind": "click", "locator": { "testId": "confirm-delete" } }
+    ]
+  },
+  { "id": "reports", "title": "Informes", "origin": "manual", "steps": [{ "kind": "goto", "value": "/reports" }] },
+  { "id": "stats", "title": "Estadísticas (módulo en diferido)", "origin": "manual", "steps": [{ "kind": "goto", "value": "/stats" }] },
+  { "id": "settings", "title": "Ajustes (solo existe en route-added)", "origin": "manual", "steps": [{ "kind": "goto", "value": "/settings" }] }
+]

@@ -4,6 +4,8 @@
   "version": "0.0.0",
   "description": "Small AngularJS 1.x app used to test chip-chop end to end. AngularJS comes from npm; build.mjs copies it into vendor/.",
   "dependencies": {
+    "@uirouter/angularjs": "1.1.2",
+    "@uirouter/core": "6.1.2",
     "angular": "1.8.3",
     "angular-route": "1.8.3"
   }

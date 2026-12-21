@@ -1,0 +1,11 @@
+<h1>Contactos</h1>
+<p ng-if="vm.loading">Cargando…</p>
+<p role="alert" data-testid="list-error" ng-if="vm.error">{{vm.error}}</p>
+<p data-testid="empty" ng-if="vm.items && !vm.items.length">Todavía no hay contactos</p>
+<ul class="contacts" ng-if="vm.items.length">
+  <li ng-repeat="contact in vm.items track by contact.id">
+    <a data-testid="contact-{{contact.id}}" ui-sref="app.contacts.detail({ id: contact.id })">{{contact.name}}</a>
+    <span>{{contact.phone}}</span>
+  </li>
+</ul>
+<p><button data-testid="new-contact" ui-sref="app.contacts.new">Nuevo contacto</button></p>

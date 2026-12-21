@@ -1,0 +1,2 @@
+.contacts { margin: 0; padding: 0; list-style: none; }
+.contacts li { display: flex; justify-content: space-between; padding: 12px; border-bottom: 1px solid #d5dde6; background: #fff; }

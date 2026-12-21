@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.chipchop/cache/
+.chipchop/snapshots/
+.chipchop/metrics/
