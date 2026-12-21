@@ -110,7 +110,7 @@ test("a missing fixture gives one valid Unknown per endpoint, without ids or que
   await send(s, "DELETE", "/api/invoices/12");
   const external = await send(s, "GET", "https://api.example.com/rates");
   assert.ok("kind" in external && external.kind === "blocked" && external.reason === "egress-denied" && external.unknown);
-  assert.deepEqual(s.unknowns().map((u) => [u.category, u.producer, u.severity]), ["blocker", "blocker", "degraded"].map((severity) => ["missing-fixture", "w3:mocks", severity]));
+  assert.deepEqual(s.unknowns().map((u) => [u.category, u.producer, u.severity]), Array(3).fill(["missing-fixture", "w3:mocks", "blocker"]));
   assert.match(s.unknowns()[0]!.summary, /GET \/api\/invoices\/:id /);
   assert.doesNotMatch(JSON.stringify(s.unknowns()), /abc/);
 });

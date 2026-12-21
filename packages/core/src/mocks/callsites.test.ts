@@ -56,14 +56,21 @@ test("without a reference of its own the question stays distinct and is left to 
   }
 });
 
-test("a call to a third party does not block the view unless the scenario simulates that origin", async () => {
-  assert.equal((await missing([], "POST", "https://telemetry.example.com/v1/visits")).severity, "degraded");
-  assert.equal((await missing([], "GET", "/api/contacts")).severity, "blocker");
-  const base = sampleFixtureSet();
-  const fixtures = sealFixtureSet({ ...base, handlers: [{ ...base.handlers[0]!, match: { method: "GET", urlPattern: "https://api.example.com/me" } }] });
-  const s = await new StatefulMockEngine().openSession({ fixtures, sessionId: "s", policy: DEFAULT_NETWORK_POLICY, appOrigin: APP });
-  await s.handle({ method: "GET", url: "https://api.example.com/rates", headers: {}, resourceType: "fetch" });
-  assert.equal(s.unknowns()[0]!.severity, "blocker");
+test("another origin blocks the view unless its calls are declared non-essential, and the network stays closed", async () => {
+  const engine = new StatefulMockEngine({ nonEssential: ["https://telemetry.example.test/v1/**"] });
+  const s = await engine.openSession({ fixtures: sealFixtureSet({ ...sampleFixtureSet(), handlers: [] }), sessionId: "s", policy: DEFAULT_NETWORK_POLICY, appOrigin: APP });
+  const severity = async (method: HttpMethod, url: string) => {
+    const known = new Set(s.unknowns().map((u) => u.id));
+    const outcome = await s.handle({ method, url, headers: {}, resourceType: "xhr" });
+    assert.equal(outcome.kind, "blocked", url);
+    return s.unknowns().find((u) => !known.has(u.id))!.severity;
+  };
+  // The whole API of the app lives in another origin and has no handler yet.
+  assert.equal(await severity("POST", "https://api.example.test/login"), "blocker");
+  assert.equal(await severity("GET", "https://api.example.test/contacts"), "blocker");
+  assert.equal(await severity("POST", "https://telemetry.example.test/v1/visits"), "degraded");
+  assert.equal(await severity("POST", "https://telemetry.example.test/v2/visits"), "blocker");
+  assert.equal(await severity("POST", "https://api.example.test/v1/visits"), "blocker", "the declared origin counts");
 });
 
 test("requests that need different fixtures never share a question", async () => {

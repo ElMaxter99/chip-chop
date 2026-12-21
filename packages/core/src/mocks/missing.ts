@@ -1,4 +1,5 @@
-import { CONTRACTS_VERSION, contentHash, unknownId, type FixtureSet, type FragmentRef, type InterceptedRequest, type Unknown } from "../contracts/index.js";
+import { CONTRACTS_VERSION, contentHash, unknownId, type FragmentRef, type InterceptedRequest, type Unknown } from "../contracts/index.js";
+import { matchUrl } from "../urlMatch.js";
 import { siteOf, type CallSite } from "./callsites.js";
 
 const ID_SEGMENT = /^(?::.+|\{.+\}|\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{16,}|[a-z]{1,4}[-_]\d+)$/i;
@@ -16,6 +17,17 @@ function operationName(body: string | undefined): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** What the engine cannot see in a request. */
+export interface MissingContext {
+  /** `callSites(inventory, tree)`: missing fixtures point at the code that asks for them. */
+  callSites?: readonly CallSite[];
+  /**
+   * Calls that someone declared the views do not need (telemetry), as absolute URL patterns: `https://stats.example.com/**`.
+   * They stay blocked in the network; only the question loses severity.
+   */
+  nonEssential?: readonly string[];
 }
 
 export interface MissingEndpoint {
@@ -50,21 +62,20 @@ export function missingFixture(scenarioId: string, missing: MissingEndpoint, sev
   };
 }
 
-export function missingFixtureFor(fixtures: FixtureSet, req: InterceptedRequest, appOrigin: string, sites: readonly CallSite[]): Unknown {
+export function missingFixtureFor(scenarioId: string, req: InterceptedRequest, appOrigin: string, context: MissingContext = {}): Unknown {
   const url = new URL(req.url);
   const operation = operationName(req.body);
   const needed = req.resourceType === "xhr" || req.resourceType === "fetch" || req.resourceType === "document";
-  // A call to another origin is often telemetry that the view does not need. It is essential only if the
-  // scenario already simulates that origin.
-  const essential = url.origin === appOrigin || fixtures.handlers.some((h) => URL.parse(h.match.urlPattern)?.origin === url.origin);
+  // Another origin proves nothing: the whole API of an app can live there. Only a declaration lowers the severity.
+  const declared = (context.nonEssential ?? []).some((pattern) => URL.parse(pattern)?.origin === url.origin && matchUrl(pattern, req.url));
   const origin = url.origin === appOrigin ? "" : url.origin;
   // Every GraphQL operation shares one call site, which would merge different questions.
-  const site = operation ? undefined : siteOf(sites, req.method, origin + url.pathname);
+  const site = operation ? undefined : siteOf(context.callSites ?? [], req.method, origin + url.pathname);
   const endpoint = endpointPattern(site ? site.urlPattern.slice(origin.length) : url.pathname);
   return missingFixture(
-    fixtures.scenario.id,
+    scenarioId,
     { method: req.method, endpoint: origin + endpoint, ...(operation ? { operation } : {}) },
-    !needed ? "info" : essential ? "blocker" : "degraded",
+    !needed ? "info" : declared ? "degraded" : "blocker",
     site?.fragments,
   );
 }

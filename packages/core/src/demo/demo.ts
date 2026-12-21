@@ -1,6 +1,6 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import type { FixtureSet, NetworkPolicy, RuntimeSessionInfo, Unknown, ViewportSpec } from "../contracts/index.js";
-import { ISOLATED_BROWSER_ARGS, StatefulMockEngine, demoNetworkPolicy, type CallSite, type StatefulMockSession } from "../mocks/index.js";
+import { ISOLATED_BROWSER_ARGS, StatefulMockEngine, demoNetworkPolicy, type MissingContext, type StatefulMockSession } from "../mocks/index.js";
 
 export interface DemoOptions {
   /** A `ready` runtime session (W2). The demo does not stop it. */
@@ -11,8 +11,8 @@ export interface DemoOptions {
    * need `demoNetworkPolicy({ staticFiles: await session.staticFiles() })`.
    */
   policy?: NetworkPolicy;
-  /** `callSites(inventory, tree)`: with it, `missing()` points at the code and W6 can resolve it. */
-  callSites?: readonly CallSite[];
+  /** What `missing()` cannot know by itself: the code of the calls and which ones are not essential. */
+  missing?: MissingContext;
   /** Path opened first and after each reset, e.g. `/#!/contacts`. */
   startPath?: string;
   viewport?: Pick<ViewportSpec, "width" | "height" | "deviceScaleFactor">;
@@ -90,7 +90,7 @@ export const openDemo = (options: DemoOptions): Promise<DemoSession> => DemoSess
 
 async function openScene(browser: Browser, options: DemoOptions, fixtures: FixtureSet, path = "/", count: number): Promise<Scene> {
   const baseUrl = options.runtime.baseUrl!;
-  const mocks = await new StatefulMockEngine(options.callSites ? { callSites: options.callSites } : {}).openSession({
+  const mocks = await new StatefulMockEngine(options.missing).openSession({
     fixtures, sessionId: `${options.runtime.id}-demo-${count}`, policy: options.policy ?? demoNetworkPolicy(), appOrigin: new URL(baseUrl).origin,
   });
   const { width, height, deviceScaleFactor } = options.viewport ?? { width: 1280, height: 800, deviceScaleFactor: 1 };
