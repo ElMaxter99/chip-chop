@@ -358,7 +358,11 @@ async function perform(page: Page, baseUrl: string, prefix: string, action: Cano
   const { testId } = action.locator ?? {};
   if (!testId) throw new Error("the QA flows only use test ids");
   const target = page.getByTestId(testId);
-  if (action.kind === "click") await target.click();
+  if (action.kind === "click") {
+    await target.click();
+    // The next view may leave a native control under the pointer; Chromium paints its hover style at some later moment, so captures would differ.
+    await page.mouse.move(0, 0);
+  }
   else if (action.kind === "fill") await target.fill(action.value ?? "");
   else throw new Error(`the QA flows do not use ${action.kind}`);
 }
