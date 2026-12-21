@@ -2,18 +2,27 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, reorientation/integration]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# One current run per PR or branch; superseded commits must not occupy runners.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # Fast gate for workstreams: Linux only. Full matrix for main and manual runs.
   check:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.base_ref == 'main') && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -35,10 +44,11 @@ jobs:
   # Real browser, real pngjs/pixelmatch: builds a temp git repo from examples/static-demo
   # and runs restyle and flow-audit comparisons end to end.
   e2e:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.base_ref == 'main') && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     needs: check
     steps:
@@ -54,7 +64,7 @@ jobs:
 
   # El flujo de release exige una entrada en changelog/unreleased/ cuando una PR cambia la app.
   changelog:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,6 +77,7 @@ jobs:
 
   # macOS: informativo (continue-on-error). No hay Mac real detrás; esto solo cazaría roturas obvias.
   macos:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.base_ref == 'main')
     runs-on: macos-latest
     continue-on-error: true
     steps:
@@ -84,6 +95,7 @@ jobs:
 
   # Instalables: empaqueta la app de escritorio (sin instalador) en cada sistema, comprueba el contenido y la arranca de verdad.
   desktop:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.base_ref == 'main')
     strategy:
       fail-fast: false
       matrix:
