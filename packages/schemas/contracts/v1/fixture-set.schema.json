@@ -1,0 +1,376 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:chip-chop:contract:v1:fixture-set",
+  "title": "FixtureSet",
+  "description": "Scenario for the simulated backend: seed, clock, fictitious session, versioned handlers and synthetic seed data. TypeScript: contracts/mocks.ts.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "id",
+    "scenario",
+    "seed",
+    "clock",
+    "locale",
+    "session",
+    "handlers",
+    "resetPolicy",
+    "contractHash",
+    "fixtureHash",
+    "synthetic",
+    "origin",
+    "evidence"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/schemaVersion"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "scenario": {
+      "type": "object",
+      "required": [
+        "id",
+        "title"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "seed": {
+      "type": "integer"
+    },
+    "clock": {
+      "type": "object",
+      "required": [
+        "fixedTime",
+        "timezone"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "fixedTime": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/isoTime"
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "locale": {
+      "type": "string",
+      "minLength": 1
+    },
+    "session": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "anonymous"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "user"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "fictitious-user"
+            },
+            "user": {
+              "type": "object"
+            },
+            "storage": {
+              "type": "object",
+              "required": [],
+              "additionalProperties": false,
+              "properties": {
+                "localStorage": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "sessionStorage": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "cookies": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "value"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "value": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "handlers": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:chip-chop:contract:v1:fixture-set#/$defs/handler"
+      }
+    },
+    "collections": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      }
+    },
+    "resetPolicy": {
+      "enum": [
+        "per-session",
+        "per-flow",
+        "per-state",
+        "never"
+      ]
+    },
+    "contractHash": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+    },
+    "fixtureHash": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+    },
+    "synthetic": {
+      "const": true
+    },
+    "origin": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/origin"
+    },
+    "evidence": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidenceIds"
+    }
+  },
+  "$defs": {
+    "response": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "json": {},
+        "text": {
+          "type": "string"
+        },
+        "delayMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30000
+        }
+      },
+      "not": {
+        "required": [
+          "json",
+          "text"
+        ]
+      }
+    },
+    "handler": {
+      "type": "object",
+      "required": [
+        "id",
+        "match",
+        "behavior",
+        "version",
+        "origin",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "match": {
+          "type": "object",
+          "required": [
+            "method",
+            "urlPattern"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "method": {
+              "anyOf": [
+                {
+                  "$ref": "urn:chip-chop:contract:v1:common#/$defs/httpMethod"
+                },
+                {
+                  "const": "ANY"
+                }
+              ]
+            },
+            "urlPattern": {
+              "type": "string",
+              "minLength": 1
+            },
+            "query": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "bodyContains": {
+              "type": "object"
+            }
+          }
+        },
+        "behavior": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "response"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "static"
+                },
+                "response": {
+                  "$ref": "urn:chip-chop:contract:v1:fixture-set#/$defs/response"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "responses"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "sequence"
+                },
+                "responses": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "urn:chip-chop:contract:v1:fixture-set#/$defs/response"
+                  },
+                  "minItems": 1
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "collection",
+                "operation"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "crud"
+                },
+                "collection": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "operation": {
+                  "enum": [
+                    "list",
+                    "get",
+                    "create",
+                    "update",
+                    "delete"
+                  ]
+                },
+                "idParam": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "idField": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          ]
+        },
+        "contract": {
+          "type": "object",
+          "required": [],
+          "additionalProperties": false,
+          "properties": {
+            "request": {
+              "type": "object"
+            },
+            "response": {
+              "type": "object"
+            }
+          }
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "origin": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/origin"
+        },
+        "evidence": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidenceIds"
+        }
+      }
+    }
+  }
+}

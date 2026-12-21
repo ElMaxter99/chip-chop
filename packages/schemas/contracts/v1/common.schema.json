@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:chip-chop:contract:v1:common",
+  "title": "chip-chop contracts v1: shared definitions",
+  "description": "Building blocks referenced by every v1 contract. TypeScript view: packages/core/src/contracts/common.ts and evidence.ts.",
+  "$defs": {
+    "schemaVersion": { "type": "string", "pattern": "^1\\.\\d+\\.\\d+$" },
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" },
+    "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "isoTime": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T" },
+    "relPath": { "type": "string", "minLength": 1, "pattern": "^(?!/)(?!\\./)(?!.*\\\\)(?!.*(^|/)\\.\\.(/|$)).+$" },
+    "repoId": { "type": "string", "pattern": "^repo_[0-9a-f]{16}$" },
+    "routeId": { "type": "string", "pattern": "^rt_[0-9a-f]{16}$" },
+    "componentId": { "type": "string", "pattern": "^cp_[0-9a-f]{16}$" },
+    "actionId": { "type": "string", "pattern": "^ac_[0-9a-f]{16}$" },
+    "serviceId": { "type": "string", "pattern": "^sv_[0-9a-f]{16}$" },
+    "serviceCallId": { "type": "string", "pattern": "^sc_[0-9a-f]{16}$" },
+    "stateId": { "type": "string", "pattern": "^st_[0-9a-f]{16}$" },
+    "transitionId": { "type": "string", "pattern": "^tr_[0-9a-f]{16}$" },
+    "evidenceId": { "type": "string", "pattern": "^ev_[0-9a-f]{16}$" },
+    "unknownId": { "type": "string", "pattern": "^uk_[0-9a-f]{16}$" },
+    "evidenceIds": { "type": "array", "items": { "$ref": "#/$defs/evidenceId" }, "uniqueItems": true },
+    "unknownIds": { "type": "array", "items": { "$ref": "#/$defs/unknownId" }, "uniqueItems": true },
+    "origin": { "enum": ["static", "runtime", "manual", "ai"] },
+    "confidence": { "enum": ["high", "medium", "low"] },
+    "verification": { "enum": ["unverified", "verified", "contradicted"] },
+    "httpMethod": { "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] },
+    "framework": { "enum": ["angularjs", "angular", "react", "generic"] },
+    "sourceRange": {
+      "type": "object",
+      "required": ["startLine"],
+      "additionalProperties": false,
+      "properties": {
+        "startLine": { "type": "integer", "minimum": 1 },
+        "startColumn": { "type": "integer", "minimum": 1 },
+        "endLine": { "type": "integer", "minimum": 1 },
+        "endColumn": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "locator": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "testId": { "type": "string" },
+        "role": { "type": "string" },
+        "name": { "type": "string" },
+        "selector": { "type": "string" },
+        "text": { "type": "string" }
+      }
+    },
+    "measurement": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["status", "value", "unit", "source"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "const": "measured" },
+            "value": { "type": "number", "minimum": 0 },
+            "unit": { "enum": ["ms", "count", "tokens", "usd", "ai-credits", "bytes", "ratio"] },
+            "source": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["status", "reason"],
+          "additionalProperties": false,
+          "properties": { "status": { "const": "not-reported" }, "reason": { "type": "string", "minLength": 1 } }
+        },
+        {
+          "type": "object",
+          "required": ["status"],
+          "additionalProperties": false,
+          "properties": { "status": { "const": "not-measured" } }
+        }
+      ]
+    },
+    "diagnostic": {
+      "type": "object",
+      "required": ["level", "code", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "level": { "enum": ["info", "warning", "error"] },
+        "code": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "message": { "type": "string" },
+        "file": { "$ref": "#/$defs/relPath" },
+        "range": { "$ref": "#/$defs/sourceRange" },
+        "evidence": { "$ref": "#/$defs/evidenceIds" }
+      }
+    },
+    "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/diagnostic" } },
+    "artifactRef": {
+      "type": "object",
+      "required": ["path", "hash", "bytes", "mediaType"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "$ref": "#/$defs/relPath" },
+        "hash": { "$ref": "#/$defs/hash" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "mediaType": { "type": "string", "minLength": 3 }
+      }
+    },
+    "viewport": {
+      "type": "object",
+      "required": ["name", "width", "height", "deviceScaleFactor"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "width": { "type": "integer", "minimum": 200 },
+        "height": { "type": "integer", "minimum": 200 },
+        "deviceScaleFactor": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "adapterRef": {
+      "type": "object",
+      "required": ["id", "version"],
+      "additionalProperties": false,
+      "properties": { "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$" }, "version": { "type": "string", "minLength": 1 } }
+    },
+    "evidence": {
+      "type": "object",
+      "required": ["id", "origin", "kind", "commit", "confidence", "verification"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/evidenceId" },
+        "origin": { "$ref": "#/$defs/origin" },
+        "kind": { "enum": ["source", "config", "route-visit", "action", "request", "console", "screenshot", "dom", "aria", "manual-note", "ai-answer"] },
+        "commit": { "$ref": "#/$defs/commit" },
+        "file": { "$ref": "#/$defs/relPath" },
+        "range": { "$ref": "#/$defs/sourceRange" },
+        "symbol": { "type": "string" },
+        "traceId": { "type": "string" },
+        "actionId": { "$ref": "#/$defs/actionId" },
+        "artifact": { "$ref": "#/$defs/relPath" },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "verification": { "$ref": "#/$defs/verification" },
+        "note": { "type": "string", "maxLength": 500 }
+      }
+    },
+    "usageReport": {
+      "type": "object",
+      "required": ["calls", "inputTokens", "outputTokens", "costUsd", "aiCredits", "durationMs"],
+      "additionalProperties": false,
+      "properties": {
+        "calls": { "$ref": "#/$defs/measurement" },
+        "inputTokens": { "$ref": "#/$defs/measurement" },
+        "outputTokens": { "$ref": "#/$defs/measurement" },
+        "costUsd": { "$ref": "#/$defs/measurement" },
+        "aiCredits": { "$ref": "#/$defs/measurement" },
+        "durationMs": { "$ref": "#/$defs/measurement" }
+      }
+    },
+    "coverageCount": {
+      "type": "object",
+      "required": ["total", "discovered", "verified", "blocked", "unreachable", "unsupported"],
+      "additionalProperties": false,
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "discovered": { "type": "integer", "minimum": 0 },
+        "verified": { "type": "integer", "minimum": 0 },
+        "blocked": { "type": "integer", "minimum": 0 },
+        "unreachable": { "type": "integer", "minimum": 0 },
+        "unsupported": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "required": ["routes", "states", "transitions", "requests"],
+      "additionalProperties": false,
+      "properties": {
+        "routes": { "$ref": "#/$defs/coverageCount" },
+        "states": { "$ref": "#/$defs/coverageCount" },
+        "transitions": {
+          "type": "object",
+          "required": ["total", "replayed", "failed", "blocked", "staticOnly"],
+          "additionalProperties": false,
+          "properties": {
+            "total": { "type": "integer", "minimum": 0 },
+            "replayed": { "type": "integer", "minimum": 0 },
+            "failed": { "type": "integer", "minimum": 0 },
+            "blocked": { "type": "integer", "minimum": 0 },
+            "staticOnly": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "requests": {
+          "type": "object",
+          "required": ["mocked", "blocked", "passthrough"],
+          "additionalProperties": false,
+          "properties": {
+            "mocked": { "type": "integer", "minimum": 0 },
+            "blocked": { "type": "integer", "minimum": 0 },
+            "passthrough": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    }
+  }
+}

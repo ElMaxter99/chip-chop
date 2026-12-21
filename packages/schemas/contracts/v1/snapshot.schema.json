@@ -1,0 +1,485 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:chip-chop:contract:v1:snapshot",
+  "title": "RevisionSnapshot",
+  "description": "manifest.json of a snapshot: one commit, one scenario, one capture environment. Written last and atomically. TypeScript: contracts/snapshot.ts and exploration.ts.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "key",
+    "revision",
+    "inventory",
+    "scenario",
+    "environment",
+    "status",
+    "startedAt",
+    "finishedAt",
+    "states",
+    "transitions",
+    "coverage",
+    "unknownIds",
+    "artifacts",
+    "versions",
+    "diagnostics"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/schemaVersion"
+    },
+    "key": {
+      "$ref": "urn:chip-chop:contract:v1:snapshot#/$defs/key"
+    },
+    "revision": {
+      "$ref": "urn:chip-chop:contract:v1:revision"
+    },
+    "inventory": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/artifactRef"
+    },
+    "scenario": {
+      "type": "object",
+      "required": [
+        "id",
+        "fixtureSetId",
+        "contractHash",
+        "fixtureHash"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fixtureSetId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "contractHash": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+        },
+        "fixtureHash": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+        }
+      }
+    },
+    "environment": {
+      "$ref": "urn:chip-chop:contract:v1:snapshot#/$defs/environment"
+    },
+    "status": {
+      "enum": [
+        "complete",
+        "partial",
+        "cancelled",
+        "failed"
+      ]
+    },
+    "startedAt": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/isoTime"
+    },
+    "finishedAt": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/isoTime"
+    },
+    "states": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:chip-chop:contract:v1:snapshot#/$defs/state"
+      }
+    },
+    "transitions": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:chip-chop:contract:v1:snapshot#/$defs/transition"
+      }
+    },
+    "coverage": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/coverage"
+    },
+    "unknownIds": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/unknownIds"
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:chip-chop:contract:v1:common#/$defs/artifactRef"
+      }
+    },
+    "versions": {
+      "type": "object",
+      "required": [
+        "contracts",
+        "chipchop",
+        "adapter"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "contracts": {
+          "type": "string",
+          "minLength": 1
+        },
+        "chipchop": {
+          "type": "string",
+          "minLength": 1
+        },
+        "adapter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mockEngine": {
+          "type": "string",
+          "minLength": 1
+        },
+        "explorer": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "diagnostics": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/diagnostics"
+    }
+  },
+  "$defs": {
+    "key": {
+      "type": "object",
+      "required": [
+        "commit",
+        "scenarioHash",
+        "captureHash"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/commit"
+        },
+        "scenarioHash": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+        },
+        "captureHash": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "required": [
+        "browser",
+        "os",
+        "viewports",
+        "locale",
+        "timezone",
+        "fixedTime",
+        "seed",
+        "configHash",
+        "buildRecipeHash"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "browser": {
+          "type": "object",
+          "required": [
+            "name",
+            "version"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "os": {
+          "type": "object",
+          "required": [
+            "platform"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "platform": {
+              "type": "string",
+              "minLength": 1
+            },
+            "release": {
+              "type": "string"
+            }
+          }
+        },
+        "viewports": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:chip-chop:contract:v1:common#/$defs/viewport"
+          },
+          "minItems": 1
+        },
+        "locale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fixedTime": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/isoTime"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "configHash": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+        },
+        "buildRecipeHash": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+        }
+      }
+    },
+    "capture": {
+      "type": "object",
+      "required": [
+        "viewport"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "viewport": {
+          "type": "string",
+          "minLength": 1
+        },
+        "png": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/relPath"
+        },
+        "aria": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/relPath"
+        },
+        "dom": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/relPath"
+        },
+        "requests": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/relPath"
+        },
+        "console": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/relPath"
+        }
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "variant",
+        "scenarioId",
+        "status",
+        "captures",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/stateId"
+        },
+        "kind": {
+          "enum": [
+            "page",
+            "modal",
+            "tab",
+            "drawer",
+            "error",
+            "empty"
+          ]
+        },
+        "variant": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9:._-]*$"
+        },
+        "routeId": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/routeId"
+        },
+        "route": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "routeParams": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "parentId": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/stateId"
+        },
+        "scenarioId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "discovered",
+            "verified",
+            "blocked",
+            "unreachable",
+            "unsupported"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "captures": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:chip-chop:contract:v1:snapshot#/$defs/capture"
+          }
+        },
+        "blockedBy": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/unknownIds"
+        },
+        "evidence": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidenceIds"
+        }
+      }
+    },
+    "action": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "goto",
+            "click",
+            "fill",
+            "select",
+            "press",
+            "submit"
+          ]
+        },
+        "locator": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/locator"
+        },
+        "value": {
+          "type": "string"
+        },
+        "inventoryActionId": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/actionId"
+        }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "required": [
+        "id",
+        "from",
+        "action",
+        "preconditions",
+        "outcome",
+        "origin",
+        "reproducible",
+        "attempts",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/transitionId"
+        },
+        "from": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/stateId"
+        },
+        "to": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/stateId"
+        },
+        "action": {
+          "$ref": "urn:chip-chop:contract:v1:snapshot#/$defs/action"
+        },
+        "preconditions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "outcome": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "navigated",
+                    "opened",
+                    "closed",
+                    "changed",
+                    "no-change"
+                  ]
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "error"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "failed"
+                },
+                "error": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "blockedBy"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "blocked"
+                },
+                "blockedBy": {
+                  "$ref": "urn:chip-chop:contract:v1:common#/$defs/unknownIds"
+                }
+              }
+            }
+          ]
+        },
+        "origin": {
+          "enum": [
+            "static",
+            "runtime",
+            "manual"
+          ]
+        },
+        "reproducible": {
+          "enum": [
+            "yes",
+            "no",
+            "untested"
+          ]
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evidence": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidenceIds"
+        }
+      }
+    }
+  }
+}

@@ -38,6 +38,15 @@ the files and the engine that reads them.
 Prefer additive changes. Removing or renaming a field breaks every app that has
 a `.chipchop/` folder.
 
+## Changing a reorientation contract
+
+The v1 contracts (`packages/core/src/contracts`, `packages/schemas/contracts/v1`) are frozen
+for the parallel workstreams. Changes go in their own PR, following
+[ADR 0001](docs/adr/0001-reorientation-contracts.md) §D6: additive optional fields are MINOR,
+anything that changes stored data or how an id is computed is MAJOR and needs a new ADR.
+Update the type, the schema and the fixtures in `contracts/testing/fixtures.ts` together;
+`contracts.test.ts` validates the fixtures against the schemas.
+
 ## Adding a framework guide
 
 Create `packages/skills/guides/<framework>.md` with the same sections as the

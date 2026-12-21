@@ -23,6 +23,8 @@ export interface Config {
   app: string;
   framework: Framework;
   executionMode?: "auto" | "manual";
+  /** Pipeline: legacy (default) or the reorientation flow (v2). See contracts/pipeline.ts `resolveEngineMode`. */
+  engine?: "legacy" | "v2";
   build?: { install?: string; command?: string; cwd?: string; nodeVersion?: string };
   serve: ({ command: string; staticDir?: never } | { staticDir: string; command?: never }) & { url: string; readyPath?: string; timeoutMs?: number };
   branchOverrides?: Record<string, { build?: Config["build"]; serve?: Config["serve"] }>;
