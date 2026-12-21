@@ -52,7 +52,7 @@ export interface RevisionRun {
   inventory: AppInventory;
   fixtures: FixtureSet;
   flows: RecordedFlow[];
-  /** URL paths of the files the built app serves. */
+  /** URL paths that the built app should serve. A runtime with `staticFiles` has the last word: it only confirms the real ones. */
   staticFiles: string[];
   viewports?: ViewportSpec[];
   /** Use a complete snapshot with the same key instead of building and capturing again. */
@@ -121,7 +121,9 @@ export async function runRevision(ports: QaPorts, run: RevisionRun): Promise<Rev
     const failure = session.info().failure;
     if (!ready) return finish(failure?.code === "cancelled" ? "cancelled" : "failed", failure ? { failure } : {});
 
-    const mocks = await rec.phase("mocks", () => ports.mocks.openSession({ fixtures, sessionId: ready.id, policy: ports.policy(run.staticFiles), appOrigin: new URL(ready.baseUrl!).origin }));
+    // `undefined` = the runtime cannot confirm any: nothing extra is allowed.
+    const staticFiles = session.staticFiles ? (await session.staticFiles(run.staticFiles)) ?? [] : run.staticFiles;
+    const mocks = await rec.phase("mocks", () => ports.mocks.openSession({ fixtures, sessionId: ready.id, policy: ports.policy(staticFiles), appOrigin: new URL(ready.baseUrl!).origin }));
     const writer = await ports.store.begin(key);
     try {
       const artifacts: ArtifactRef[] = [];
