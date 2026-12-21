@@ -46,6 +46,8 @@ El puerto lo elige el runtime (W2), así que `serve.url` es siempre `http://loca
 
 Con cualquier otro script (varios comandos, `gulp serve`, puerto fijo en el código, `prestart`…) la receta es `null` y `analyze` emite `serve-port-not-configurable` con el motivo.
 
+`angularjs-adapter.e2e.ts` compara el inventario de la demo AngularJS con la app abierta en Chromium: recorre todas sus rutas, ejecuta todas sus acciones y comprueba destinos, diálogos y peticiones.
+
 `w2-integration.test.ts` arranca dos commits a la vez con `GitRuntimeProvider`. Se omite mientras `src/runtime` no esté en la rama.
 
 ## Caché y privacidad
