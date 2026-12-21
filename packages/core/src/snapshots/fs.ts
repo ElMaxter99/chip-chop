@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -19,6 +20,25 @@ export async function readIfExists(path: string): Promise<Buffer | undefined> {
 export async function writeDurable(path: string, data: Uint8Array | string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, data, { flush: true });
+}
+
+/** Replaces a shared file in one step: whoever reads it meanwhile gets the old or the new text, never half. */
+export async function replaceFile(path: string, data: string): Promise<void> {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeDurable(temporary, data);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await rename(temporary, path);
+      } catch (error) {
+        // Windows refuses while someone has the file open; it clears up on its own.
+        if (attempt === ATTEMPTS || !["EPERM", "EACCES", "EBUSY"].includes(errorCode(error) ?? "")) throw error;
+        await wait(25 * attempt);
+      }
+    }
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
 /** A lock older than this belongs to a process that died: the work under it takes seconds. */
