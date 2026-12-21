@@ -181,6 +181,36 @@ export async function serveStatic(appDir: string, staticDir: string, port: numbe
   });
 }
 
+/**
+ * URL paths of every file `serveStatic` would answer for the same arguments, also below deployment
+ * prefixes. Encoded as a browser sends them. Folders behind symbolic links are left out.
+ */
+export async function listStaticFiles(appDir: string, staticDir: string, entryFile = "index.html"): Promise<string[]> {
+  const app = await realpath(appDir);
+  const root = await realpath(resolve(app, staticDir));
+  const paths = new Set<string>();
+  async function walk(base: string, directory: string, prefix: string, mounted: boolean): Promise<void> {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = `${prefix}/${entry.name}`;
+      if (!publicPath(path)) continue;
+      const file = resolve(directory, entry.name);
+      if (entry.isDirectory()) await walk(base, file, path, mounted);
+      else if (!mounted || Object.hasOwn(mime, extname(path).toLowerCase())) {
+        if (entry.isSymbolicLink()) {
+          const target = await localEntry(base, "/" + relative(base, file).split(sep).join("/"));
+          if (!target || !(await stat(target)).isFile()) continue;
+        } else if (!entry.isFile()) continue;
+        const url = new URL(internalUrl);
+        url.pathname = path.replaceAll("%", "%25");
+        paths.add(url.pathname);
+      }
+    }
+  }
+  await walk(root, root, "", false);
+  for (const { prefix, directory } of await entryMounts(app, root, entryFile)) await walk(directory, directory, prefix, true);
+  return [...paths].sort();
+}
+
 /** Compatibility with configurations generated before the built-in server. */
 export function legacyStaticDir(command: string | undefined, url: string): string | undefined {
   if (!/^http:\/\/(?:localhost|127\.0\.0\.1):\{port\}\/?$/.test(url)) return;

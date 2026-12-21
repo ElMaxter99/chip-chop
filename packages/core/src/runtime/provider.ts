@@ -9,7 +9,7 @@ import {
 } from "../contracts/index.js";
 import { createMetricsRecorder } from "../metrics/recorder.js";
 import { freePort } from "../runner.js";
-import { serveStatic } from "../static-server.js";
+import { listStaticFiles, serveStatic } from "../static-server.js";
 import { copyTree, findBuild, publishBuild, sweepBuilds } from "./build-cache.js";
 import { runCommand, startCommand, type RunningCommand } from "./command.js";
 import { commandEnv, recipeCommands, resolveTools, type ProjectTools } from "./environment.js";
@@ -113,6 +113,7 @@ export class GitRuntimeSession implements RuntimeSession {
   private fingerprint: string;
   private reusedBuild = false;
   private isolationLevel: RuntimeIsolation = "pending";
+  private served: { root: string; files?: Promise<string[]> } | undefined;
   private baseUrl: string | undefined;
   private failure: RuntimeFailure | undefined;
   private tools: ProjectTools = { path: process.env.PATH ?? process.env.Path ?? "" };
@@ -157,6 +158,17 @@ export class GitRuntimeSession implements RuntimeSession {
 
   /** RuntimeSessionInfo has no field for this yet; an `unisolated` session must not be shown as isolated. */
   isolation(): RuntimeIsolation { return this.isolationLevel; }
+
+  /**
+   * Exact URL paths that ChipChop's static server answers, for the browser network policy (W3).
+   * Undefined if the project runs its own server: what that one answers cannot be listed.
+   */
+  async staticFiles(): Promise<string[] | undefined> {
+    const { serve } = this.request.recipe;
+    if (this.lifecycle !== "ready") throw new Error("La sesión no está lista.");
+    if (!this.served || serve.kind !== "static") return undefined;
+    return [...await (this.served.files ??= listStaticFiles(this.served.root, serve.dir, serve.entry))];
+  }
 
   async whenReady(): Promise<RuntimeSessionInfo> {
     await this.settled;
@@ -431,6 +443,7 @@ export class GitRuntimeSession implements RuntimeSession {
         this.baseUrl = `http://127.0.0.1:${port}`;
         const response = await fetch(this.baseUrl + "/", { method: "HEAD", redirect: "manual", signal: this.signal });
         if (response.status !== 200) throw new Failure("boot-failed", `No se encontró la página de entrada «${entry}» en «${serve.dir}».`, "Corrige serve.dir y serve.entry: deben apuntar a la salida del build de esta rama.");
+        this.served = { root };
         return;
       }
       const command = serve.command.replaceAll("{port}", String(port));

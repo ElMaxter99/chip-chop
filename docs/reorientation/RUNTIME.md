@@ -20,6 +20,7 @@ await session.dispose();
 - Todas las rutas (`recipe.cwd`, `serve.dir`, las de `SourceTree`) son relativas a la **raíz del repositorio**, como define `RelPath`, también si `projectDir` es una subcarpeta. `serve.entry` es relativa a `serve.dir`.
 - `serve.url` tiene que ser `http://localhost:{port}` o `http://127.0.0.1:{port}`, con o sin ruta. El puerto lo elige ChipChop.
 - `buildFingerprint` es provisional hasta que termina `resolve-ref`: antes no se conocen el lockfile ni las versiones de las herramientas.
+- `session.staticFiles()` da las rutas URL exactas que responde el servidor estático, para la política de red de W3. Devuelve `undefined` si el proyecto usa su propio servidor.
 - Abortar `request.signal` equivale a `cancel()`, también cuando la app ya está lista.
 
 ## Qué hace en cada fase

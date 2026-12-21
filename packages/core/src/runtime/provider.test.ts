@@ -386,6 +386,25 @@ test("the measured phases are valid run metrics", async () => {
   assert.deepEqual(validateContract("runMetrics", { ...metrics, phases }), []);
 });
 
+test("the list of static files is exactly what the server answers", async () => {
+  const app = makeApp({
+    "public/index.html": '<!doctype html><script src="/deploy/js/app.js"></script>', "public/js/app.js": "1", "public/views/home page.html": "<p>home</p>",
+    "public/views/100%.html": "x", "public/data/ñ@1.json": "{}", "public/.hidden/secret.json": "{}", "private.json": "{}",
+  });
+  const { build: _, ...recipe } = staticRecipe({ serve: { kind: "static", dir: "public" } });
+  const session = await start(await request(app, recipe));
+  await assert.rejects(session.staticFiles(), /no está lista/);
+  const { baseUrl } = await session.whenReady();
+  const files = (await session.staticFiles())!;
+  for (const path of ["/index.html", "/views/home%20page.html", "/views/100%25.html", "/data/%C3%B1@1.json", "/deploy/js/app.js", "/deploy/views/home%20page.html"]) assert.ok(files.includes(path), `${path} in ${files.join(" ")}`);
+  assert.ok(!files.some((path) => /secret|private/.test(path)));
+  for (const path of files) assert.equal((await fetch(baseUrl + path)).status, 200, path);
+
+  const server = await start(await request(app, serverRecipe()));
+  await server.whenReady();
+  assert.equal(await server.staticFiles(), undefined);
+});
+
 // ---------- Isolation ----------
 
 /** Tries a TCP connection to a server of the test and records whether it got through. */
