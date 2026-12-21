@@ -1,0 +1,60 @@
+# Reconducción · runtime aislado (W2)
+
+Implementa `RuntimeProvider` y `SourceTree` de los [contratos v1](../adr/0001-reorientation-contracts.md) en `packages/core/src/runtime/`. No lo usa ningún comando todavía: lo conecta `src/pipeline-v2.ts` detrás de `engine: v2`.
+
+## Uso
+
+```ts
+import { GitRuntimeProvider, gitSourceTree, recipeCommands, resolveRevision } from "./runtime/index.js";
+
+const picked = await resolveRevision(projectDir, "feature/x"); // repoId, ref, commit, resolvedAt
+const tree = await gitSourceTree(projectDir, picked.commit);    // para W1: sin checkout
+// W1 aporta framework, adapter y recipe; con ellos se completa la ProjectRevision.
+const session = await new GitRuntimeProvider().start({ projectDir, revision, recipe, consent, reuseBuild: true });
+const { baseUrl } = await session.whenReady();
+await session.dispose();
+```
+
+- `start()` devuelve la sesión enseguida; el progreso se lee en `info()` y el final en `whenReady()`, que rechaza con `RuntimeFailureError` (un `Error` con los campos de `RuntimeFailure`).
+- `consent.commands` debe contener **todos** los comandos que se van a ejecutar (`recipeCommands(recipe)`), además del `recipeHash`. Con la lista vacía y una receta con comandos, el arranque termina en `consent-missing`.
+- Todas las rutas (`recipe.cwd`, `serve.dir`, las de `SourceTree`) son relativas a la **raíz del repositorio**, como define `RelPath`, también si `projectDir` es una subcarpeta. `serve.entry` es relativa a `serve.dir`.
+- `serve.url` tiene que ser `http://localhost:{port}` o `http://127.0.0.1:{port}`, con o sin ruta. El puerto lo elige ChipChop.
+- `buildFingerprint` es provisional hasta que termina `resolve-ref`: antes no se conocen el lockfile ni las versiones de las herramientas.
+- Abortar `request.signal` equivale a `cancel()`, también cuando la app ya está lista.
+
+## Qué hace en cada fase
+
+| Fase | Qué ocurre |
+|---|---|
+| `resolve-ref` | Comprueba que el commit existe. La rama no se vuelve a mirar. |
+| `checkout` | `git worktree` propio en `.chipchop/cache/worktrees/`, sin ejecutar los hooks del usuario. |
+| `install` | Única fase con red. |
+| `build` | Sin red. Si termina bien, la carpeta se guarda en `cache/builds/<fingerprint>/<sistema>-<arquitectura>/`. |
+| `boot` | Servidor estático propio o comando del proyecto, y espera a que responda sin seguir redirecciones. |
+
+Si hay un build guardado del mismo commit, receta, lockfile y versiones, `install` y `build` no se ejecutan. El build fallido o cancelado no se guarda. Al terminar, fallar o cancelar se paran los procesos y se borra el worktree; los que dejó un proceso de ChipChop que murió se borran en el siguiente arranque.
+
+No hay reintentos automáticos: el legacy cambia `npm ci` por `npm install` si falla, y aquí eso sería un comando sin permiso. Se propone en `failure.hint`.
+
+## Aislamiento
+
+| | Linux con espacios de nombres de usuario | Windows, macOS y Linux sin ellos |
+|---|---|---|
+| Red en build y servidor | Bloqueada por el núcleo; solo su propio loopback | **No bloqueada.** Solo variables de proxy, que un programa puede ignorar |
+| Escribir en el checkout o en `.git` | Bloqueado (solo lectura) | **Posible** si el comando sale de su carpeta |
+| `node_modules` del checkout | Ocultos | **Visibles** para la resolución de Node, porque el worktree está dentro del proyecto |
+| Procesos que se desligan (`setsid`) | Terminan con la sesión | Pueden sobrevivir |
+| Variables de entorno del equipo | Lista permitida y `HOME` vacío | Igual |
+
+Sin aislamiento se avisa en el registro y se continúa. `new GitRuntimeProvider({ networkIsolation: "required" })` se niega a ejecutar comandos en ese caso. Necesita `unshare` (util-linux) y uno de `ip`, `ifconfig`, `perl` o `python3`. Ubuntu 23.10 y posteriores pueden restringir estos espacios con AppArmor; se comprueba en cada arranque.
+
+## Límites conocidos
+
+- **`install` tiene red y ejecuta scripts de dependencias.** No es un entorno para código en el que no confías: los comandos corren con tu usuario y pueden leer los archivos que tú puedes leer, aunque `HOME` apunte a una carpeta vacía.
+- `git worktree add` anota el worktree en `.git/worktrees` mientras dura la sesión. No cambian archivos, índice, ramas ni `HEAD`.
+- Los registros privados de npm no funcionan sin `passEnv`, porque no se lee `~/.npmrc`. `passEnv` solo llega a `install`.
+- Un build que descarga algo falla (por ejemplo, fuentes en línea de Angular). Hay que pasar esa descarga a `install`.
+- No se inicializan submódulos. `SourceTree` no lista enlaces simbólicos ni submódulos y ve los punteros de Git LFS, no su contenido.
+- Los builds guardados incluyen `node_modules` y no se borran solos. Se puede eliminar `.chipchop/cache/builds` sin sesiones abiertas.
+- La ocultación de secretos en los registros reconoce formatos habituales y valores del entorno; no puede garantizar cualquier secreto que imprima el proyecto.
+- La política de red de la página (`NetworkPolicy`) la aplica W3 en el navegador, no este módulo.
