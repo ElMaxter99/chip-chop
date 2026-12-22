@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { DEFAULT_EXPLORATION_LIMITS, recipeHash } from "./contracts/index.js";
+import { ScriptedExplorer } from "./contracts/testing/fakes.js";
+import { sampleEnvironment, sampleFixtureSet, sampleRecipe, sampleSnapshot } from "./contracts/testing/fixtures.js";
+import { prepareV2, snapshotV2 } from "./pipeline-v2.js";
+import { GitRuntimeProvider } from "./runtime/index.js";
+
+test("same commit reuses disk snapshot without analysis, runtime, explorer or AI", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chip-v2-"));
+  try {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "ignore" });
+    git("init"); git("config", "user.email", "test@example.invalid"); git("config", "user.name", "Test");
+    writeFileSync(join(dir, "index.html"), '<html ng-app="app"><script src="app.js"></script></html>');
+    writeFileSync(join(dir, "app.js"), 'angular.module("app", ["ngRoute"]).config(function($routeProvider) { $routeProvider.when("/", {template: "hello"}); });');
+    git("add", "."); git("commit", "-m", "app");
+    const recipe = { ...sampleRecipe(), install: undefined, serve: { kind: "static" as const, dir: "." } };
+    const { revision } = await prepareV2(dir, "HEAD", recipe);
+    const environment = { ...sampleEnvironment(), buildRecipeHash: recipeHash(recipe) };
+    const fixture = sampleFixtureSet();
+    const expected = sampleSnapshot();
+    let explores = 0, starts = 0;
+    const scripted = new ScriptedExplorer({ status: "complete", states: [], transitions: [], coverage: expected.coverage, unknowns: [], diagnostics: [] });
+    const explorer = { id: scripted.id, version: scripted.version, explore: async (...args: Parameters<typeof scripted.explore>) => { explores++; return scripted.explore(...args); } };
+    const real = new GitRuntimeProvider();
+    const sessions: Awaited<ReturnType<typeof real.start>>[] = [];
+    const runtime = { id: real.id, start: async (...args: Parameters<typeof real.start>) => { starts++; const s = await real.start(...args); sessions.push(s); return s; } };
+    const events: string[] = [];
+    const input = { projectDir: dir, revision, recipe, fixtures: fixture, environment, explorer, runtime, limits: DEFAULT_EXPLORATION_LIMITS, consent: { scope: "execute" as const, commands: [], recipeHash: recipeHash(recipe), grantedAt: new Date().toISOString(), grantedBy: "user" as const }, onEvent: (e: { type: string }) => events.push(e.type) };
+    const first = await snapshotV2(input);
+    const second = await snapshotV2(input);
+    assert.equal(first.reused, false); assert.equal(second.reused, true);
+    assert.equal(starts, 1); assert.equal(explores, 1);
+    const metrics = readFileSync(join(dir, ".chipchop/metrics/runs.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.equal(metrics.length, 3); assert.equal(metrics[2].ai.invocations.value, 0);
+    assert.equal(metrics[2].phases.find((p: { phase: string }) => p.phase === "snapshot").reused, true);
+    assert.ok(events.includes("snapshot"));
+    const failed = { ...explorer, explore: async () => { throw new Error("explorer failed"); } };
+    await assert.rejects(snapshotV2({ ...input, reuse: false, explorer: failed }), /explorer failed/);
+    assert.equal(sessions.at(-1)?.info().lifecycle, "disposed");
+    const controller = new AbortController();
+    const cancelling = { ...explorer, explore: async () => { controller.abort(); return { status: "cancelled" as const, states: [], transitions: [], coverage: expected.coverage, unknowns: [], diagnostics: [] }; } };
+    await assert.rejects(snapshotV2({ ...input, reuse: false, explorer: cancelling, signal: controller.signal }), { name: "AbortError" });
+    assert.equal(sessions.at(-1)?.info().lifecycle, "disposed");
+    const latest = readFileSync(join(dir, ".chipchop/metrics/runs.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(latest.map(m => m.outcome), ["ok", "ok", "ok", "failed", "cancelled"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
