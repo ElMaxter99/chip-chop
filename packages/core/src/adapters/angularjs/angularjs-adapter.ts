@@ -11,7 +11,7 @@ import { classify, Reader } from "./sources.js";
 
 export const ANGULARJS_ADAPTER_ID = "angularjs";
 /** Change it whenever the output for the same code changes: cached inventories depend on it. */
-export const ANGULARJS_ADAPTER_VERSION = "1.1.0";
+export const ANGULARJS_ADAPTER_VERSION = "1.2.0";
 
 /** What each file says, by path and content. Shared between commits; see `analysis-cache.ts` to keep it on disk. */
 export interface FactStore {
@@ -108,7 +108,7 @@ function extract(path: string, text: string): FileFacts {
   } catch (error) {
     const loc: Loc = { line: 1, column: 1, endLine: 1, endColumn: 1, hash: contentHash(text) };
     const empty: JsFacts = {
-      type: "js", parse: "ok", usesAngular: false, registrations: [], units: {}, constants: [], routes: [], redirects: [], templates: [], exports: {}, models: [], location: [], notes: [],
+      type: "js", parse: "ok", usesAngular: false, registrations: [], units: {}, constants: [], routes: [], stateImports: [], stateExports: {}, redirects: [], templates: [], exports: {}, models: [], location: [], notes: [],
       unknowns: [{ category: "unsupported-pattern", code: "file-not-analyzed", summary: `The file could not be analyzed: ${error instanceof Error ? error.message : String(error)}`, severity: "degraded", loc }],
     };
     return empty;

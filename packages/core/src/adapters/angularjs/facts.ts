@@ -116,6 +116,8 @@ export interface RouteFact {
   url?: Sym;
   name?: string;
   parent?: string;
+  /** `parent: appState`, with the object of the state in another file. */
+  parentRef?: StateRef;
   abstract: boolean;
   lazy: boolean;
   /** `name.**`: announces a state that another file registers when it is loaded. */
@@ -132,6 +134,17 @@ export interface RouteFact {
   optionalParams: string[];
   loc: Loc;
 }
+
+/** A state, or a list of them, that another file exports. */
+export interface StateRef {
+  from: string;
+  /** `*` = the whole module. */
+  name: string;
+  path: string[];
+}
+
+/** `unread`: an element of the list that could not be read. */
+export type StateEntry = RouteFact | { ref: StateRef } | { unread: true };
 
 export interface UnknownFact {
   category: "dynamic-route" | "dynamic-endpoint" | "unresolved-template" | "auth-flow" | "unsupported-pattern";
@@ -162,7 +175,11 @@ export interface JsFacts {
   units: Record<string, UnitFact>;
   constants: { name: string; value: Sym; loc: Loc }[];
   routes: RouteFact[];
-  redirects: { from?: Sym; to?: Sym; view?: ViewFact; loc: Loc }[];
+  /** States registered here and defined in another file. `name`: the one given in `.state("name", config)`. */
+  stateImports: { ref: StateRef; name?: string; loc: Loc }[];
+  /** State objects this file exports, registered or not, by export name and property (`states.home`). */
+  stateExports: Record<string, StateEntry[]>;
+  redirects: { from?: Sym; to?: Sym; toState?: Sym; view?: ViewFact; loc: Loc }[];
   /** `$templateCache.put(id, html)`. */
   templates: { id: string; html: HtmlFacts; loc: Loc }[];
   exports: Record<string, ExportFact>;
