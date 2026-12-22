@@ -103,7 +103,7 @@ function nodePin(directory: string): string | undefined {
     : undefined;
 }
 
-async function projectEnv(nodeVersion: string | undefined, toolName: "npm" | "node" | undefined, log: (l: string) => void, signal?: AbortSignal): Promise<NodeJS.ProcessEnv> {
+export async function projectEnv(nodeVersion: string | undefined, toolName: "npm" | "node" | undefined, log: (l: string) => void, signal?: AbortSignal): Promise<NodeJS.ProcessEnv> {
   if (!nodeVersion && !toolName) return process.env;
   const needsNpm = toolName === "npm";
   const nvm = join(process.env.NVM_DIR || join(homedir(), ".nvm"), "nvm.sh");
