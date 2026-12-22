@@ -409,6 +409,7 @@ class Exploration {
     if (this.sentToLogin(from, seen, known)) return this.fail(from, action, `redirige a ${seen.path}, que pide iniciar sesión`, preconditions, origin, known);
 
     const to = seen.what.id;
+    this.checkRoom(seen.what);
     const outcome: TransitionOutcome = seen.blockedBy.length ? { kind: "blocked", blockedBy: seen.blockedBy.map((u) => u.id) } : { kind: this.outcomeKind(from, seen, scene) };
     const transition = from && this.graph.record({
       from, action, outcome, preconditions, origin, evidence: [...(known?.evidence ?? [])], ...(outcome.kind === "blocked" || outcome.kind === "no-change" ? {} : { to }),
@@ -529,6 +530,12 @@ class Exploration {
 
   private ask(unknown: Unknown, blocks: { state?: StateId; route?: string } = {}): void {
     if (this.graph.ask(unknown, blocks)) this.input.onEvent?.({ type: "unknown", at: now(), unknown });
+  }
+
+  /** Before writing a transition down: its destination has to fit in the catalogue too. */
+  private checkRoom(what: Classified): void {
+    const news = [...new Set([what.id, what.base.id])].filter((id) => !this.graph.state(id));
+    if (news.length && this.graph.size + news.length > this.input.limits.maxStates) throw new Stop("states");
   }
 
   private observe(state: ObservedState): boolean {

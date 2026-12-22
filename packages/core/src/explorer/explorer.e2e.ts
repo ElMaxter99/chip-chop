@@ -227,6 +227,12 @@ it("limits stop the run, keep what was seen and say which one it was", async () 
   }
 });
 
+it("a state that does not fit in the limit leaves no transition to it", async () => {
+  const run = await explore(agenda, qaFixtureSet("default"), { limits: { maxStates: 1, exclude: ["/", "/login", "/contacts", "/contacts/new", "/contacts/:id/edit", "/reports", "/stats"] } });
+  assert.equal(run.stoppedBy, "states");
+  assert.deepEqual(run.states.filter((s) => s.status === "verified").map((s) => s.routeId), [routeId("/contacts/:id")]);
+});
+
 it("cancelling ends at once and keeps what was seen", async () => {
   const stop = new AbortController();
   let at = 0;
@@ -243,6 +249,13 @@ it("excluded routes and elements are neither opened nor used", async () => {
   assert.deepEqual(run.states.filter((s) => s.status === "verified").map((s) => s.route).sort(), ["/login", "/reports"]);
   assert.equal(state(run, "/stats")!.status, "discovered");
   assert.ok(!run.transitions.some((t) => t.action.locator?.testId === "report-kind"));
+});
+
+it("an excluded field is left alone when its form is filled in", async () => {
+  const run = await explore(agenda, qaFixtureSet("default"), { limits: { exclude: ["/login", "/contacts/:id/edit", "/reports", "/stats", '[data-testid="phone"]'] } });
+  const filled = run.transitions.filter((t) => t.action.kind === "fill").map((t) => JSON.stringify(t.action.locator));
+  assert.ok(filled.length > 0, "the other fields are filled in");
+  assert.ok(!filled.some((l) => /phone/.test(l)), filled.join());
 });
 
 it("a recorded flow reaches what the explorer would not and stops with an explanation when it breaks", async () => {

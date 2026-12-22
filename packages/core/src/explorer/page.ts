@@ -230,7 +230,7 @@ export function lookInPage({ hints, exclude }: { hints: InventoryHint[]; exclude
     if (!button && !fields.length) continue;
     for (const el of [...buttons, ...fields]) taken.add(el);
     const hint = hintFor(form, true) ?? (button && hintFor(button, false));
-    elements.push({ ...describe(button ?? form, "submit", hint), ...(button ? {} : { tag: "form" }), excluded: isExcluded(button ?? form), disabled: false, fields: fields.map(field) });
+    elements.push({ ...describe(button ?? form, "submit", hint), ...(button ? {} : { tag: "form" }), excluded: isExcluded(button ?? form), disabled: false, fields: fields.filter((el) => !isExcluded(el)).map(field) });
   }
   const CLICKABLE = 'a[href],button,input[type="submit"],input[type="button"],[ng-click],[data-ng-click],[ui-sref],[data-ui-sref],[ui-state],summary,'
     + ["button", "link", "tab", "menuitem", "switch", "option"].map((r) => `[role="${r}"]`).join(",");
