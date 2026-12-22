@@ -11,9 +11,10 @@ import { angularJsDemoModules, makeAngularJsRepo } from "../demoRepo.js";
 import { createMetricsRecorder, usageFromLegacy } from "../metrics/recorder.js";
 import { loadCatalog } from "../catalog.js";
 import { chipDir } from "../paths.js";
+import { captureRevision, compareRevisions, prepareRevision, type CaptureResult, type PreparedRevision } from "../pipeline-v2.js";
 import { prepareTarget } from "../runner.js";
 import { makeQaRepo, qaFixtureSet, qaFlows, qaInventory, qaRecipe, qaRevision, qaStaticFiles } from "./fixture.js";
-import { qaDoubles, runRevision } from "./harness.js";
+import { qaCapture, qaDoubles, runRevision } from "./harness.js";
 import { effectiveInstall, trackPreparation } from "./measure.js";
 
 const projectNote = (label: string): string => `project: ${label}`;
@@ -44,6 +45,38 @@ export async function benchmarkFixture(options: { repeat: number; chipchop: stri
     }
     return runs;
   } finally { repo.remove(); }
+}
+
+/**
+ * The v2 engine as the product composes it (pipeline-v2.ts), with every real module and no recorded flows. Each repetition uses a new
+ * repository, so the first capture also builds. Per repetition: analyze, capture, capture again with the build ready, reuse, and compare.
+ */
+export async function benchmarkPipeline(options: { repeat: number; chipchop: string }): Promise<RunMetrics[]> {
+  const runs: RunMetrics[] = [];
+  const add = (metrics: RunMetrics, command: string, ...notes: string[]): void => {
+    runs.push(assertContract("runMetrics", { ...metrics, command, notes: [...(metrics.notes ?? []), projectNote("examples/fixtures/qa-agenda"), "real modules through pipeline-v2, no recorded flows", ...notes] }));
+  };
+  for (let i = 0; i < options.repeat; i++) {
+    const repo = makeQaRepo();
+    try {
+      const step = createMetricsRecorder({ runId: `prepare-${Date.now()}`, engine: "v2", command: "prepare", commits: [repo.commits.base], chipchop: options.chipchop });
+      const base = await step.phase("analyze", () => prepareRevision({ projectDir: repo.dir, ref: "main" }));
+      add(step.finish("ok"), "prepare");
+      const head = await prepareRevision({ projectDir: repo.dir, ref: "css" });
+      const capture = (prepared: PreparedRevision, reuse: boolean): Promise<CaptureResult> => captureRevision(qaCapture(repo, prepared, { reuse, chipchop: options.chipchop }));
+      const first = await capture(base, true);
+      const isolation = `isolation: ${first.runtime?.isolation ?? "unknown"}`;
+      add(first.metrics, "snapshot (new build)", isolation);
+      add((await capture(base, false)).metrics, "snapshot (build reused)", isolation);
+      add((await capture(base, true)).metrics, "snapshot (reused)");
+      await capture(head, true);
+      const compared = createMetricsRecorder({ runId: `compare-${Date.now()}`, engine: "v2", command: "compare", commits: [repo.commits.base, repo.commits.css], chipchop: options.chipchop });
+      const { projectDir, ports } = qaCapture(repo, base, { chipchop: options.chipchop });
+      const { report } = await compared.phase("compare", () => compareRevisions({ projectDir, base: { prepared: base }, head: { prepared: head }, ports }));
+      add(compared.finish("ok"), "compare (both captured)", `comparison: ${JSON.stringify(report.summary)}`);
+    } finally { repo.remove(); }
+  }
+  return runs;
 }
 
 export interface LegacyRun {

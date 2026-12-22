@@ -11,7 +11,10 @@ import type {
 } from "../contracts/index.js";
 import { FakeResolver, IdOnlyComparator, InMemorySnapshotStore } from "../contracts/testing/fakes.js";
 import { appendRunMetrics, createMetricsRecorder, unmeasuredUsage } from "../metrics/recorder.js";
+import { PlaywrightExplorer } from "../explorer/index.js";
+import { executionConsentFor, type CaptureOptions, type PreparedRevision } from "../pipeline-v2.js";
 import { recipeCommands } from "../runtime/index.js";
+import type { QaRepo } from "./fixture.js";
 import { FlowReplayExplorer, LegacyRuntimeProvider, StatefulMockEngine } from "./doubles.js";
 
 /** One implementation of each port. The integrator swaps a double for the real module when it is merged. */
@@ -154,4 +157,15 @@ export async function runRevision(ports: QaPorts, run: RevisionRun): Promise<Rev
   } finally {
     await session.dispose();
   }
+}
+
+/** Input to capture a revision with the product's own composition and every real module. No flows: the explorer finds its way. */
+export function qaCapture(repo: QaRepo, prepared: PreparedRevision, options: { chipchop?: string; reuse?: boolean; limits?: CaptureOptions["limits"] } = {}) {
+  return {
+    projectDir: repo.dir, prepared, consent: executionConsentFor(prepared, "user"),
+    // The fixture app is ours: where the system cannot isolate its build, it may run anyway.
+    unisolatedConsent: { scope: "run-unisolated", recipeHash: prepared.revision.buildRecipeHash, grantedAt: new Date().toISOString(), grantedBy: "user" },
+    ports: { explorer: new PlaywrightExplorer(), chipchop: options.chipchop ?? "qa" },
+    ...(options.reuse === undefined ? {} : { reuse: options.reuse }), ...(options.limits ? { limits: options.limits } : {}),
+  } satisfies CaptureOptions;
 }

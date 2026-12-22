@@ -3,6 +3,7 @@
 //
 //   npm run build && npm install --prefix examples/angularjs-demo
 //   node scripts/reorientation-benchmark.mjs fixture      [--repeat 5] [--out file.json]
+//   node scripts/reorientation-benchmark.mjs pipeline     [--repeat 5] [--out file.json]
 //   node scripts/reorientation-benchmark.mjs legacy-demo  [--repeat 5] [--out file.json]
 //   node scripts/reorientation-benchmark.mjs project --app <dir> --base <ref> --head <ref> [--install] [--repeat 3] [--label name] [--out file.json]
 //   node scripts/reorientation-benchmark.mjs ai-usage --app <dir> [--label name] [--out file.json]
@@ -41,6 +42,7 @@ function print(runs) {
 
 let runs;
 if (mode === "fixture") runs = await bench.benchmarkFixture({ repeat, chipchop });
+else if (mode === "pipeline") runs = await bench.benchmarkPipeline({ repeat, chipchop });
 else if (mode === "legacy-demo") runs = await bench.benchmarkLegacyDemo({ repeat, chipchop });
 else if (mode === "project") {
   if (!opt.app || !opt.base || !opt.head) fail("project needs --app, --base and --head");
@@ -57,7 +59,7 @@ else if (mode === "diff") {
   const { deltas, refused } = bench.compareBenchmarks(load(files[0]), load(files[1]));
   for (const d of deltas) console.log(`${d.project} · ${d.command}: median ${d.before.median} → ${d.after.median} ms (${(d.medianChange * 100).toFixed(1)} %)`);
   for (const r of refused) console.log(`not compared · ${r}`);
-} else fail("usage: reorientation-benchmark.mjs fixture|legacy-demo|project|ai-usage|summary|diff (see the header of this file)");
+} else fail("usage: reorientation-benchmark.mjs fixture|pipeline|legacy-demo|project|ai-usage|summary|diff (see the header of this file)");
 
 if (runs) {
   print(runs);
