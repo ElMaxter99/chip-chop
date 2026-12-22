@@ -628,3 +628,61 @@ test("recipe: start commands take the port they are given, never a fixed one", a
   assert.equal(await command("gulp build && http-server -p 9001", { deps: ["http-server"] }), undefined, "several commands");
   assert.equal(await command("gulp serve --port 9001"), undefined, "unknown server");
 });
+
+test("imported AngularJS classes resolve constructor HTTP aliases and imported constants", async () => {
+  const output = await code(`
+    import Articles from "./articles";
+    import config from "./config";
+    app.constant("Config", config).service("Articles", Articles);
+  `, {
+    "config.js": `export default { api: "https://api.example.test" };`,
+    "articles.js": `
+      export default class Articles {
+        constructor(Config, $http) { this.config = Config; this.client = $http; }
+        list(feed) {
+          const request = { method: "GET", url: this.config.api + "/articles" + (feed ? "/feed" : "") };
+          return this.client(request);
+        }
+        remove(slug) { return this.client.delete(this.config.api + "/articles/" + slug); }
+        save(article) {
+          const request = {};
+          if (article.slug) {
+            request.method = "PUT";
+            request.url = this.config.api + "/articles/" + article.slug;
+          } else {
+            request.method = "POST";
+            request.url = this.config.api + "/articles";
+          }
+          return this.client(request);
+        }
+        unrelated() { return this.other({ url: "/not-http", method: "GET" }); }
+      }
+    `,
+  });
+  assert.deepEqual(calls(output), [
+    "ANY ** ?", "DELETE https://api.example.test/articles/:slug",
+    "GET https://api.example.test/articles", "GET https://api.example.test/articles/feed",
+  ]);
+  assert.equal(output.stats.aiCalls, 0);
+  assert.ok(output.unknowns.some(u => u.category === "dynamic-endpoint"));
+});
+
+test("RequireJS callback bindings resolve an anonymous AngularJS controller export", async () => {
+  const output = await analyze(memoryTree(BASE_COMMIT, {
+    "js/app.js": `
+      require(["angular"], function (ng) {
+        require(["controllers/todo"], function (todo) {
+          ng.module("app", []).controller("TodoController", todo);
+        });
+      });
+    `,
+    "js/controllers/todo.js": `
+      define(["angular"], function (angular) {
+        return ["$scope", function (scope) { scope.addTodo = function () {}; }];
+      });
+    `,
+    "index.html": '<!doctype html><html><body><main ng-controller="TodoController"><form ng-submit="addTodo()"><button>Save</button></form></main></body></html>',
+  }));
+  assert.ok(!codes(output).includes("unresolved-registration"));
+  assert.equal(action(output, "addTodo()").candidateTargets.some(t => t.kind === "unknown"), false);
+});

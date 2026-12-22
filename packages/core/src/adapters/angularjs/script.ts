@@ -3,7 +3,7 @@ import type {
 } from "./facts.js";
 import { extractHtml, isEmptyValue, parseControllerName } from "./html.js";
 import { children, isClass, isFunction, keyName, literalString, Locator, parseScript, unwrap, type Node } from "./parse.js";
-import { buildScopes, functionKey, resolveFunction, type ResolvedFunction, type Scope, type ScopedNode, type ScopeTree } from "./scope.js";
+import { buildScopes, functionKey, parameterName, resolveFunction, type ResolvedFunction, type Scope, type ScopedNode, type ScopeTree } from "./scope.js";
 import { either, fixed, literal, mapSym, member, refersToOthers, runtime, substitute, text } from "./symbols.js";
 
 const HTTP_METHODS: Record<string, string> = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", delete: "DELETE", head: "HEAD", jsonp: "GET" };
@@ -87,6 +87,7 @@ class ScriptExtractor {
 
   private scan(node: Node, scope: Scope): void {
     if (node.type === "CallExpression") {
+      this.amd(node, scope);
       this.registration(node, scope);
       this.looseState(node, scope);
     }
@@ -130,6 +131,30 @@ class ScriptExtractor {
     const url = fixed(this.evaluate(this.property(config.node, "url"), config.scope));
     if (!name || !/^[\w-]+(\.[\w-]+)*$/.test(name) || !url || !/^\^?\//.test(url)) return;
     if (["template", "templateUrl", "templateProvider", "controller", "component", "views"].some(has)) this.looseStates.push({ node, config, ...(args.length > 1 ? { name } : {}) });
+  }
+
+  /** RequireJS entry modules with literal dependencies and anonymous module factories. */
+  private amd(node: Node, scope: Scope): void {
+    const callee = unwrap(node.callee as Node);
+    if (callee?.type !== "Identifier" || !["require", "define"].includes(callee.name as string) || scope.lookup(callee.name as string)) return;
+    const [deps, factory] = node.arguments as Node[];
+    if (deps?.type !== "ArrayExpression" || !isFunction(factory)) return;
+    const inner = this.tree.of.get(factory)!;
+    for (const [i, dep] of (deps.elements as (Node | null)[]).entries()) {
+      const spec = literalString(dep);
+      const param = (factory.params as Node[])[i];
+      const name = param && parameterName(param);
+      if (!name || !spec || !/^(?:angular|\.\.?\/[\w.-]+(?:\/[\w.-]+)*|[\w-]+(?:\/[\w.-]+)+)$/.test(spec)) continue;
+      const binding = inner.bindings.get(name);
+      if (binding && !binding.opaque && !binding.values.length) {
+        const from = spec === "angular" || spec.startsWith(".") ? spec : `./${spec}`;
+        binding.imported = { from, name: "default" };
+      }
+    }
+    if (callee.name === "define" && scope === this.tree.root) {
+      const values = returnValues(factory);
+      if (values.length === 1) this.exportValue("default", values[0]!, inner);
+    }
   }
 
   private exportValue(name: string, node: Node, scope: Scope): void {
@@ -212,7 +237,7 @@ class ScriptExtractor {
     if (type === "constant" || type === "value") {
       const sym = this.evaluate(value, scope);
       const fn = rooted ? resolveFunction(this.tree, value, scope) : undefined;
-      if (fn) this.facts.registrations.push({ type: "service", name, loc, rooted, unit: this.unitRef(fn) });
+      if (fn && !("imported" in fn)) this.facts.registrations.push({ type: "service", name, loc, rooted, unit: this.unitRef(fn) });
       else if (sym.k !== "var" && sym.k !== "par" && !CREDENTIAL.test(name)) this.facts.constants.push({ name, value: sym, loc });
       return;
     }
@@ -757,7 +782,9 @@ class ScriptExtractor {
     const callee = unwrap(node.callee as Node)!;
     const args = node.arguments as Node[];
     const done = new Set<Node>();
-    if (callee.type === "MemberExpression") this.memberCall(node, callee, args, scope, method, done);
+    if (callee.type === "MemberExpression" && this.tokenOf(callee, scope) === "$http") {
+      this.httpConfig(node, "$http", args[0], scope, method);
+    } else if (callee.type === "MemberExpression") this.memberCall(node, callee, args, scope, method, done);
     else this.plainCall(node, callee, args, scope, method);
 
     if (callee.type === "MemberExpression") this.walk(callee.object as Node, scope, method);
@@ -816,8 +843,11 @@ class ScriptExtractor {
 
   private httpConfig(node: Node, via: string, config: Node | undefined, scope: Scope, method: MethodFact, fallback = "GET"): void {
     const value = this.evaluate(config, scope);
-    const verb = member(value, "method");
-    this.op(method, node, { op: "http", via, url: member(value, "url"), method: verb.k === "var" && verb.name === "undefined" ? text(fallback) : verb });
+    const input = unwrap(config);
+    const writes = input?.type === "Identifier" ? scope.lookup(input.name as string)?.memberWrites : undefined;
+    const property = (key: string) => writes?.has(undefined) || writes?.has(key) ? runtime(key) : member(value, key);
+    const verb = property("method");
+    this.op(method, node, { op: "http", via, url: property("url"), method: verb.k === "var" && verb.name === "undefined" ? text(fallback) : verb });
   }
 
   private memberCall(node: Node, callee: Node, args: Node[], scope: Scope, method: MethodFact, done: Set<Node>): void {

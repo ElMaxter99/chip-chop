@@ -6,6 +6,7 @@
 import { chromium } from "playwright";
 import { randomUUID } from "node:crypto";
 import { arch, platform, release } from "node:os";
+import { posix } from "node:path";
 import { createAdapters, selectAdapter } from "./adapters/registry.js";
 import { compareSnapshots, type CompareSnapshotsResult } from "./compare-v2/index.js";
 import {
@@ -29,6 +30,7 @@ import type { ResolutionTask, UnknownId } from "./contracts/index.js";
 import { currentVersion } from "./updater.js";
 import type { ResolvedConfig } from "./catalog.js";
 import { readConfigOnly } from "./runner.js";
+import { matchUrl } from "./urlMatch.js";
 
 // ---------- Ports ----------
 
@@ -112,6 +114,8 @@ export interface PreparedRevision {
   diagnostics: Diagnostic[];
   /** URL paths the app may load with XHR (templates), for W2 to confirm. */
   staticCandidates: string[];
+  /** Inventory paths with a matching asset in the revision served without a build. */
+  staticAssetRequests?: string[];
   passthrough: string[];
   /** From config.yaml, or DEFAULT_VIEWPORTS. */
   viewports: ViewportSpec[];
@@ -197,13 +201,36 @@ export async function prepareRevision(options: PrepareOptions): Promise<Prepared
   const scenario = options.scenario ?? "default";
   const base = loadFixtureSets(options.projectDir).find((s) => s.scenario.id === scenario) ?? emptyFixtureSet(scenario, config?.determinism);
   const sites = await callSites(analysis.inventory, tree);
-  const reconciled = reconcileFixtures(base, await callsWithContracts(analysis.inventory, tree), sites);
+  const calls = await callsWithContracts(analysis.inventory, tree);
+  const staticAssetRequests = await sourceAssetRequests(calls, tree, recipe);
+  const assets = new Set(staticAssetRequests);
+  const reconciled = reconcileFixtures(base, calls.filter(call => !assets.has(requestKey(call))), sites);
   const unknowns = [...analysis.unknowns, ...reconciled.missing];
   for (const unknown of unknowns) options.onEvent?.({ type: "unknown", at: now(), unknown });
   return {
     revision, recipe, commands: recipeCommands(recipe), inventory: analysis.inventory, fixtures: reconciled.fixtures, unknowns, missingFixtures: reconciled.missing,
-    diagnostics: analysis.diagnostics, staticCandidates: staticCandidates(analysis.inventory, recipe), passthrough: options.passthrough ?? config?.passthrough ?? [], viewports: viewportsOf(config), callSites: sites,
+    diagnostics: [...analysis.diagnostics, ...staticAssetRequests.map(message => ({
+      level: "info" as const, code: "static-asset-request", message: `${message} coincide con archivos de la revisión. Solo se permiten las rutas exactas confirmadas al ejecutar la app.`,
+    }))], staticAssetRequests, staticCandidates: staticCandidates(analysis.inventory, recipe), passthrough: options.passthrough ?? config?.passthrough ?? [], viewports: viewportsOf(config), callSites: sites,
   };
+}
+
+type InventoryCall = ReturnType<typeof inventoryCalls>[number];
+const requestKey = (call: InventoryCall): string => `${call.method} ${call.urlPattern}`;
+
+/** Identify requests backed by versioned assets. W2 and W3 still enforce exact paths at runtime. */
+async function sourceAssetRequests(calls: InventoryCall[], tree: SourceTree, recipe: BuildRecipe): Promise<string[]> {
+  if (recipe.serve.kind !== "static" || recipeCommands(recipe).length) return [];
+  const root = posix.normalize(recipe.serve.dir).replace(/\/$/, "");
+  if (posix.isAbsolute(root) || root.split("/").includes("..")) return [];
+  const prefix = root === "." ? "" : `${root}/`;
+  const extension = /\.(?:json|xml|txt|svg)$/i;
+  const candidates = calls.filter(call => call.resolved && call.method === "GET" && /^\/(?!\/)/.test(call.urlPattern)
+    && !call.urlPattern.includes("*") && extension.test(call.urlPattern) && !call.responseShape);
+  if (!candidates.length) return [];
+  const paths = (await tree.list()).filter(file => file.startsWith(prefix) && extension.test(file)
+    && !file.includes("\\") && !file.split("/").some(part => part.startsWith(".")));
+  return [...new Set(candidates.filter(call => paths.some(path => matchUrl(call.urlPattern, `/${path.slice(prefix.length)}`))).map(requestKey))];
 }
 
 const parameterPattern = (pattern: string): string => pattern.replace(/\/:[A-Za-z_]\w*(?=\/|$)/g, "/:param");
@@ -382,7 +409,8 @@ function mockedFormActions(inventory: AppInventory, fixtures: FixtureSet): strin
 export function preparedUnknowns(prepared: PreparedRevision, fixtures?: FixtureSet): Unknown[] {
   if (!fixtures || fixtures === prepared.fixtures) return prepared.unknowns;
   const stale = new Set(prepared.missingFixtures.map((u) => u.id));
-  const missing = reconcileFixtures(fixtures, inventoryCalls(prepared.inventory), prepared.callSites).missing;
+  const assets = new Set(prepared.staticAssetRequests);
+  const missing = reconcileFixtures(fixtures, inventoryCalls(prepared.inventory).filter(call => !assets.has(requestKey(call))), prepared.callSites).missing;
   return unique([...prepared.unknowns.filter((u) => !stale.has(u.id)), ...missing]);
 }
 

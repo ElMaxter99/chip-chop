@@ -74,3 +74,9 @@ const stored = await loadAnalysis(projectDir, otherCommit, store);
 const output = await adapter.analyze({ revision, tree, previous: stored?.previous });
 await saveAnalysis(projectDir, output, store);
 ```
+
+### Validación con aplicaciones públicas
+
+- [Conduit AngularJS](https://github.com/gothinkster/angularjs-realworld-example-app/tree/08755ca543e13cb26bc7086d0596ad58567a6f78). Las llamadas a una dependencia HTTP guardada en el constructor conservan su método, URL y evidencia. Una constante AngularJS registrada a partir de un objeto importado aporta la URL base. Si método o URL se escriben en un objeto de configuración después de crearlo, el análisis deja la parte afectada como incógnita. El inventario no supone cuál de las ramas se ejecutó ni genera respuestas sin contrato.
+- [TodoMVC AngularJS + RequireJS](https://github.com/tastejs/todomvc/tree/ff43b02e59dfa604386bb382034b2cd07c2bcd8a/examples/angularjs_require). El adaptador enlaza dependencias literales de callbacks `require([...], fn)` con el valor devuelto por fábricas anónimas `define([...], fn)`. Admite el patrón de entrada y archivos locales de este ejemplo. La resolución estática no interpreta plugins, configuración dinámica de RequireJS ni alias arbitrarios.
+- [AngularJS PhoneCat](https://github.com/angular/angular-phonecat/tree/ef6f6eb672ded472b4e442d598f5df40d0e0642c). Si la receta sirve directamente los archivos de la revisión sin comandos, un GET del propio origen que coincide con recursos versionados se registra como recurso estático. La política en ejecución sigue exigiendo que W2 confirme la URL exacta. Los nombres inexistentes y las llamadas a otro origen pueden seguir bloqueándose y generar incógnitas. Esto evita pedir un fixture para los JSON de listado y detalle de PhoneCat.
