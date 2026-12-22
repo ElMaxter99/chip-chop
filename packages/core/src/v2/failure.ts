@@ -33,7 +33,6 @@ const CANNOT_START: Record<string, { message: string; hint: string }> = {
   "no-adapter": { message: "Chip Chop no reconoce la aplicación de esta revisión.", hint: "El motor v2 solo entiende AngularJS por ahora. Para este proyecto usa `engine: legacy`." },
   "no-recipe": { message: "No se sabe cómo compilar y servir esta revisión.", hint: "Indica build y serve en .chipchop/config.yaml." },
   "inconsistent-input": { message: "Los datos de ejemplo o la configuración han cambiado desde el análisis.", hint: "Analiza de nuevo la rama." },
-  "no-explorer": { message: "Explorar y capturar todavía no está disponible en el motor v2.", hint: "Mientras tanto puedes abrir la demo." },
 };
 
 /** Turns what the engine throws into something a person can act on. Cancellation is not a failure: it goes on as it is. */

@@ -233,7 +233,7 @@ chip-chop snapshot --ref develop
 chip-chop compare  --base develop --head restyle-nuevo
 ```
 
-**Limitaciones de hoy:** explorar y capturar (y por tanto comparar) necesitan el explorador automático, que aún no está incluido. Hasta entonces lo indican y terminan sin hacer nada; analizar y abrir la demo no dependen de él. Todas las opciones están en la [guía de uso](docs/USAGE.md#the-v2-engine-in-progress).
+**Limitaciones de hoy:** solo entiende AngularJS, y explorar no ejecuta acciones destructivas como borrar. Todas las opciones están en la [guía de uso](docs/USAGE.md#the-v2-engine-in-progress).
 
 ## La app de escritorio
 

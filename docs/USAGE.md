@@ -152,8 +152,7 @@ Prompts can be replaced with `settings.promptsDir` (`discover.md`, `flows.md`, `
 
 Off by default. Turn it on for one project with `engine: v2` in `.chipchop/config.yaml`, or for one run with
 `CHIPCHOP_ENGINE=v2`. Without it, everything on this page works as before and the new commands only say how to enable them.
-It supports AngularJS. `discover`, `snapshot` and `compare` need the automatic explorer, which is not included yet: they
-say so and stop. `analyze` and `demo` do not depend on it.
+It supports AngularJS.
 
 | Command | What it does | Runs project commands |
 | --- | --- | --- |
