@@ -12,6 +12,7 @@ import type { NetworkPolicy, RuntimeProvider, RuntimeRequest, RuntimeSession, Ru
 import type { PublishOutcome, RevisionSnapshot, SnapshotKey, SnapshotStore, SnapshotWriter } from "../snapshot.js";
 import type { ResolutionBudget, ResolutionOutcome, ResolutionTask, UnknownResolver, UsageReport } from "../unknowns.js";
 import { buildFingerprint } from "../ids.js";
+import { citedPaths } from "./fixtures.js";
 
 const now = (): IsoDateTime => new Date().toISOString();
 
@@ -192,6 +193,14 @@ export class InMemorySnapshotStore implements SnapshotStore {
       async publish(manifest): Promise<PublishOutcome> {
         if (!staging) throw new Error("writer already closed");
         if (keyString(manifest.key) !== keyString(key)) throw new Error("manifest key does not match the writer key");
+        // Same rule as a real store: a complete snapshot is reused for ever, so everything it cites must exist.
+        for (const ref of [manifest.inventory, ...manifest.artifacts]) {
+          const data = staging.get(ref.path);
+          if (data && (contentHash(data) !== ref.hash || data.byteLength !== ref.bytes)) throw new Error(`manifest and file disagree: ${ref.path}`);
+          if (!data && manifest.artifacts.includes(ref)) throw new Error(`manifest lists an artifact that was not written: ${ref.path}`);
+        }
+        const missing = manifest.status === "complete" ? citedPaths(manifest).filter((p) => !staging!.has(p)) : [];
+        if (missing.length) throw new Error(`a complete snapshot cites files that were not written: ${missing.slice(0, 5).join(", ")}`);
         const path = keyString(key);
         const existing = store.get(path)?.manifest;
         const files = staging;

@@ -10,7 +10,7 @@ import type { FrameworkAdapter, SourceTree } from "../adapter.js";
 import type { SnapshotComparator } from "../comparison.js";
 import type { MockEngine, InterceptedRequest } from "../mocks.js";
 import type { SnapshotStore } from "../snapshot.js";
-import { BASE_COMMIT, HEAD_COMMIT, sampleFixtureSet, sampleRevision, sampleSnapshot, STATES } from "./fixtures.js";
+import { BASE_COMMIT, HEAD_COMMIT, sampleFixtureSet, sampleRevision, sampleSnapshot, STATES, writeCitedFiles } from "./fixtures.js";
 
 const APP = "http://127.0.0.1:4999";
 const req = (method: InterceptedRequest["method"], url: string, resourceType: InterceptedRequest["resourceType"] = "xhr"): InterceptedRequest => ({ method, url, headers: {}, resourceType });
@@ -109,9 +109,9 @@ export function mockEngineConformance(make: () => MockEngine): void {
 export function snapshotStoreConformance(make: () => SnapshotStore): void {
   test("snapshot store conformance: publish, read, list and reuse a complete snapshot", async () => {
     const store = make();
-    const manifest = sampleSnapshot(BASE_COMMIT);
-    const w = await store.begin(manifest.key);
+    const w = await store.begin(sampleSnapshot(BASE_COMMIT).key);
     const ref = await w.artifacts.put(`states/${STATES.login}/desktop.png`, new Uint8Array([1, 2, 3]), "image/png");
+    const manifest = await writeCitedFiles(w, sampleSnapshot(BASE_COMMIT), [ref]);
     assert.equal((await w.publish(manifest)).published, true);
     assert.deepEqual(validateContract("snapshot", await store.read(manifest.key)), []);
     assert.deepEqual(await store.list({ commit: BASE_COMMIT }), [manifest.key]);
@@ -132,10 +132,12 @@ export function snapshotStoreConformance(make: () => SnapshotStore): void {
 
   test("snapshot store conformance: a failed or partial run never replaces a complete snapshot", async () => {
     const store = make();
-    const good = sampleSnapshot(BASE_COMMIT);
-    await (await store.begin(good.key)).publish(good);
+    const first = await store.begin(sampleSnapshot(BASE_COMMIT).key);
+    const good = await writeCitedFiles(first, sampleSnapshot(BASE_COMMIT));
+    assert.equal((await first.publish(good)).published, true);
     for (const status of ["failed", "partial", "cancelled"] as const) {
-      const outcome = await (await store.begin(good.key)).publish({ ...good, status });
+      const w = await store.begin(good.key);
+      const outcome = await w.publish(await writeCitedFiles(w, { ...sampleSnapshot(BASE_COMMIT), status }));
       assert.equal(outcome.published, false, status);
       assert.equal((await store.read(good.key))?.status, "complete");
     }
@@ -147,6 +149,15 @@ export function snapshotStoreConformance(make: () => SnapshotStore): void {
     await (await store.begin(partial.key)).publish(partial);
     assert.equal((await store.read(partial.key))?.status, "partial");
     assert.equal(await store.findReusable(partial.key), undefined);
+  });
+
+  test("snapshot store conformance: a complete snapshot that cites a file nobody wrote is rejected", async () => {
+    const store = make();
+    const manifest = sampleSnapshot(BASE_COMMIT);
+    const w = await store.begin(manifest.key);
+    await assert.rejects(w.publish(manifest), /not written/);
+    await w.abort();
+    assert.equal(await store.read(manifest.key), undefined);
   });
 }
 

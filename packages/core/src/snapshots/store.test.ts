@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 import { contentHash, storageLayout } from "../contracts/index.js";
 import type { RevisionSnapshot, SnapshotStatus, SnapshotWriter } from "../contracts/index.js";
 import { snapshotStoreConformance } from "../contracts/testing/conformance.js";
-import { BASE_COMMIT, HEAD_COMMIT, STATES, sampleInventory, sampleSnapshot } from "../contracts/testing/fixtures.js";
+import { BASE_COMMIT, HEAD_COMMIT, STATES, sampleInventory, sampleSnapshot, writeCitedFiles } from "../contracts/testing/fixtures.js";
 import { DiskSnapshotStore, artifactReader, ensureV2Layout } from "./index.js";
 
 const root = mkdtempSync(join(tmpdir(), "chip-chop-store-"));
@@ -14,43 +14,14 @@ after(() => rmSync(root, { recursive: true, force: true }));
 let n = 0;
 const project = (): string => { const dir = join(root, `p${++n}`); mkdirSync(dir); return dir; };
 
-/** The shared fixture cites files it does not carry: write them, as the explorer does. */
-async function writeCited(w: SnapshotWriter, manifest: RevisionSnapshot): Promise<RevisionSnapshot> {
-  const inventory = await w.artifacts.put("inventory.json", JSON.stringify(sampleInventory(manifest.key.commit)), "application/json");
-  for (const { viewport: _, ...files } of manifest.states.flatMap((s) => s.captures)) {
-    for (const path of Object.values(files)) if (path !== CONFORMANCE_PNG) await w.artifacts.put(path, path, "text/plain");
-  }
-  return { ...manifest, inventory };
-}
-
-/** Written by the suite itself in its first test; the others need it too. */
-const CONFORMANCE_PNG = `states/${STATES.login}/desktop.png`;
-
-snapshotStoreConformance(() => {
-  const store = new DiskSnapshotStore(project());
-  const begin = store.begin.bind(store);
-  store.begin = async (key) => {
-    const w = await begin(key);
-    let hasPng = false;
-    const put: SnapshotWriter["artifacts"]["put"] = (path, data, type) => { hasPng ||= path === CONFORMANCE_PNG; return w.artifacts.put(path, data, type); };
-    return {
-      ...w, artifacts: { put },
-      publish: async (manifest) => {
-        const next = await writeCited(w, manifest);
-        if (!hasPng) await put(CONFORMANCE_PNG, "png", "image/png");
-        return w.publish(next);
-      },
-    };
-  };
-  return store;
-});
+snapshotStoreConformance(() => new DiskSnapshotStore(project()));
 
 const PNG_PATH = "states/st_0123456789abcdef/desktop.png";
 async function publish(store: DiskSnapshotStore, data: string, status: SnapshotStatus = "complete") {
   const manifest = { ...sampleSnapshot(BASE_COMMIT), states: [], status };
   const w = await store.begin(manifest.key);
   await w.artifacts.put(PNG_PATH, data, "image/png");
-  return w.publish(await writeCited(w, manifest));
+  return w.publish(await writeCitedFiles(w, manifest));
 }
 const stagingOf = (dir: string): string[] => readdirSync(join(storageLayout(dir).snapshots.root, ".staging"));
 
@@ -209,7 +180,7 @@ test("a lock left by a dead process does not block publishing", async () => {
   mkdirSync(lock);
   const old = new Date(Date.now() - 10 * 60_000);
   utimesSync(lock, old, old);
-  assert.equal((await w.publish(await writeCited(w, { ...manifest, states: [] }))).published, true);
+  assert.equal((await w.publish(await writeCitedFiles(w, { ...manifest, states: [] }))).published, true);
   assert.deepEqual(stagingOf(dir), []);
 });
 
