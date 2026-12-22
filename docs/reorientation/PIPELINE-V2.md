@@ -46,7 +46,7 @@ Argumento `recipe` > `config.yaml` (`build`, `serve` y `branchOverrides` del ref
 
 ## Seguridad de la exploración
 
-La captura automática admite formularios de alta y edición si el inventario identifica sus llamadas y cada escritura tiene un handler CRUD del mismo método y patrón. Solo se aplica con el motor de mocks integrado, sin passthrough configurado y sin una política explícita de mutaciones. Los borrados y otras mutaciones requieren `limits: { destructiveActions: "allowlist", allowlist: [ids] }`. Cada intento restaura los datos del escenario, crea un contexto de navegador nuevo y reproduce su ruta de entrada. Las escrituras sin mock quedan bloqueadas y nunca pasan al servidor de la app.
+La captura automática admite formularios de alta y edición si el inventario identifica sus llamadas y cada escritura tiene un handler CRUD del mismo método y patrón. Solo se aplica con el motor de mocks integrado, sin passthrough configurado y sin una política explícita de mutaciones. Los borrados y otras mutaciones requieren `limits: { destructiveActions: "allowlist", allowlist: [ids] }`. Cada intento restaura los datos del escenario, crea un contexto de navegador nuevo y reproduce su ruta de entrada. Las escrituras sin mock quedan bloqueadas y nunca pasan al servidor de la app. Con `limits: { destructiveActions: "deny" }` no se guarda ningún formulario, y esa captura no se comparte con la automática.
 
 ## Importación sin fixtures
 

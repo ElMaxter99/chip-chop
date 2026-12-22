@@ -413,6 +413,24 @@ test("captureRevision returns the snapshot another run published first", async (
   }
 });
 
+test("captureRevision does not reuse a capture with automatic forms when they are denied, nor the reverse", async () => {
+  const t = setup();
+  try {
+    const p = prepared();
+    const { mocks: _, ...ports } = t.ports;
+    const capture = (limits?: { destructiveActions: "deny" }) => captureRevision({ projectDir: t.projectDir, prepared: p, consent: consentFor(p), ports, ...(limits ? { limits } : {}) });
+    const automatic = await capture();
+    const denied = await capture({ destructiveActions: "deny" });
+    assert.equal(denied.reused, false);
+    assert.notDeepEqual(denied.snapshot.key, automatic.snapshot.key);
+    assert.equal(t.explorer.inputs[1]!.limits.destructiveActions, "deny");
+    assert.deepEqual([(await capture()).snapshot.key, (await capture({ destructiveActions: "deny" })).snapshot.key], [automatic.snapshot.key, denied.snapshot.key]);
+    assert.equal(t.explorer.inputs.length, 2, "each one is still reused for itself");
+  } finally {
+    t.remove();
+  }
+});
+
 test("captureRevision passes an explicit destructive allowlist and nothing else", async () => {
   const t = setup();
   try {

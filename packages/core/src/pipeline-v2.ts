@@ -436,8 +436,9 @@ export async function captureRevision(options: CaptureOptions): Promise<CaptureR
   const viewports = options.viewports ?? prepared.viewports;
   const requestedLimits = captureLimits(options.limits);
   const limits = { ...requestedLimits };
-  if (options.limits?.destructiveActions === undefined && options.limits?.allowlist === undefined
-    && !ports.mocks && !prepared.passthrough.length) {
+  const mockedForms = options.limits?.destructiveActions === undefined && options.limits?.allowlist === undefined
+    && !ports.mocks && !prepared.passthrough.length;
+  if (mockedForms) {
     const allowlist = mockedFormActions(prepared.inventory, fixtures);
     if (allowlist.length) {
       limits.destructiveActions = "allowlist";
@@ -447,12 +448,13 @@ export async function captureRevision(options: CaptureOptions): Promise<CaptureR
   const { revision } = prepared;
   const chipchop = ports.chipchop ?? currentVersion();
   // Everything that changes what a capture means is in the key: a new explorer, engine or adapter captures again.
+  // Of the automatic forms only the policy goes in, not their ids: those belong to each commit and would make two refs non-comparable.
   const engines = { contracts: CONTRACTS_VERSION, adapter: prepared.inventory.adapter, mocks: { id: mockEngine.id, version: mockEngine.version }, explorer: { id: explorer.id, version: explorer.version } };
   const environment: CaptureEnvironment = {
     browser: { name: "chromium", version: await (ports.browserVersion ?? chromiumVersion)() },
     os: { platform: platform(), release: `${release()} ${arch()}` }, viewports,
     locale: fixtures.locale, timezone: fixtures.clock.timezone, fixedTime: fixtures.clock.fixedTime, seed: fixtures.seed,
-    configHash: contentHash({ limits: requestedLimits, mockedForms: 1, seedFlows: options.seedFlows ?? [], passthrough: prepared.passthrough, engines }), buildRecipeHash: revision.buildRecipeHash,
+    configHash: contentHash({ limits: requestedLimits, mockedForms, seedFlows: options.seedFlows ?? [], passthrough: prepared.passthrough, engines }), buildRecipeHash: revision.buildRecipeHash,
   };
   const key = snapshotKey(revision.commit, fixtures, environment);
   const store = (ports.store ?? ((dir: string) => new DiskSnapshotStore(dir)))(options.projectDir);
