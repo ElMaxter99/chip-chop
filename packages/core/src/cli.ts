@@ -17,6 +17,9 @@ import type { StageName } from "./types.js";
 import { formatIssues, validateCatalogDir } from "./validate.js";
 import { readStructured } from "./fsutil.js";
 import type { Report } from "./types.js";
+import { resolveEngineMode } from "./contracts/index.js";
+import { readConfigOnly } from "./runner.js";
+import { UsageError, V2Error, V2_COMMANDS, createV2Service, isV2Command, parseV2Command, printFailure, resolveUnknown, runV2Command, terminal } from "./v2/index.js";
 
 const COMMANDS: Record<string, string> = {
   init: "Create .chipchop/ (config, states, flows, AI settings, AI guides) in the current app",
@@ -44,6 +47,13 @@ function help(): string {
     "Commands:",
     ...Object.entries(COMMANDS).map(([n, t]) => `  ${n.padEnd(9)} ${t}`),
     "",
+    "With `engine: v2` in .chipchop/config.yaml or CHIPCHOP_ENGINE=v2 (in progress, off by default):",
+    ...Object.entries(V2_COMMANDS).map(([n, t]) => `  ${n.padEnd(9)} ${t}`),
+    "  ai resolve <unknown-id> --ref <ref>   answer one open question with your AI CLI, or by hand with --answer <file.json>",
+    "  --scenario <id>  --json  --no-reuse   discover: --max-duration-ms <n> --max-states <n>   compare: --format json,html,markdown",
+    "  --authorize / --authorize-unisolated / --authorize-ai   three separate permissions; none implies another",
+    "  ai resolve: --provider <name> [--model m] [--max-calls n] [--max-cost-usd n] [--accept-soft-limits] [--retry] [--save]",
+    "",
     "Common options:",
     "  --dir <path>          app folder (default: current directory)",
     "  --ref <git-ref>       capture: ref to build   --label <name>  run name (default: the ref)",
@@ -70,7 +80,8 @@ interface Parsed {
 function parse(argv: string[]): Parsed {
   const pos: string[] = [];
   const o: Record<string, string | boolean> = {};
-  const flags = new Set(["force", "reuse", "no-install", "keep-worktree", "headed", "dry-run", "no-open", "check", "help", "authorize", "allow-incompatible", "ai-runtime"]);
+  const flags = new Set(["force", "reuse", "no-install", "keep-worktree", "headed", "dry-run", "no-open", "check", "help", "authorize", "allow-incompatible", "ai-runtime",
+    "json", "no-reuse", "authorize-unisolated", "authorize-ai", "accept-soft-limits", "retry", "save"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a.startsWith("--")) {
@@ -115,6 +126,30 @@ async function interruptible<T>(action: (signal: AbortSignal) => Promise<T>): Pr
   }
 }
 
+/** Commands of the new flow. The legacy ones never get here. */
+async function mainV2(appDir: string, command: string, pos: string[], o: Record<string, string | boolean>): Promise<number> {
+  return interruptible(async (signal) => {
+    const { io, close } = terminal(signal);
+    const service = createV2Service(appDir);
+    try {
+      if (isV2Command(command)) return await runV2Command(parseV2Command(command, appDir, o), service, o, io);
+      if (!pos[2]) throw new UsageError("ai resolve necesita el id de la incógnita (uk_…)");
+      return await resolveUnknown(pos[2], service, o, io);
+    } catch (error) {
+      if (error instanceof UsageError) {
+        io.err(`chip-chop: ${error.message}`);
+        return 2;
+      }
+      if (!(error instanceof V2Error)) throw error;
+      printFailure(error.failure, io);
+      return 1;
+    } finally {
+      close();
+      await service.close();
+    }
+  });
+}
+
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   if (argv[0] === "--version" || argv[0] === "-v") {
@@ -134,6 +169,13 @@ async function main(): Promise<number> {
   const appDir = resolve(String(o.dir ?? process.cwd()));
   const log = (l: string): void => console.log(l);
   const str = (k: string): string | undefined => (typeof o[k] === "string" && o[k] !== "" ? (o[k] as string) : undefined);
+
+  const forV2 = isV2Command(command) || (command === "ai" && sub === "resolve");
+  if (forV2 && resolveEngineMode(readConfigOnly(appDir)) === "v2") return mainV2(appDir, command, pos, o);
+  if (forV2 && command !== "compare") {
+    console.error(`"${command === "ai" ? "ai resolve" : command}" needs the new engine: set \`engine: v2\` in .chipchop/config.yaml or CHIPCHOP_ENGINE=v2.`);
+    return 2;
+  }
 
   switch (command) {
     case "init": {

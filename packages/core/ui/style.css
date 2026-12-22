@@ -240,3 +240,25 @@ main:has(#espacios:not([hidden])){max-width:1360px}
 @media (max-width:960px){.ws-shell{grid-template-columns:180px minmax(0,1fr)}.ws-content{padding:17px}.ws-guide{grid-template-columns:1fr}}
 @media (max-width:650px){.ws-shell{display:block}.ws-sidebar{border-right:0;border-bottom:1px solid #ddc9aa}.ws-branches{grid-template-columns:1fr}.ws-arrow{display:none}.ws-content{padding:13px}.ws-heading .btn{max-width:100%;height:auto;min-height:42px;padding:6px 9px}}
 .ws-settings-row{align-items:flex-end;margin-top:12px}
+
+/* ---- Explorar (engine: v2) ---- */
+.v2-work{display:flex;flex-direction:column;gap:20px}.v2-work[hidden]{display:none}
+.v2-tabs{display:flex;flex-wrap:wrap;gap:8px;border-bottom:2px solid var(--ink);padding-bottom:10px}
+.v2-tabs button{height:40px;padding:0 16px;border:2px solid var(--ink);border-radius:6px;background:var(--sf);color:var(--ink);font:800 14px "Bricolage Grotesque",sans-serif;cursor:pointer}
+.v2-tabs button[aria-current]{background:var(--ac);color:#fff}
+.v2-end{align-items:flex-end}.v2-ref{flex:1 1 260px}.v2-ref input{width:100%}
+.v2-gap{margin-top:14px}.v2-notes{margin-top:12px}.v2-notes summary{cursor:pointer;font-weight:800}
+.v2-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:16px}
+.v2-view{display:flex;flex-direction:column;gap:6px;padding:14px;overflow-wrap:anywhere}
+.v2-view img,.v2-empty{display:block;width:100%;height:150px;object-fit:cover;object-position:top;border:1px solid var(--line);border-radius:6px;background:#fff}
+.v2-empty{display:grid;place-items:center;background:var(--bg)}
+.v2-scroll{overflow-x:auto}
+.v2-link{display:inline-flex;align-items:center;text-decoration:none}
+.v2-past{flex-wrap:wrap}
+.v2-unknown{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.v2-pre{white-space:pre-wrap;overflow-wrap:anywhere}.v2-error{color:var(--er);font-weight:700}
+.v2-dialog{width:min(760px,calc(100% - 24px))}
+.v2-dialog textarea{width:100%;padding:10px;border:2px solid var(--ink);border-radius:6px;background:var(--bg);color:var(--ink);font:12px/1.5 "JetBrains Mono",ui-monospace,Consolas,monospace;resize:vertical}
+.v2-dialog .row{margin-top:12px}
+.v2-check{display:block;margin-top:10px}
+.ws-dialog.v2-dialog .v2-end,.ws-dialog.v2-dialog [data-m=question] .row{justify-content:flex-start}

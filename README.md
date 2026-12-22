@@ -16,6 +16,7 @@ Funciona con **cualquier app web** (AngularJS, Angular, React…): el framework 
 - [Guía paso a paso](#guía-paso-a-paso)
 - [La carpeta `.chipchop/`](#la-carpeta-chipchop)
 - [Línea de comandos](#línea-de-comandos)
+- [Motor nuevo (en pruebas)](#motor-nuevo-en-pruebas)
 - [La app de escritorio](#la-app-de-escritorio)
 - [Actualizaciones y canales](#actualizaciones-y-canales)
 - [Preguntas frecuentes](#preguntas-frecuentes)
@@ -206,6 +207,33 @@ chip-chop update      update [--check] | update channel [stable|latest]
 ```
 
 Opciones comunes: `--dir <carpeta>`, `--base/--head <ref>`, `--mode restyle|flow-audit`, `--reuse`, `--only a,b`, `--viewport <nombre>`, `--no-install`, `--keep-worktree`. Guía completa: [docs/USAGE.md](docs/USAGE.md).
+
+## Motor nuevo (en pruebas)
+
+Con `engine: v2` en `.chipchop/config.yaml` (o `CHIPCHOP_ENGINE=v2`) se activa un flujo distinto, todavía en desarrollo. **Está desactivado por defecto** y no cambia nada de lo anterior. Solo entiende AngularJS.
+
+Lee el código de una rama sin IA y sin ejecutar nada, abre la aplicación real con un backend simulado y compara dos ramas a partir de lo que ha visto. En la app aparece la pestaña **Explorar**, con cuatro apartados:
+
+- **Demo**: la aplicación en una ventana aparte. Las peticiones que no tienen respuesta simulada se bloquean y aparecen en «Falta por resolver».
+- **Vistas** y **Flujos**: lo que dice el código y, tras explorar, lo que se ha comprobado de verdad, con sus capturas.
+- **Comparación**: dos ramas y su informe.
+
+Hay tres permisos distintos, y dar uno no da los otros:
+
+| Permiso | Cuándo se pide | En la terminal |
+|---|---|---|
+| Ejecutar los comandos del proyecto | Antes de compilar o arrancar. Se enseñan los comandos exactos. | `--authorize` |
+| Ejecutarlos **sin aislar** | Solo si tu sistema no puede aislarlos. Podrían usar la red y escribir en tu carpeta. | `--authorize-unisolated` |
+| Preguntar a la IA | Solo si pulsas «Preguntar a la IA…». Antes ves el texto exacto que se envía. | `--authorize-ai` |
+
+```bash
+chip-chop analyze  --ref develop
+chip-chop demo     --ref develop
+chip-chop snapshot --ref develop
+chip-chop compare  --base develop --head restyle-nuevo
+```
+
+**Limitaciones de hoy:** explorar y capturar (y por tanto comparar) necesitan el explorador automático, que aún no está incluido. Hasta entonces lo indican y terminan sin hacer nada; analizar y abrir la demo no dependen de él. Todas las opciones están en la [guía de uso](docs/USAGE.md#the-v2-engine-in-progress).
 
 ## La app de escritorio
 
