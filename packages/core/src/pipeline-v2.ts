@@ -9,10 +9,19 @@ import { GitRuntimeProvider, gitSourceTree, resolveRevision } from "./runtime/in
 import { DiskSnapshotStore, ensureV2Layout } from "./snapshots/index.js";
 import { compareSnapshots } from "./compare-v2/index.js";
 import { createTask, ResolutionSession, ResolutionStore } from "./resolver/index.js";
+import { addUsage, measured, noCalls } from "./resolver/usage.js";
 
 const VERSION = "0.4.19";
 const now = () => new Date().toISOString();
 const cancelled = (signal?: AbortSignal) => { if (signal?.aborted) throw Object.assign(new Error("Cancelled"), { name: "AbortError" }); };
+
+/** A command server can serve any directory of the revision. W2 confirms each exact URL against
+ * both a revision file and the server response before W3 allows it. */
+function templateCandidates(file: string): string[] {
+  const parts = file.split("/");
+  if (parts.some(part => !part || part === "." || part === "..")) return [];
+  return parts.map((_, i) => `/${parts.slice(i).map(encodeURIComponent).join("/")}`);
+}
 
 /** Resolve and detect without running the application or invoking AI. An explicit recipe overrides detection. */
 async function prepare(projectDir: string, ref: string, recipe?: BuildRecipe, signal?: AbortSignal) {
@@ -93,7 +102,7 @@ export async function snapshotV2(input: SnapshotV2Input) {
     const info = session.info();
     if (!info.baseUrl) throw new Error("Ready runtime has no base URL");
     const sites = await callSites(analysis.inventory, tree);
-    const candidates = [...analysis.inventory.components.flatMap(c => c.templateFile ? [new URL('/' + c.templateFile, 'http://localhost').pathname] : []), ...(input.staticCandidates ?? [])];
+    const candidates = [...analysis.inventory.components.flatMap(c => c.templateFile ? templateCandidates(c.templateFile) : []), ...(input.staticCandidates ?? [])];
     const staticFiles = await session.staticFiles?.(candidates);
     const engine = new StatefulMockEngine({ callSites: sites });
     mocks = await phase("mocks", () => engine.openSession({ fixtures, sessionId: info.id, policy: demoNetworkPolicy({ staticFiles }), appOrigin: new URL(info.baseUrl!).origin }));
@@ -114,8 +123,9 @@ export async function snapshotV2(input: SnapshotV2Input) {
     assertContract("snapshot", snapshot);
     const published = await phase("snapshot", () => writer!.publish(snapshot));
     writer = undefined;
-    const actual = published.published ? snapshot : await store.read(key);
+    const actual = await store.read(key);
     if (!actual) throw new Error("Published snapshot missing");
+    assertContract("snapshot", actual);
     outcome = actual.status === "complete" ? "ok" : actual.status === "cancelled" ? "cancelled" : "partial";
     onEvent?.({ type: "snapshot", at: now(), key, status: actual.status });
     return { snapshot: actual, reused: !published.published, unknowns };
@@ -142,13 +152,19 @@ export async function snapshotV2(input: SnapshotV2Input) {
 export async function resolveUnknownsV2(projectDir: string, revision: ProjectRevision, unknowns: readonly Unknown[], session: ResolutionSession, signal?: AbortSignal) {
   const recorder = createMetricsRecorder({ runId: randomUUID(), engine: "v2", command: "ai-resolve", repoId: revision.repoId, commits: [revision.commit], chipchop: VERSION });
   let outcome: "ok" | "failed" | "cancelled" = "failed";
+  let usage = noCalls();
+  let dispatched = false;
+  let received = false;
   try {
     const result = await recorder.phase("ai-resolve", async () => {
       cancelled(signal);
       const tree = await gitSourceTree(projectDir, revision.commit, signal);
       const tasks = (await Promise.all(unknowns.map(u => createTask(u, tree)))).filter((t): t is NonNullable<typeof t> => t !== null);
+      dispatched = true;
       return session.run(tasks, { signal });
     });
+    received = true;
+    for (const item of result) if ("outcome" in item) usage = addUsage(usage, item.outcome.usage);
     outcome = signal?.aborted || result.some(r => "outcome" in r && r.outcome.kind === "cancelled") ? "cancelled" : "ok";
     recorder.note(`resolution cache hits: ${result.filter(r => "outcome" in r && r.outcome.kind === "resolved" && r.outcome.cached).length}`);
     return result;
@@ -157,9 +173,13 @@ export async function resolveUnknownsV2(projectDir: string, revision: ProjectRev
     recorder.note(`error: ${error instanceof Error ? error.message : String(error)}`);
     throw error;
   } finally {
-    const totals = session.totals(); recorder.setAi(totals.invocations, totals.usage);
+    // If a session aborts unexpectedly after dispatch, its partial usage is unknown.
+    if (dispatched && !received) usage = unmeasuredUsage();
+    recorder.setAi(measured(usage.calls) ?? 0, usage);
     await ensureV2Layout(projectDir);
-    appendRunMetrics(storageLayout(projectDir).metrics.runs, recorder.finish(outcome));
+    const metrics = recorder.finish(outcome);
+    if (usage.calls.status !== "measured") metrics.ai.invocations = usage.calls;
+    appendRunMetrics(storageLayout(projectDir).metrics.runs, metrics);
   }
 }
 
