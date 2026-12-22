@@ -3,7 +3,7 @@
 // double, whose states are known in advance.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, copyFileSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, copyFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -123,8 +123,18 @@ t("an imported AngularJS app without fixtures uses documented shapes and leaves 
     git("init");
     git("config", "user.email", "test@example.invalid");
     git("config", "user.name", "Test");
-    writeFileSync(join(dir, "index.html"), '<html ng-app="app"><body ng-controller="App"><p id="entry">{{entry.title}}</p><script src="angular.js"></script><script src="app.js"></script></body></html>');
-    writeFileSync(join(dir, "app.js"), 'angular.module("app", []).controller("App", function ($scope, $http) { function load(id) { return $http.get("/api/items/" + id); } load("123").then(function(r) { $scope.entry = r.data; }); $http.get("/api/unknown"); });');
+    writeFileSync(join(dir, "index.html"), '<html ng-app="app"><body ng-controller="App"><p id="entry">{{entry.title}}</p><p id="local">{{local.title}}</p><script src="angular.js"></script><script src="app.js"></script></body></html>');
+    writeFileSync(join(dir, "app.js"), `
+      angular.module("app", []).controller("App", function ($scope, $http) {
+        function load(id) { return $http.get("/api/items/" + id); }
+        load("123").then(function(r) { $scope.entry = r.data; });
+        $http.get("/assets/sample.json").then(function(r) { $scope.local = r.data; });
+        $http.get("/assets/absent.json").catch(angular.noop);
+        $http.get("/api/unknown");
+      });
+    `);
+    mkdirSync(join(dir, "assets"));
+    writeFileSync(join(dir, "assets/sample.json"), JSON.stringify({ title: "Recurso local" }));
     copyFileSync(new URL("../../../examples/angularjs-demo/node_modules/angular/angular.min.js", import.meta.url), join(dir, "angular.js"));
     writeFileSync(join(dir, "openapi.json"), JSON.stringify({
       openapi: "3.0.3", paths: { "/api/items/{itemId}": { get: { responses: { "200": {
@@ -136,9 +146,16 @@ t("an imported AngularJS app without fixtures uses documented shapes and leaves 
     const prepared = await prepareRevision({ projectDir: dir, ref: "HEAD", recipe: { packageManager: "none", serve: { kind: "static", dir: "." }, origin: "manual", evidence: [] } });
     assert.deepEqual(prepared.fixtures.handlers.map(h => [h.match.method, h.match.urlPattern, h.origin]), [["GET", "/api/items/:id", "static"]]);
     assert.ok(prepared.missingFixtures.some(u => u.summary.includes("/api/unknown")));
+    assert.ok(prepared.staticAssetRequests?.some(request => request.startsWith("GET /assets/")));
+    assert.ok(prepared.missingFixtures.some(u => u.summary.includes("/assets/absent.json")));
+    assert.ok(prepared.missingFixtures.every(u => !u.summary.includes("/assets/sample.json")));
     const demo = await openRevisionDemo({ projectDir: dir, prepared, consent: executionConsentFor(prepared, "user") });
     try {
       await demo.demo.page.locator("#entry").filter({ hasText: "Producto de prueba" }).waitFor();
+      await demo.demo.page.locator("#local").filter({ hasText: "Recurso local" }).waitFor();
+      const requests = demo.demo.mocks.events();
+      assert.ok(requests.some(r => r.url.endsWith("/assets/sample.json") && r.decision === "passthrough"));
+      assert.ok(requests.some(r => r.url.endsWith("/assets/absent.json") && r.decision === "blocked"));
     } finally { await demo.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

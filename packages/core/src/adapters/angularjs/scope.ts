@@ -13,6 +13,8 @@ export interface Binding {
   param?: { fn: string; index: number };
   /** Injected dependency. */
   token?: string;
+  /** Properties written separately from the value itself. Undefined key means a computed write. */
+  memberWrites?: Set<string | undefined>;
   imported?: { from: string; name: string };
   /** Value while a `forEach` over a literal list is being unrolled. */
   element?: ScopedNode;
@@ -48,6 +50,7 @@ export interface ScopeTree {
 
 export function buildScopes(program: Node): ScopeTree {
   const tree: ScopeTree = { root: new Scope(undefined, undefined), of: new Map(), injections: new Map(), prototypes: new Map() };
+  const memberWrites: { owner: string; key?: string; scope: Scope }[] = [];
   const assignments: { name: string; node: Node | undefined; scope: Scope }[] = [];
 
   const visit = (node: Node, scope: Scope): void => {
@@ -73,7 +76,14 @@ export function buildScopes(program: Node): ScopeTree {
       case "AssignmentExpression": {
         const left = unwrap(node.left as Node)!;
         if (left.type === "Identifier") assignments.push({ name: left.name as string, node: node.operator === "=" ? (node.right as Node) : undefined, scope });
-        else if (left.type === "MemberExpression") recordMember(tree, left, node.right as Node);
+        else if (left.type === "MemberExpression") {
+          recordMember(tree, left, node.right as Node);
+          const owner = unwrap(left.object as Node);
+          if (owner?.type === "Identifier") {
+            const key = keyName(left);
+            memberWrites.push({ owner: owner.name as string, scope, ...(key === undefined ? {} : { key }) });
+          }
+        }
         break;
       }
       case "UpdateExpression":
@@ -105,6 +115,10 @@ export function buildScopes(program: Node): ScopeTree {
     if (!binding) continue;
     if (a.node) binding.values.push({ node: a.node, scope: a.scope });
     else binding.opaque = true;
+  }
+  for (const { owner, scope, key } of memberWrites) {
+    const binding = scope.lookup(owner);
+    if (binding) (binding.memberWrites ??= new Set()).add(key);
   }
   return tree;
 }
