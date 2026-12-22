@@ -1,10 +1,11 @@
-// The QA app served by the project's own command (W1 + W2 + W3). That server cannot be listed, so its templates only load if W1
+// The QA app served by the project's own command (W1 + W2 + W3 + W4). That server cannot be listed, so its templates only load if W1
 // finds them in the source and W2 confirms them: with an exact path, never by extension.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { createAdapters } from "../adapters/registry.js";
 import { routeId } from "../contracts/index.js";
 import type { AnalyzeOutput, RuntimeProvider } from "../contracts/index.js";
+import { PlaywrightExplorer } from "../explorer/index.js";
 import { StatefulMockEngine, demoNetworkPolicy } from "../mocks/index.js";
 import { GitRuntimeProvider, gitSourceTree, recipeCommands } from "../runtime/index.js";
 import { DiskSnapshotStore } from "../snapshots/index.js";
@@ -70,7 +71,7 @@ test("command server: the whole app works with the templates of the real invento
     },
   };
   const run = (staticFiles: string[]): Promise<RevisionResult> => runRevision(
-    { ...qaDoubles(), runtime, mocks: new StatefulMockEngine(), policy: (files) => demoNetworkPolicy({ staticFiles: files }), store: new DiskSnapshotStore(repo.dir) },
+    { ...qaDoubles(), runtime, mocks: new StatefulMockEngine(), policy: (files) => demoNetworkPolicy({ staticFiles: files }), explorer: new PlaywrightExplorer(), store: new DiskSnapshotStore(repo.dir) },
     { projectDir: repo.dir, revision, recipe, inventory: output.inventory, fixtures: qaFixtureSet("default"), flows: qaFlows(), staticFiles, chipchop: "qa" },
   );
   const status = (result: RevisionResult, path: string) => result.snapshot!.states.find((s) => s.kind === "page" && s.routeId === routeId(path))?.status;

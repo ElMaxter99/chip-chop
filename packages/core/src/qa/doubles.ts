@@ -1,5 +1,8 @@
 // Test doubles of the v2 ports that drive a real browser and a real build, for the W8 suite.
 // They are NOT the product: W2, W3 and W4 own the implementations and replace them in `QaPorts`.
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { angularJsStableInPage } from "../angularjs.js";
 import { isUniformPng } from "../imagediff.js";
@@ -16,6 +19,27 @@ import type {
   RuntimeProvider, RuntimeRequest, RuntimeSession, RuntimeSessionInfo, TransitionOutcome, Unknown,
 } from "../contracts/index.js";
 import { trackPreparation } from "./measure.js";
+
+// ---------- Witness: nobody starts an AI CLI ----------
+
+/** Puts fake AI CLIs first in PATH: any code that tries to start one leaves a trace. `remove` restores PATH. */
+export function aiWitness(): { called(): boolean; remove(): void } {
+  const dir = mkdtempSync(join(tmpdir(), "chipchop-qa-ai-"));
+  const path = process.env.PATH;
+  for (const cli of ["claude", "copilot", "codex"]) {
+    writeFileSync(join(dir, cli), `#!/bin/sh\necho ${cli} >> "${join(dir, "called")}"\nexit 1\n`);
+    chmodSync(join(dir, cli), 0o755);
+    writeFileSync(join(dir, `${cli}.cmd`), `@echo ${cli}>> "${join(dir, "called")}"\r\n@exit /b 1\r\n`);
+  }
+  process.env.PATH = [dir, path].join(delimiter);
+  return {
+    called: () => existsSync(join(dir, "called")),
+    remove() {
+      process.env.PATH = path;
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
 
 // ---------- RuntimeProvider over the legacy preparation (worktree + build + static server) ----------
 

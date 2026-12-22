@@ -52,12 +52,27 @@ La captura ocupa alrededor del 95 % del tiempo sin IA. En `feature` la mediana p
 
 **No es la velocidad del producto.** El runtime, los mocks, el explorador y el almacén son los dobles de W8 (`packages/core/src/qa`), que reproducen flujos ya grabados, y el almacén está en memoria. Tampoco se puede comparar con 2.1: es otra app, con otro número de capturas. Sirve para comprobar que la medición funciona de extremo a extremo y para repetirla, sin cambios, con los módulos reales. El arranque del navegador que averigua su versión queda fuera de las fases.
 
-### 2.3 Cómo repetirlo
+### 2.3 Motor v2 completo, con los módulos reales
+
+La misma app, revisión, escenario y tamaño de pantalla, a través de `pipeline-v2.ts`: analizador W1, runtime W2, mocks W3, explorador W4 y almacén y comparador W5. Sin dobles y **sin flujos grabados**: el explorador encuentra las vistas solo. Misma máquina que 2.1, 5 repeticiones, 22 de diciembre de 2026; cada una usa un repositorio nuevo. Datos: [baseline/v2-pipeline-qa-agenda.json](baseline/v2-pipeline-qa-agenda.json).
+
+| Paso | Total | De ello, exploración |
+|---|---|---|
+| Preparar y analizar el commit | 239 (218–401) | — |
+| Primera captura, con checkout y build | 12 577 (12 382–13 068) | 12 347 (12 168–12 807) |
+| Otra captura, con el build reutilizado | 12 486 (12 265–12 650) | 12 352 (12 133–12 498) |
+| Repetir un commit ya capturado | 0 (0–0) | no se ejecuta |
+| Comparar `main` con `css`, ya capturados | 609 (489–714) | — |
+
+En las diez capturas: 7 de 7 rutas y 9 de 9 estados verificados, y 0 llamadas a IA. Explorar ocupa casi todo el tiempo; el build de esta app es mínimo (54 ms), así que aquí reutilizarlo apenas se nota. **No se puede restar de 2.1 ni de 2.2:** 2.1 es otra app y 2.2 reproduce flujos grabados. Tampoco predice el tiempo de una app real.
+
+### 2.4 Cómo repetirlo
 
 ```bash
 npm install && npm install --prefix examples/angularjs-demo && npx playwright install chromium
 npm run build
 npm run benchmark -- fixture --repeat 5 --out salida.json          # unos 45 s
+npm run benchmark -- pipeline --repeat 5 --out salida.json         # unos 4 min
 npm run benchmark -- legacy-demo --repeat 5 --out salida.json      # unos 8 min
 npm run benchmark -- summary salida.json
 npm run benchmark -- diff antes.json despues.json
@@ -65,7 +80,7 @@ npm run benchmark -- diff antes.json despues.json
 
 `diff` se niega a comparar si cambian el proyecto, el sistema o la versión mayor de Node, o si hay menos de 3 ejecuciones correctas en algún lado. Empareja por proyecto y comando.
 
-### 2.4 Con la app real, en local
+### 2.5 Con la app real, en local
 
 ```bash
 npm run benchmark -- project --app /ruta/a/la/app --base main --head mi-rama --install --out privado.json
@@ -78,39 +93,40 @@ El primero mide checkout, instalación, build, arranque, captura y comparación 
 
 | Métrica | Estado | Quién y cómo |
 |---|---|---|
-| Tiempo, llamadas, tokens y coste de las etapas de IA legacy (discover, flows, mocks, repair) | `not-measured` | W8, en local con la app real del propietario: `npm run benchmark -- ai-usage` (§2.4). Aquí no hay CLI de IA autenticado. |
+| Tiempo, llamadas, tokens y coste de las etapas de IA legacy (discover, flows, mocks, repair) | `not-measured` | W8, en local con la app real del propietario: `npm run benchmark -- ai-usage` (§2.5). Aquí no hay CLI de IA autenticado. |
 | Instalación de dependencias | `not-measured` | W8, con `project --install`: depende de la red y del proyecto. |
-| Build, arranque, exploración y captura v2 con los módulos reales | `not-measured` | W8, con el mismo benchmark `fixture`, cuando W2–W5 estén integrados. |
-| Cobertura de vistas en la app AngularJS real | `not-measured` | W8, tras W4. No se sube el código ni capturas sin anonimizar. |
+| Cobertura de vistas en la app AngularJS real | `not-measured` | W8, en local. No se sube el código ni capturas sin anonimizar. |
 | Coste en dólares de Codex | `not-reported` | El CLI no lo informa; se queda así. |
 
 ## 4. Matriz de pruebas (W8)
 
-La suite `v2Acceptance` (`packages/core/src/qa/acceptance.ts`) recibe los puertos v1 y se ejecuta en el CI con los dobles (`v2-acceptance.e2e.ts`) y con los módulos reales ya integrados: runtime de W2, mocks de W3 y almacén y comparador de W5 (`integrated-acceptance.e2e.ts`). El explorador (W4) sigue siendo un doble ahí hasta que se integre. El adaptador de W1 se comprueba contra la verdad del fixture en `w1-conformance.test.ts`.
+Todas estas pruebas son e2e del CI:
 
-`w3-w6.e2e.ts` prueba W3 y W6 juntos con un proveedor de IA simulado (`FakeResolver`): cuenta llamadas, pero **no mide calidad, tokens ni ahorro**. También comprueba que `createTask` (W6) acepta las incógnitas de W1 y las de W3 con el código que localiza el `AngularJsAdapter` real (`callSites`), y que una API externa bloqueada no gasta IA.
+- `v2Acceptance` (`packages/core/src/qa/acceptance.ts`) recibe los puertos v1. Se ejecuta con los dobles (`v2-acceptance.e2e.ts`) y con los módulos reales: runtime W2, mocks W3, explorador W4 y almacén y comparador W5 (`integrated-acceptance.e2e.ts`). Usa el inventario escrito a mano y los flujos grabados.
+- `pipeline.e2e.ts` ejecuta la composición del producto (`pipeline-v2.ts`) con todo real, incluido el analizador de W1, sin dobles ni flujos.
+- `command-serve.e2e.ts` sirve la app con el comando del proyecto. `w1-conformance.test.ts` compara el adaptador de W1 con la verdad del fixture.
+- `w3-w6.e2e.ts` prueba W3 y W6 juntos con un proveedor de IA simulado (`FakeResolver`): cuenta llamadas, pero **no mide calidad, tokens ni ahorro**. También comprueba que `createTask` (W6) acepta las incógnitas de W1 y las de W3 con el código que localiza el `AngularJsAdapter` real (`callSites`), y que una API externa bloqueada no gasta IA.
 
-La tercera columna es una **prueba local, sin fusionar nada**, del 21 de diciembre de 2026: esta rama más W1 `3a52510`, W2 `27388bd`, W3 `a54028c`, W5 `f3d8109` y W6 `4a6536d` en un árbol de trabajo desechable. El runtime, los mocks, el almacén y el comparador eran los reales, a la vez (19 de 19); el explorador seguía siendo el doble, porque W4 no existe todavía. El adaptador de W1 se probó aparte (7 de 7 revisiones). Desde el 22 de diciembre de 2026, con W1, W2, W3, W5 y W6 fusionados, esas pruebas forman parte de las e2e del CI.
-
-| Caso del plan | Con los dobles | Prueba local con los módulos reales |
+| Caso del plan | Con los dobles | Con los módulos reales |
 |---|---|---|
-| Rutas anidadas, parámetros y carga diferida | Sí | Sí con W2 y W3; pendiente de W4 |
+| Rutas anidadas, parámetros y carga diferida | Sí | Sí, también sin flujos (`pipeline.e2e.ts`) |
 | Análisis estático de las 7 revisiones | Casos listos (`qaAdapterCases`) | Sí con W1 |
-| Login correcto, rechazado y sin sesión | Sí | Sí con W3; pendiente de W4 |
-| CRUD, reset y sesiones aisladas | Sí | CRUD, sí con W3; reset y aislamiento, solo en sus pruebas |
-| Modal y pestaña | Sí | Pendiente de W4 |
-| Respuesta vacía y error 500 | Sí | Sí con W3; pendiente de W4 |
-| Mock que falta: bloqueado, nunca retirado | Sí | Sí con W3 y W5; pendiente de W4 |
-| Cambio de CSS: mismos estados, solo cambian píxeles | Sí, comparando los PNG | Sí con W5 (`visual-only`) |
-| Ruta añadida y ruta retirada | Sí | Sí con W5; pendiente de W4 |
-| Cambio de navegación | Sí, comparando transiciones | Sí con W5 (`transitions.changed`) |
-| Build fallido | Sí | Sí con W2 |
-| Cancelar durante el build y durante la exploración | Sí | Build, sí con W2; exploración, pendiente de W4 |
+| Login correcto, rechazado y sin sesión | Sí | Sí |
+| CRUD, reset y sesiones aisladas | Sí | CRUD, sí; reset y aislamiento, solo en sus pruebas |
+| Modal y pestaña | Sí | Sí, también sin flujos |
+| Respuesta vacía y error 500 | Sí | Sí |
+| Mock que falta: bloqueado, nunca retirado | Sí | Sí |
+| Cambio de CSS: mismos estados, solo cambian píxeles | Sí, comparando los PNG | Sí (`visual-only`), también con el pipeline |
+| Ruta añadida y ruta retirada | Sí | Sí, también con el pipeline |
+| Cambio de navegación | Sí, comparando transiciones | Sí (`transitions.changed`) |
+| Build fallido | Sí | Sí, también con el pipeline |
+| Cancelar durante el build y durante la exploración | Sí | Sí |
+| Acciones que guardan o borran sin permiso: no se ejecutan y se avisa | — | Sí (`pipeline.e2e.ts`) |
 | Sin tráfico fuera del navegador (servidor testigo) | Sí | Sí con W3 |
 | Archivos de la app sin mock; una ruta del backend que lo parece, bloqueada | Sí | Sí con W3 |
-| App servida por su propio comando: solo pasan las plantillas que W1 encuentra y W2 confirma; nada llega a su backend | — | Sí con W1, W2, W3 y W5 (`command-serve.e2e.ts`); explorador, doble hasta W4 |
+| App servida por su propio comando: solo pasan las plantillas que W1 encuentra y W2 confirma; nada llega a su backend | — | Sí con W1, W2, W3, W4 y W5 (`command-serve.e2e.ts`) |
 | Endpoint sin fixture: bloqueado, 0 IA; resolución pedida, validada, revisada y aplicada; reset, repetición y caché | — | Sí con W3 y W6 en el CI (IA simulada), con el código localizado por W1 |
-| Cero IA (CLI de IA sustituidos por testigos) | Sí | Sí con W2, W3 y W5; sin el pipeline |
+| Cero IA (CLI de IA sustituidos por testigos) | Sí | Sí, también con el pipeline |
 | Estado retirado en el motor legacy | — | Sí (`legacy-regression.e2e.ts`) |
 | App AngularJS real del propietario | — | Pendiente: solo en local |
 

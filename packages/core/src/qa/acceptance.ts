@@ -3,11 +3,9 @@
 // It only asserts what the contracts promise: states are looked up by route and kind, not by a private id scheme.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright";
 import { PNG } from "pngjs";
@@ -17,6 +15,7 @@ import { diffPngs } from "../imagediff.js";
 import {
   makeQaRepo, qaFixtureSet, qaFlows, qaInstalled, qaInventory, qaRecipe, qaRevision, qaStaticFiles, type QaRepo, type QaRevision, type QaScenario,
 } from "./fixture.js";
+import { aiWitness } from "./doubles.js";
 import { runRevision, type QaPorts, type RevisionResult } from "./harness.js";
 
 const installed = qaInstalled();
@@ -54,10 +53,9 @@ export function v2Acceptance(name: string, makePorts: (projectDir: string) => Qa
   if (!installed && process.env.CI) throw new Error(`QA fixture dependencies missing: run "npm install --prefix examples/angularjs-demo"`);
   const t = (title: string, fn: () => Promise<void>): void => { test(`v2 acceptance [${name}]: ${title}`, { skip, timeout: 180_000 }, fn); };
   let repo: QaRepo;
-  let shims = "";
+  let witness: ReturnType<typeof aiWitness>;
   let ports: QaPorts;
   let base: RevisionResult;
-  const path = process.env.PATH;
 
   const run = (revision: QaRevision, scenario: QaScenario = "default", options: { ports?: QaPorts; signal?: AbortSignal; reuse?: boolean; flows?: string[]; log?: (line: string) => void } = {}): Promise<RevisionResult> => {
     const rev = qaRevision(repo, revision);
@@ -81,22 +79,14 @@ export function v2Acceptance(name: string, makePorts: (projectDir: string) => Qa
   before(async () => {
     if (skip) return;
     repo = makeQaRepo();
-    // Anything that tries to start an AI CLI leaves a trace here.
-    shims = mkdtempSync(join(tmpdir(), "chipchop-qa-ai-"));
-    for (const cli of ["claude", "copilot", "codex"]) {
-      writeFileSync(join(shims, cli), `#!/bin/sh\necho ${cli} >> "${join(shims, "called")}"\nexit 1\n`);
-      chmodSync(join(shims, cli), 0o755);
-      writeFileSync(join(shims, `${cli}.cmd`), `@echo ${cli}>> "${join(shims, "called")}"\r\n@exit /b 1\r\n`);
-    }
-    process.env.PATH = [shims, path].join(delimiter);
+    witness = aiWitness();
     ports = makePorts(repo.dir);
     base = await run("base");
   });
   after(() => {
     if (skip) return;
-    process.env.PATH = path;
+    witness.remove();
     repo.remove();
-    rmSync(shims, { recursive: true, force: true });
   });
 
   t("base builds from its commit and every route of the ground truth is verified", async () => {
@@ -313,7 +303,7 @@ export function v2Acceptance(name: string, makePorts: (projectDir: string) => Qa
 
   t("zero AI: no resolver call, no AI CLI started, and every run is recorded as valid RunMetrics", async () => {
     assert.equal(ports.aiCalls(), 0);
-    assert.equal(existsSync(join(shims, "called")), false);
+    assert.equal(witness.called(), false);
     const runs = readFileSync(storageLayout(repo.dir).metrics.runs, "utf8").trim().split("\n").map((l) => JSON.parse(l) as RunMetrics);
     assert.ok(runs.length >= 10);
     for (const m of runs) {

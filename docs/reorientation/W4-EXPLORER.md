@@ -77,4 +77,4 @@ Al llegar a un límite o cancelar se conserva lo observado, con `status` y `stop
 ## Integración
 
 - `configHash` del snapshot debe incluir `id` y `version` del explorador, los límites, los viewports y los flujos: cambiarlos cambia lo que se observa.
-- `src/explorer/acceptance.e2e.ts` pasa la suite de aceptación de W8 con W2, W3, W4 y W5 reales.
+- `src/qa/integrated-acceptance.e2e.ts` pasa la suite de aceptación de W8 con W2, W3, W4 y W5 reales.
