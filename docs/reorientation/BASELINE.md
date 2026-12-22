@@ -86,11 +86,11 @@ El primero mide checkout, instalación, build, arranque, captura y comparación 
 
 ## 4. Matriz de pruebas (W8)
 
-La suite `v2Acceptance` (`packages/core/src/qa/acceptance.ts`) recibe los puertos v1 y se ejecuta en el CI con los dobles (`v2-acceptance.e2e.ts`) y con los módulos reales ya integrados: mocks de W3 y almacén y comparador de W5 (`integrated-acceptance.e2e.ts`). El runtime (W2) y el explorador (W4) siguen siendo dobles ahí hasta que se integren. El adaptador de W1 se comprueba contra la verdad del fixture en `w1-conformance.test.ts`.
+La suite `v2Acceptance` (`packages/core/src/qa/acceptance.ts`) recibe los puertos v1 y se ejecuta en el CI con los dobles (`v2-acceptance.e2e.ts`) y con los módulos reales ya integrados: runtime de W2, mocks de W3 y almacén y comparador de W5 (`integrated-acceptance.e2e.ts`). El explorador (W4) sigue siendo un doble ahí hasta que se integre. El adaptador de W1 se comprueba contra la verdad del fixture en `w1-conformance.test.ts`.
 
-`w3-w6.e2e.ts` prueba W3 y W6 juntos con un proveedor de IA simulado (`FakeResolver`): cuenta llamadas, pero **no mide calidad, tokens ni ahorro**. Deja anotado como pendiente un fallo entre los dos módulos: `createTask` (W6) rechaza las incógnitas que emite el motor de mocks (W3), porque W3 guarda en `fragments[].hash` el hash del endpoint y W6 espera el del fragmento.
+`w3-w6.e2e.ts` prueba W3 y W6 juntos con un proveedor de IA simulado (`FakeResolver`): cuenta llamadas, pero **no mide calidad, tokens ni ahorro**. También comprueba que `createTask` (W6) acepta las incógnitas de W1 y las de W3 con el código que localiza el `AngularJsAdapter` real (`callSites`), y que una API externa bloqueada no gasta IA.
 
-La tercera columna es una **prueba local, sin fusionar nada**, del 21 de diciembre de 2026: esta rama más W1 `3a52510`, W2 `27388bd`, W3 `a54028c`, W5 `f3d8109` y W6 `4a6536d` en un árbol de trabajo desechable. El runtime, los mocks, el almacén y el comparador eran los reales, a la vez (19 de 19); el explorador seguía siendo el doble, porque W4 no existe todavía. El adaptador de W1 se probó aparte (7 de 7 revisiones). Lo que depende de W1, W3 y W5 ya se repite en el CI; lo que depende de W2, todavía no.
+La tercera columna es una **prueba local, sin fusionar nada**, del 21 de diciembre de 2026: esta rama más W1 `3a52510`, W2 `27388bd`, W3 `a54028c`, W5 `f3d8109` y W6 `4a6536d` en un árbol de trabajo desechable. El runtime, los mocks, el almacén y el comparador eran los reales, a la vez (19 de 19); el explorador seguía siendo el doble, porque W4 no existe todavía. El adaptador de W1 se probó aparte (7 de 7 revisiones). Desde el 22 de diciembre de 2026, con W1, W2, W3, W5 y W6 fusionados, esas pruebas forman parte de las e2e del CI.
 
 | Caso del plan | Con los dobles | Prueba local con los módulos reales |
 |---|---|---|
@@ -108,7 +108,7 @@ La tercera columna es una **prueba local, sin fusionar nada**, del 21 de diciemb
 | Cancelar durante el build y durante la exploración | Sí | Build, sí con W2; exploración, pendiente de W4 |
 | Sin tráfico fuera del navegador (servidor testigo) | Sí | Sí con W3 |
 | Archivos de la app sin mock; una ruta del backend que lo parece, bloqueada | Sí | Sí con W3 |
-| Endpoint sin fixture: bloqueado, 0 IA; resolución pedida, validada, revisada y aplicada; reset, repetición y caché | — | Sí con W3 y W6 en el CI (IA simulada); falta `createTask` |
+| Endpoint sin fixture: bloqueado, 0 IA; resolución pedida, validada, revisada y aplicada; reset, repetición y caché | — | Sí con W3 y W6 en el CI (IA simulada), con el código localizado por W1 |
 | Cero IA (CLI de IA sustituidos por testigos) | Sí | Sí con W2, W3 y W5; sin el pipeline |
 | Estado retirado en el motor legacy | — | Sí (`legacy-regression.e2e.ts`) |
 | App AngularJS real del propietario | — | Pendiente: solo en local |

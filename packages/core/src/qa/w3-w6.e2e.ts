@@ -2,12 +2,12 @@
 // applies it. The provider is `FakeResolver`: this counts calls, it says nothing about the quality or the cost of a real AI.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createAdapters } from "../adapters/registry.js";
 import { routeId } from "../contracts/index.js";
 import type { AiConsent, FixtureSet, MockEngine, MockHandler, ResolutionTask, Unknown } from "../contracts/index.js";
+import { createAdapters } from "../adapters/registry.js";
 import { FakeResolver, memoryTree } from "../contracts/testing/fakes.js";
 import { sampleRevision } from "../contracts/testing/fixtures.js";
-import { StatefulMockEngine, demoNetworkPolicy, withHandler, type StatefulMockSession } from "../mocks/index.js";
+import { StatefulMockEngine, callSites, demoNetworkPolicy, sealFixtureSet, withHandler, type StatefulMockSession } from "../mocks/index.js";
 import { ResolutionSession, ResolutionStore, createTask } from "../resolver/index.js";
 import { artifactDifferences, readArtifacts } from "./acceptance.js";
 import { makeQaRepo, qaFiles, qaFixtureSet, qaFlows, qaInstalled, qaInventory, qaRecipe, qaRevision, qaStaticFiles } from "./fixture.js";
@@ -25,15 +25,6 @@ const answer: MockHandler = {
 };
 const consent: AiConsent = { scope: "ai", provider: "fake-resolver", maxCalls: 1, grantedAt: "2026-01-15T09:00:00.000Z" };
 const APP = "http://127.0.0.1:4999";
-
-/** What W3 raises for the report that the `missing-endpoint` scenario does not cover. */
-async function missingReport(): Promise<Unknown> {
-  const session = await new StatefulMockEngine().openSession({ fixtures: qaFixtureSet("missing-endpoint"), sessionId: "unknown", policy: demoNetworkPolicy(), appOrigin: APP });
-  await session.handle({ method: "GET", url: `${APP}/api/reports/monthly`, headers: {}, resourceType: "xhr" });
-  const [unknown] = session.unknowns();
-  await session.close();
-  return unknown!;
-}
 
 test("w3 + w6: a missing endpoint is blocked with zero AI, resolved on request, reviewed, applied and replayed", { skip, timeout: 180_000 }, async () => {
   const repo = makeQaRepo();
@@ -63,7 +54,7 @@ test("w3 + w6: a missing endpoint is blocked with zero AI, resolved on request, 
     assert.equal(unknown?.status, "open");
     assert.equal(resolver.calls, 0);
 
-    // The question carries the code that reads the answer. It is built by hand: see the pending test below.
+    // The question carries the code that reads the answer. It is built by hand because the URL is only known at runtime: see the tests below for the automatic ones.
     const task: ResolutionTask = { unknown: unknown!, fragments: [{ file: CONTROLLER, text: qaFiles("base")[CONTROLLER]! }], expectedSchema: HANDLER, instructions: "Write one mock handler." };
     const answering = (output: unknown): FakeResolver => new FakeResolver({ [unknown!.id]: output });
 
@@ -120,11 +111,31 @@ test("w3 + w6: a missing endpoint is blocked with zero AI, resolved on request, 
   }
 });
 
-test("w3 + w6: createTask accepts the unknown that the mock engine raises", {
-  todo: "W3 hashes the endpoint, W6 expects the hash of the fragment: createTask throws «stale fragment»",
-}, async () => {
-  const task = await createTask(await missingReport(), memoryTree("0".repeat(40), qaFiles("base")));
-  assert.equal(task?.expectedSchema, HANDLER);
+test("w1 + w3 + w6: the unknown points at the code found by the real analyzer, and becomes a question only on request", async () => {
+  const files = qaFiles("base");
+  const tree = memoryTree("0".repeat(40), files);
+  const adapter = createAdapters().find((a) => a.id === "angularjs")!;
+  const { inventory } = await adapter.analyze({ revision: sampleRevision(), tree });
+  const set = qaFixtureSet("missing-endpoint");
+  const bare = sealFixtureSet({ ...set, handlers: set.handlers.filter((h) => !h.match.urlPattern.startsWith("/api/stats")) });
+  const engine = new StatefulMockEngine({ callSites: await callSites(inventory, tree), nonEssential: ["https://telemetry.example.com/**"] });
+  const session = await engine.openSession({ fixtures: bare, sessionId: "sites", policy: demoNetworkPolicy(), appOrigin: APP });
+  const resolver = new FakeResolver();
+  const raise = async (method: "GET" | "POST", url: string): Promise<Unknown> => {
+    const decision = await session.handle({ method, url, headers: {}, resourceType: "xhr" });
+    assert.equal(decision.kind, "blocked", url);
+    return (decision as { unknown: Unknown }).unknown;
+  };
+
+  const stats = await raise("GET", `${APP}/api/stats`);
+  const visit = await raise("POST", "https://telemetry.example.com/v1/visits");
+  assert.deepEqual([stats.severity, visit.severity], ["blocker", "degraded"], "declared telemetry does not block the view");
+  for (const [unknown, code] of [[stats, /\/api\/stats/], [visit, /telemetry\.example\.com/]] as const) {
+    const task = await createTask(unknown, tree);
+    assert.equal(task?.expectedSchema, HANDLER);
+    assert.match(task!.fragments[0]!.text, code);
+  }
+  assert.equal(resolver.calls, 0);
 });
 
 test("w1 + w6: createTask accepts the unknowns that the analyzer raises", async () => {

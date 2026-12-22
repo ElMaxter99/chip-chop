@@ -114,6 +114,8 @@ export async function runRevision(ports: QaPorts, run: RevisionRun): Promise<Rev
   const session = await ports.runtime.start({
     projectDir: run.projectDir, revision, recipe: run.recipe, reuseBuild: false, ...(signal ? { signal } : {}), ...(run.log ? { log: run.log } : {}),
     consent: { scope: "execute", commands: [run.recipe.install, run.recipe.build].filter((c): c is string => !!c), recipeHash: revision.buildRecipeHash, grantedAt: startedAt, grantedBy: "config" },
+    // The fixture apps are ours: where the system cannot isolate their commands (Windows, macOS, some CI runners) they may run anyway.
+    unisolatedConsent: { scope: "run-unisolated", recipeHash: revision.buildRecipeHash, grantedAt: startedAt, grantedBy: "user" },
   });
   try {
     const ready = await session.whenReady().catch(() => undefined);
