@@ -693,7 +693,7 @@ class Exploration {
       const id = stateId({ routeId: route, kind: "page", variant: "default" });
       return this.graph.state(id) && id;
     };
-    const tried = new Set(this.graph.allTransitions().flatMap((t) => t.action.inventoryActionId ?? []));
+    const tried = new Set(this.graph.allTransitions().map((t) => `${t.from}:${t.action.inventoryActionId}`));
     const parents = new Map<string, string[]>();
     for (const r of inventory.relations) if (r.kind === "component-contains") parents.set(r.to, [...(parents.get(r.to) ?? []), r.from]);
     const holders = (component: string, seen = new Set<string>()): Set<string> => {
@@ -704,13 +704,15 @@ class Exploration {
       return seen;
     };
     for (const action of inventory.actions) {
-      if (tried.has(action.id) || !locatorKey(action.locator)) continue;
+      if (!locatorKey(action.locator)) continue;
       const within = holders(action.componentId);
       const sources = inventory.relations.filter((r) => r.kind === "route-renders" && within.has(r.to)).flatMap((r) => pageOf(r.from) ?? []);
       const targets = action.candidateTargets.flatMap((t) => (t.kind === "route" ? pageOf(t.routeId) ?? [] : []));
-      if (targets.length !== 1) continue;
+      if (targets.length !== 1 && action.event !== "submit" && !action.destructive) continue;
       const canonical: CanonicalAction = { kind: action.event === "submit" ? "submit" : "click", locator: action.locator!, inventoryActionId: action.id };
-      for (const from of new Set(sources)) this.graph.predict(from, canonical, targets[0]!, [...action.evidence]);
+      for (const from of new Set(sources)) {
+        if (!tried.has(`${from}:${action.id}`)) this.graph.predict(from, canonical, targets.length === 1 ? targets[0] : undefined, [...action.evidence]);
+      }
     }
   }
 

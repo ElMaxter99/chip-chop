@@ -3,6 +3,9 @@
 // double, whose states are known in advance.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync, copyFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { validateContract } from "./contracts/index.js";
 import { compareRevisions, captureRevision, executionConsentFor, openRevisionDemo, prepareRevision, type V2Ports } from "./pipeline-v2.js";
@@ -81,4 +84,61 @@ t("prepare → capture with the default explorer (W4), through the public pipeli
   assert.ok(result.snapshot.artifacts.some((a) => a.path.endsWith(".png")), "with captures");
   assert.equal(result.metrics.ai.invocations.status === "measured" && result.metrics.ai.invocations.value, 0);
   assert.equal(execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: repo.dir, encoding: "utf8" }).split("\n").filter((l) => l.startsWith("worktree ")).length, 1);
+});
+
+t("automatic exploration detects the changed save destination on Agenda QA", async () => {
+  const side = async (ref: string) => {
+    const prepared = await prepareRevision({ projectDir: repo.dir, ref });
+    return { prepared, consent: executionConsentFor(prepared, "user"), unisolatedConsent: unisolated(prepared.revision.buildRecipeHash) };
+  };
+  const base = await side("main");
+  const head = await side("nav-changed");
+  const result = await compareRevisions({ projectDir: repo.dir, base, head, reuse: false, formats: ["html"] });
+  assert.deepEqual(validateContract("comparison", result.report), []);
+  const destinations = [result.base, result.head].map(({ snapshot, metrics, unknowns }) => {
+    assert.deepEqual(validateContract("snapshot", snapshot), []);
+    assert.deepEqual(validateContract("runMetrics", metrics), []);
+    assert.equal(metrics.ai.invocations.status === "measured" && metrics.ai.invocations.value, 0);
+    assert.equal(snapshot.coverage.routes.verified, 7);
+    assert.ok(unknowns.some(u => u.summary.includes("telemetry.example.com") && u.severity === "degraded" && !u.blocks.states?.length));
+    const from = snapshot.states.find(s => s.route === "/contacts/new")!;
+    const transition = snapshot.transitions.find(t => t.from === from.id && t.action.locator?.testId === "save-contact")!;
+    assert.equal(transition.origin, "runtime");
+    assert.equal(transition.outcome.kind, "navigated");
+    assert.ok(result.report.transitions.changed.includes(transition.id));
+    const destination = snapshot.states.find(s => s.id === transition.to);
+    return destination?.routeId;
+  });
+  assert.deepEqual(destinations, [base.prepared.inventory.routes.find(r => r.path === "/contacts/:id")?.id, head.prepared.inventory.routes.find(r => r.path === "/contacts")?.id]);
+  const html = readFileSync(result.files.html!, "utf8");
+  assert.match(html, /Cobertura por revisión/);
+  assert.match(html, /Transiciones con otro resultado/);
+  assert.match(html, /main \([0-9a-f]+\) → \/contacts\/:id · nav-changed/);
+});
+
+t("an imported AngularJS app without fixtures uses documented shapes and leaves other calls unknown", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chip-import-"));
+  try {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "ignore" });
+    git("init");
+    git("config", "user.email", "test@example.invalid");
+    git("config", "user.name", "Test");
+    writeFileSync(join(dir, "index.html"), '<html ng-app="app"><body ng-controller="App"><p id="entry">{{entry.title}}</p><script src="angular.js"></script><script src="app.js"></script></body></html>');
+    writeFileSync(join(dir, "app.js"), 'angular.module("app", []).controller("App", function ($scope, $http) { function load(id) { return $http.get("/api/items/" + id); } load("123").then(function(r) { $scope.entry = r.data; }); $http.get("/api/unknown"); });');
+    copyFileSync(new URL("../../../examples/angularjs-demo/node_modules/angular/angular.min.js", import.meta.url), join(dir, "angular.js"));
+    writeFileSync(join(dir, "openapi.json"), JSON.stringify({
+      openapi: "3.0.3", paths: { "/api/items/{itemId}": { get: { responses: { "200": {
+        content: { "application/json": { schema: { type: "object", required: ["title"], properties: { title: { type: "string", enum: ["Producto de prueba"] } } } } },
+      } } } } },
+    }));
+    git("add", ".");
+    git("commit", "-m", "unknown AngularJS app with an API description");
+    const prepared = await prepareRevision({ projectDir: dir, ref: "HEAD", recipe: { packageManager: "none", serve: { kind: "static", dir: "." }, origin: "manual", evidence: [] } });
+    assert.deepEqual(prepared.fixtures.handlers.map(h => [h.match.method, h.match.urlPattern, h.origin]), [["GET", "/api/items/:id", "static"]]);
+    assert.ok(prepared.missingFixtures.some(u => u.summary.includes("/api/unknown")));
+    const demo = await openRevisionDemo({ projectDir: dir, prepared, consent: executionConsentFor(prepared, "user") });
+    try {
+      await demo.demo.page.locator("#entry").filter({ hasText: "Producto de prueba" }).waitFor();
+    } finally { await demo.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -58,10 +58,25 @@ t("every route of the hand-written truth is found and verified, and so are the d
   assert.deepEqual(verified.filter((s) => s.kind !== "page").map((s) => [s.kind, s.parentId]).sort(), [["modal", page(base, "/contacts/:id")], ["tab", page(base, "/contacts/:id")]]);
 });
 
-t("without authorization nothing is saved or deleted, and it is said", async () => {
-  const denied = base.snapshot.diagnostics.filter((d) => d.code === "destructive-not-allowed");
-  assert.ok(["save-contact", "confirm-delete"].every((id) => denied.some((d) => d.message.includes(id))), JSON.stringify(denied));
+/** Actions with these test ids: which ones were done, and which ones the capture says it did not try. */
+const actions = ({ snapshot }: CaptureResult) => {
+  const ids = ["save-contact", "confirm-delete"];
+  const denied = snapshot.diagnostics.filter((d) => d.code === "destructive-not-allowed");
+  return {
+    done: ids.filter((id) => snapshot.transitions.some((x) => x.origin !== "static" && x.action.locator?.testId === id)),
+    denied: ids.filter((id) => denied.some((d) => d.message.includes(id))),
+  };
+};
+
+t("without authorization only forms with a mock are saved; nothing is deleted, and it is said", async () => {
+  assert.deepEqual(actions(base), { done: ["save-contact"], denied: ["confirm-delete"] });
   assert.equal(base.snapshot.transitions.some((x) => x.outcome.kind === "failed"), false);
+});
+
+t("asking to save nothing is respected and does not reuse the capture that saved", async () => {
+  const strict = await captureRevision(qaCapture(repo, main, { limits: { destructiveActions: "deny" } }));
+  assert.equal(strict.reused, false);
+  assert.deepEqual(actions(strict), { done: [], denied: ["save-contact", "confirm-delete"] });
 });
 
 t("a CSS change is only visual; an added route and a removed route are exactly that", async () => {

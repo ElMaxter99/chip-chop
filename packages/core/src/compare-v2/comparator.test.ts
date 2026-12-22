@@ -241,6 +241,19 @@ test("a transition only predicted by the code is not a flow change", async () =>
   assert.ok(report.diagnostics.some((d) => d.code === "transition-not-observed"));
 });
 
+test("the same unexecuted action in both snapshots leaves behavioral coverage incomplete", async () => {
+  const untested: Parameters<typeof shot>[1] = (s) => {
+    const transition = s.snapshot.transitions[1]!;
+    transition.origin = "static";
+    transition.reproducible = "untested";
+    transition.attempts = 0;
+  };
+  const { report } = await compare(shot(BASE_COMMIT, untested), shot(HEAD_COMMIT, untested));
+  assert.deepEqual(report.transitions.changed, []);
+  assert.ok(report.diagnostics.some((d) => d.code === "transition-not-observed" && d.message.includes("base: no ejecutada; head: no ejecutada")));
+  assert.ok(gateReasons(report, "flow-audit").some((r) => r.includes("sin comprobar")));
+});
+
 // ---------- DoD: failed capture ----------
 
 test("a missing, damaged or blank capture is incomparable, never identical", async () => {
