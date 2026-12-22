@@ -65,10 +65,10 @@ export class ObservedGraph {
   }
 
   /** Only what the code says: nobody has done it. */
-  predict(from: StateId, action: CanonicalAction, to: StateId, evidence: string[]): void {
+  predict(from: StateId, action: CanonicalAction, to: StateId | undefined, evidence: string[]): void {
     const id = transitionId(from, action);
     if (this.transitions.has(id)) return;
-    this.transitions.set(id, { id, from, to, action, preconditions: [], outcome: { kind: "navigated" }, origin: "static", reproducible: "untested", attempts: 0, evidence });
+    this.transitions.set(id, { id, from, ...(to ? { to } : {}), action, preconditions: [], outcome: { kind: to ? "navigated" : "no-change" }, origin: "static", reproducible: "untested", attempts: 0, evidence });
   }
 
   /** Same question, one entry: it gathers everything it blocks and keeps the worst severity. */

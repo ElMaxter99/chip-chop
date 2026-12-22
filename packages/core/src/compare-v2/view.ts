@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { locatorKey } from "../contracts/index.js";
+import { locatorKey, transitionId } from "../contracts/index.js";
 import type { ComparisonReport, ObservedTransition, RevisionSnapshot, StateDiff, StateId, StatePair } from "../contracts/index.js";
 import { toMermaid } from "../graph.js";
 import { writeDurable } from "../snapshots/fs.js";
@@ -42,6 +42,10 @@ export class ReportView {
     return ref ? `${ref} (${commit})` : commit;
   }
 
+  coverage(side: SideName): RevisionSnapshot["coverage"] | undefined {
+    return this.sources?.[side].coverage;
+  }
+
   stateName(id: StateId): string {
     for (const side of ["head", "base"] as const) {
       const state = this.sources?.[side].states.find((s) => s.id === id);
@@ -58,6 +62,17 @@ export class ReportView {
     if (!t) return id;
     const action = t.action.kind === "goto" ? `goto ${t.action.value ?? ""}` : `${t.action.kind} ${locatorKey(t.action.locator)}`;
     return `${this.stateName(t.from)} → ${t.to ? this.stateName(t.to) : t.outcome.kind} (${action.trim()})`;
+  }
+
+  changedTransitionName(id: string): string {
+    const head = this.sources?.head.transitions.find((t) => t.id === id);
+    if (!head) return this.transitionName(id);
+    const baseFrom = this.report.renamed.find((r) => r.status === "confirmed" && r.headId === head.from)?.baseId ?? head.from;
+    const baseId = transitionId(baseFrom, head.action);
+    const base = this.sources?.base.transitions.find((t) => t.id === baseId);
+    if (!base) return this.transitionName(id);
+    const result = (t: ObservedTransition) => t.to ? this.stateName(t.to) : t.outcome.kind;
+    return `${this.stateName(head.from)} · ${head.action.kind} ${locatorKey(head.action.locator)} · ${this.ref("base")} → ${result(base)} · ${this.ref("head")} → ${result(head)}`;
   }
 
   mermaid(): string {

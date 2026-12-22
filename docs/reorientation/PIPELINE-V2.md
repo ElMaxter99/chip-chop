@@ -46,7 +46,15 @@ Argumento `recipe` > `config.yaml` (`build`, `serve` y `branchOverrides` del ref
 
 ## Seguridad de la exploración
 
-Por defecto, `DEFAULT_EXPLORATION_LIMITS` (acciones destructivas denegadas). El inventario no autoriza nada: para permitir una acción destructiva se pasa `limits: { destructiveActions: "allowlist", allowlist: [ids] }`.
+La captura automática admite formularios de alta y edición si el inventario identifica sus llamadas y cada escritura tiene un handler CRUD del mismo método y patrón. Solo se aplica con el motor de mocks integrado, sin passthrough configurado y sin una política explícita de mutaciones. Los borrados y otras mutaciones requieren `limits: { destructiveActions: "allowlist", allowlist: [ids] }`. Cada intento restaura los datos del escenario, crea un contexto de navegador nuevo y reproduce su ruta de entrada. Las escrituras sin mock quedan bloqueadas y nunca pasan al servidor de la app.
+
+## Importación sin fixtures
+
+El analizador identifica llamadas AngularJS con método, patrón y evidencia de código. La captura puede generar respuestas a partir de un `openapi.json` 3.x en la raíz de la revisión cuando el método y la ruta coinciden con una llamada estática al mismo origen. Las fixtures manuales tienen prioridad. Sin un contrato de respuesta suficiente quedan incógnitas con fragmentos de código cuando están disponibles. No se infiere un contrato completo a partir de propiedades sueltas del DOM, URL dinámica, autenticación ni esquemas remotos. Ampliar la inferencia a DTO, consumidores y esquemas fuera de la raíz merece una PR propia.
+
+## Alcance del informe
+
+El informe separa rutas verificadas, vistas verificadas y transiciones ejecutadas, estáticas, bloqueadas o fallidas. El resultado de una transición se compara con el observado en la otra revisión. Una captura idéntica no verifica una transición estática. La telemetría sigue bloqueada en la red: si la vista se renderiza sin la llamada externa, el explorador registra esa incógnita como degradada en la captura. Antes de observarla puede aparecer como posible bloqueo; no se supone que un servicio externo sea prescindible por su nombre.
 
 ## Métricas
 

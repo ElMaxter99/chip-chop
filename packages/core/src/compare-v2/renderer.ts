@@ -26,24 +26,34 @@ export class ComparisonRenderer implements ReportRenderer {
 function sections(view: ReportView): { title: string; items: string[] }[] {
   const { report: r } = view;
   const side = (s: "base" | "head"): string => view.ref(s);
+  const coverage = (["base", "head"] as const).flatMap((key) => {
+    const c = view.coverage(key);
+    if (!c) return [];
+    const t = c.transitions;
+    return [`${side(key)} · Rutas verificadas ${c.routes.verified}/${c.routes.total} · Vistas verificadas ${c.states.verified}/${c.states.total} · Transiciones verificadas ${t.replayed}/${t.total}, estáticas ${t.staticOnly}, bloqueadas ${t.blocked}, fallidas ${t.failed}`];
+  });
   return [
+    { title: "Cobertura por revisión", items: coverage },
     { title: "Por qué no se compara", items: r.nonComparable.map((n) => `${n.detail}${n.states?.length ? ` Afecta a: ${[...new Set(n.states.map((s) => view.stateName(s)))].join(", ")}.` : ""}`) },
     { title: "Transiciones nuevas", items: r.transitions.added.map((t) => view.transitionName(t)) },
     { title: "Transiciones retiradas", items: r.transitions.removed.map((t) => view.transitionName(t)) },
-    { title: "Transiciones con otro resultado", items: r.transitions.changed.map((t) => view.transitionName(t)) },
+    { title: "Transiciones con otro resultado", items: r.transitions.changed.map((t) => view.changedTransitionName(t)) },
     { title: "Renombrados", items: r.renamed.map((n) => `${view.stateName(n.baseId)} (${n.baseId}) → ${view.stateName(n.headId)} (${n.headId})${n.status === "candidate" ? `: posible, sin confirmar (${Math.round((n.score ?? 0) * 100)} %). Añade el alias en .chipchop/aliases.yaml si es la misma pantalla.` : ""}`) },
     { title: "Bloqueados", items: r.blocked.map((b) => `${view.stateName(b.stateId)} en ${side(b.side)}${b.unknownIds.length ? `: ${b.unknownIds.join(", ")}` : ""}`) },
     { title: "Sin observar", items: r.notObserved.map((n) => `${view.stateName(n.stateId)} en ${side(n.side)}: ${n.reason}`) },
-    { title: "Avisos", items: r.diagnostics.map((d) => d.message) },
+    { title: "Transiciones sin comprobar", items: r.diagnostics.filter((d) => d.code === "transition-not-observed").map((d) => d.message) },
+    { title: "Avisos", items: r.diagnostics.filter((d) => d.code !== "transition-not-observed").map((d) => d.message) },
   ].filter((s) => s.items.length);
 }
 
 const totals = ({ summary: s }: ComparisonReport): [string, number][] => [
-  ["Comportamiento", s.behavioral], ["Estructura", s.structural], ["Solo visual", s.visualOnly], ["Sin cambios", s.identical],
+  ["Comportamiento", s.behavioral], ["Estructura", s.structural], ["Solo visual", s.visualOnly], ["Capturas idénticas", s.identical],
   ["Nuevos", s.added], ["Retirados", s.removed], ["Renombrados", s.renamed], ["Sin observar", s.notObserved], ["Bloqueados", s.blocked], ["Sin comparar", s.incomparable],
 ];
 
 const verdict = (r: ComparisonReport): string[] => [
+  ...(r.diagnostics.some((d) => ["transition-not-observed", "flows-not-compared"].includes(d.code))
+    ? ["Comportamiento sin comprobar en parte de los flujos. Las capturas idénticas solo describen las vistas comparadas."] : []),
   ...(r.comparable ? [] : ["Las capturas no son comparables: no se comparan píxeles."]),
   ...(r.status === "partial" ? ["Informe parcial: al menos una captura está incompleta. Lo que falta no cuenta como retirado."] : []),
 ];

@@ -321,10 +321,13 @@ class ComparisonRun {
     }
     const { added, removed, changed } = this.report.transitions;
     const otherData = (t: ObservedTransition, side: Side): boolean => side.otherData.has(t.from) || (t.to !== undefined && side.otherData.has(t.to));
+    const unverified = (t: ObservedTransition): string =>
+      t.origin === "static" ? "no ejecutada" : t.outcome.kind === "failed" ? "fallida" : "bloqueada";
     for (const t of this.b.transitions) {
       const twin = this.head.transitions.get(twinTransitionId(t, this.base));
       if (!twin) {
         if (wasObserved(t)) this.missingTransition(t, this.base, this.head, removed, "head");
+        else this.warnTransition(t.id, `base: ${unverified(t)}; head: sin registro`);
       } else if (wasObserved(t) && wasObserved(twin)) {
         const to = t.to && (this.base.twin.get(t.to) ?? t.to);
         if (t.outcome.kind === twin.outcome.kind && to === twin.to) continue;
@@ -332,12 +335,14 @@ class ComparisonRun {
         else changed.push(twin.id);
       } else if (wasObserved(t) && twin.outcome.kind === "failed" && twin.reproducible === "yes") {
         changed.push(twin.id); // It fails every time: the flow broke, it was not a timeout.
-      } else if (wasObserved(t) || wasObserved(twin)) {
-        this.warn("transition-not-observed", `La transición ${twin.id} solo se pudo comprobar en ${wasObserved(t) ? "base" : "head"}.`);
+      } else {
+        this.warnTransition(twin.id, `base: ${wasObserved(t) ? "verificada" : unverified(t)}; head: ${wasObserved(twin) ? "verificada" : unverified(twin)}`);
       }
     }
     for (const t of this.h.transitions) {
-      if (wasObserved(t) && !this.base.transitions.has(twinTransitionId(t, this.head))) this.missingTransition(t, this.head, this.base, added, "base");
+      if (this.base.transitions.has(twinTransitionId(t, this.head))) continue;
+      if (wasObserved(t)) this.missingTransition(t, this.head, this.base, added, "base");
+      else this.warnTransition(t.id, `base: sin registro; head: ${unverified(t)}`);
     }
   }
 

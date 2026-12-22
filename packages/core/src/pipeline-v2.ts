@@ -19,7 +19,7 @@ import type {
 import { openDemo, type DemoSession } from "./demo/index.js";
 import { appendRunMetrics, createMetricsRecorder, unmeasuredUsage, type MetricsRecorder } from "./metrics/recorder.js";
 import {
-  StatefulMockEngine, callSites, demoNetworkPolicy, inventoryCalls, loadFixtureSets, reconcileFixtures, sealFixtureSet, type CallSite,
+  StatefulMockEngine, callSites, demoNetworkPolicy, inventoryCalls, loadFixtureSets, openApiCalls, reconcileFixtures, sealFixtureSet, type CallSite,
 } from "./mocks/index.js";
 import { GitRuntimeProvider, RuntimeFailureError, gitSourceTree, recipeCommands, resolveRevision } from "./runtime/index.js";
 import { DiskSnapshotStore } from "./snapshots/index.js";
@@ -197,13 +197,35 @@ export async function prepareRevision(options: PrepareOptions): Promise<Prepared
   const scenario = options.scenario ?? "default";
   const base = loadFixtureSets(options.projectDir).find((s) => s.scenario.id === scenario) ?? emptyFixtureSet(scenario, config?.determinism);
   const sites = await callSites(analysis.inventory, tree);
-  const reconciled = reconcileFixtures(base, inventoryCalls(analysis.inventory), sites);
+  const reconciled = reconcileFixtures(base, await callsWithContracts(analysis.inventory, tree), sites);
   const unknowns = [...analysis.unknowns, ...reconciled.missing];
   for (const unknown of unknowns) options.onEvent?.({ type: "unknown", at: now(), unknown });
   return {
     revision, recipe, commands: recipeCommands(recipe), inventory: analysis.inventory, fixtures: reconciled.fixtures, unknowns, missingFixtures: reconciled.missing,
     diagnostics: analysis.diagnostics, staticCandidates: staticCandidates(analysis.inventory, recipe), passthrough: options.passthrough ?? config?.passthrough ?? [], viewports: viewportsOf(config), callSites: sites,
   };
+}
+
+const parameterPattern = (pattern: string): string => pattern.replace(/\/:[A-Za-z_]\w*(?=\/|$)/g, "/:param");
+
+/** Use only versioned, same-origin API evidence for calls independently found by W1. */
+async function callsWithContracts(inventory: AppInventory, tree: SourceTree): Promise<ReturnType<typeof inventoryCalls>> {
+  const calls = inventoryCalls(inventory);
+  if (!(await tree.list()).includes("openapi.json")) return calls;
+  try {
+    const doc = JSON.parse(await tree.read("openapi.json"));
+    if (typeof doc?.openapi !== "string" || !doc.openapi.startsWith("3.") || !doc.paths || typeof doc.paths !== "object") return calls;
+    if (doc.servers?.some((server: { url?: string }) => !server.url?.match(/^\/(?!\/)/))) return calls;
+    const documented = new Map(openApiCalls(doc).map(call => [`${call.method} ${parameterPattern(call.urlPattern)}`, call]));
+    return calls.map(call => {
+      if (!call.resolved || !call.urlPattern.startsWith("/")) return call;
+      const contract = documented.get(`${call.method} ${parameterPattern(call.urlPattern)}`);
+      return contract ? { ...contract, ...call } : call;
+    });
+  } catch {
+    // Invalid optional evidence does not justify fabricating an answer.
+    return calls;
+  }
 }
 
 /** The consent to show the person: exactly these commands, for exactly this recipe. */
@@ -330,6 +352,29 @@ const mockUnknowns = (session: object): Unknown[] =>
   "unknowns" in session && typeof session.unknowns === "function" ? (session.unknowns as () => Unknown[])() : [];
 const unique = (unknowns: Unknown[]): Unknown[] => [...new Map(unknowns.map((u) => [u.id, u])).values()];
 
+/** Automatically replay only known create/update forms whose writes have an exact CRUD mock. */
+function mockedFormActions(inventory: AppInventory, fixtures: FixtureSet): string[] {
+  const calls = new Map(inventory.services.flatMap(service => service.calls.map(call => [call.id, call] as const)));
+  return inventory.actions.filter(action => {
+    if (action.event !== "submit" || !action.destructive || action.candidateTargets.some(target => target.kind === "unknown")) return false;
+    const requests = action.candidateTargets.flatMap(target => target.kind === "request" ? [target.serviceCallId] : []);
+    let mutation = false;
+    const covered = requests.every(id => {
+      const call = calls.get(id);
+      if (!call?.resolved || !call.urlPattern.startsWith("/") || call.urlPattern.includes("*")) return false;
+      if (call.method === "GET" || call.method === "HEAD") return true;
+      const operation = call.method === "POST" ? "create" : call.method === "PUT" || call.method === "PATCH" ? "update" : undefined;
+      mutation = true;
+      return operation !== undefined && fixtures.handlers.some(handler =>
+        handler.match.method === call.method
+        && parameterPattern(handler.match.urlPattern) === parameterPattern(call.urlPattern)
+        && handler.behavior.kind === "crud" && handler.behavior.operation === operation,
+      );
+    });
+    return covered && mutation;
+  }).map(action => action.id);
+}
+
 /**
  * Unknowns of a revision for the fixtures actually used. With other fixtures (e.g. after `withHandler`), the
  * missing-fixture questions of the prepared set are asked again against them: a resolved call is no longer open.
@@ -389,7 +434,16 @@ export async function captureRevision(options: CaptureOptions): Promise<CaptureR
   const explorer = ports.explorer ?? new PlaywrightExplorer();
   const mockEngine = ports.mocks ?? new StatefulMockEngine({ callSites: prepared.callSites });
   const viewports = options.viewports ?? prepared.viewports;
-  const limits = captureLimits(options.limits);
+  const requestedLimits = captureLimits(options.limits);
+  const limits = { ...requestedLimits };
+  if (options.limits?.destructiveActions === undefined && options.limits?.allowlist === undefined
+    && !ports.mocks && !prepared.passthrough.length) {
+    const allowlist = mockedFormActions(prepared.inventory, fixtures);
+    if (allowlist.length) {
+      limits.destructiveActions = "allowlist";
+      limits.allowlist = allowlist;
+    }
+  }
   const { revision } = prepared;
   const chipchop = ports.chipchop ?? currentVersion();
   // Everything that changes what a capture means is in the key: a new explorer, engine or adapter captures again.
@@ -398,7 +452,7 @@ export async function captureRevision(options: CaptureOptions): Promise<CaptureR
     browser: { name: "chromium", version: await (ports.browserVersion ?? chromiumVersion)() },
     os: { platform: platform(), release: `${release()} ${arch()}` }, viewports,
     locale: fixtures.locale, timezone: fixtures.clock.timezone, fixedTime: fixtures.clock.fixedTime, seed: fixtures.seed,
-    configHash: contentHash({ limits, seedFlows: options.seedFlows ?? [], passthrough: prepared.passthrough, engines }), buildRecipeHash: revision.buildRecipeHash,
+    configHash: contentHash({ limits: requestedLimits, mockedForms: 1, seedFlows: options.seedFlows ?? [], passthrough: prepared.passthrough, engines }), buildRecipeHash: revision.buildRecipeHash,
   };
   const key = snapshotKey(revision.commit, fixtures, environment);
   const store = (ports.store ?? ((dir: string) => new DiskSnapshotStore(dir)))(options.projectDir);

@@ -16,6 +16,7 @@ export function gateReasons(report: ComparisonReport, mode: GateMode): string[] 
   add(s.notObserved, "estado(s) sin observar");
   add(s.incomparable, "captura(s) sin comparar");
   add(report.diagnostics.filter((d) => d.code === "transition-not-observed").length, "transición(es) sin comprobar");
+  if (report.diagnostics.some((d) => d.code === "flows-not-compared")) reasons.push("escenarios no equivalentes para comparar flujos");
   if (mode === "restyle") {
     add(s.behavioral, "captura(s) con cambios de comportamiento");
     add(s.structural, "captura(s) con cambios de estructura");
