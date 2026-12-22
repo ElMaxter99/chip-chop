@@ -13,7 +13,7 @@ import { makeQaRepo } from "../qa/fixture.js";
 import { RuntimeFailureError, gitSourceTree } from "../runtime/index.js";
 import { UsageError, parseV2Command, resolveUnknown, runV2Command, type CliIo } from "./cli.js";
 import type { V2Engine } from "./engine.js";
-import { V2Error } from "./failure.js";
+import { V2Error, toFailure } from "./failure.js";
 import { V2Service } from "./service.js";
 import { testEngine } from "./testing.js";
 
@@ -133,6 +133,12 @@ test("a proposal that nobody saved still counts as open when a capture reports i
   const { plan } = await service.analyze({ ref: "main", scenario: "missing-endpoint" });
   await service.capture(plan, {});
   assert.equal(service.unknowns(plan).find((u) => u.id === kept[0]!.id)?.status, "open");
+});
+
+test("a demo that has no display to open its window on says so in one line", () => {
+  const { message, hint } = toFailure(new Error("browserType.launch: ... Missing X server or $DISPLAY\n[pid=1] <gracefully close start>"));
+  assert.match(message, /no tiene pantalla/);
+  assert.match(hint!, /--no-open/);
 });
 
 /** The question that the demo raises when the reports view asks for something without an answer. */

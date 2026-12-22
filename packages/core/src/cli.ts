@@ -111,14 +111,15 @@ async function authorize(explicit: boolean, action: string): Promise<void> {
   }
 }
 
-async function interruptible<T>(action: (signal: AbortSignal) => Promise<T>): Promise<T> {
+/** `endsWell`: an action that finishes normally after Ctrl+C keeps its result (that is how a demo ends). */
+async function interruptible<T>(action: (signal: AbortSignal) => Promise<T>, endsWell = false): Promise<T> {
   const controller = new AbortController();
   const interrupt = () => controller.abort();
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
   try {
     const result = await action(controller.signal);
-    controller.signal.throwIfAborted();
+    if (!endsWell) controller.signal.throwIfAborted();
     return result;
   } finally {
     process.off("SIGINT", interrupt);
@@ -147,7 +148,7 @@ async function mainV2(appDir: string, command: string, pos: string[], o: Record<
       close();
       await service.close();
     }
-  });
+  }, true);
 }
 
 async function main(): Promise<number> {

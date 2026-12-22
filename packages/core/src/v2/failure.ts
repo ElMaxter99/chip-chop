@@ -49,5 +49,6 @@ export function toFailure(error: unknown, permission?: PermissionRequest): V2Fai
   const message = error instanceof Error ? error.message : String(error);
   // Playwright answers with a banner in English for the most common problem of a new installation.
   if (message.includes("Executable doesn't exist")) return { code: "error", message: "Falta el navegador que usa Chip Chop.", hint: "Instálalo con: npx playwright install chromium" };
+  if (/Missing X server|\$DISPLAY/.test(message)) return { code: "error", message: "Este equipo no tiene pantalla donde abrir la ventana de la demo.", hint: "En la terminal, usa --no-open y abre la dirección en tu navegador." };
   return { code: "error", message };
 }
