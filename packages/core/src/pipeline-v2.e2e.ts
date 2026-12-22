@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, copyFileSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { PlaywrightExplorer } from "./explorer/index.js";
 import { validateContract } from "./contracts/index.js";
 import { compareRevisions, captureRevision, executionConsentFor, openRevisionDemo, prepareRevision, type V2Ports } from "./pipeline-v2.js";
 import { FlowReplayExplorer } from "./qa/doubles.js";
@@ -78,7 +79,7 @@ t("prepare → capture with the default explorer (W4), through the public pipeli
     reuse: false, limits: { maxDurationMs: 90_000 }, ports: { chipchop: "e2e" },
   });
   assert.deepEqual(validateContract("snapshot", result.snapshot), []);
-  assert.equal(result.snapshot.versions.explorer, "1.0.0");
+  assert.equal(result.snapshot.versions.explorer, new PlaywrightExplorer().version);
   assert.ok(["complete", "partial"].includes(result.snapshot.status), result.snapshot.status);
   assert.ok(result.snapshot.states.some((s) => s.kind === "page" && s.status === "verified"), "W4 reaches at least one page of the app");
   assert.ok(result.snapshot.artifacts.some((a) => a.path.endsWith(".png")), "with captures");

@@ -253,7 +253,7 @@ export class FlowReplayExplorer implements Explorer {
 
     // With LCD text, a glyph paints a coloured fringe one pixel outside its box. When only part of the page is repainted, Chromium
     // sometimes leaves that pixel of the previous view, and two captures of the same commit differ (Chromium 161, Ubuntu 26.04).
-    const browser = await chromium.launch({ args: ["--disable-lcd-text"] });
+    const browser = await chromium.launch({ args: ["--disable-lcd-text", "--disable-partial-raster"] });
     const stop = (): void => { void browser.close(); };
     signal?.addEventListener("abort", stop, { once: true });
     try {
