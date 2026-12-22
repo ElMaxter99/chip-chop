@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,7 +57,11 @@ export function makeAngularJsRepo(): string {
   const demoFile = (...p: string[]): string => join(angularDemo, ...p);
   git(dir, "init", "-q", "-b", "develop");
   cpSync(demoFile("base"), dir, { recursive: true });
-  for (const f of ["server.mjs", "build.mjs", "package.json"]) cpSync(demoFile(f), join(dir, f));
+  for (const f of ["server.mjs", "build.mjs"]) cpSync(demoFile(f), join(dir, f));
+  // On Windows, `npm install --prefix examples/angularjs-demo` adds a "file:../.." dependency to this file.
+  const manifest = JSON.parse(readFileSync(demoFile("package.json"), "utf8")) as { dependencies: Record<string, string> };
+  manifest.dependencies = Object.fromEntries(Object.entries(manifest.dependencies).filter(([, version]) => !version.startsWith("file:")));
+  writeFileSync(join(dir, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
   cpSync(demoFile("chipchop-base"), join(dir, ".chipchop"), { recursive: true });
   writeFileSync(join(dir, ".gitignore"), "node_modules/\nvendor/\n.chipchop/runs/\n.chipchop/reports/\n.chipchop/assets/\n");
   git(dir, "add", "-A");

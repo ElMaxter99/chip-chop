@@ -1,6 +1,7 @@
 import type { AppInventory, FixtureSet, HandlerId, JsonSchemaObject, MockBehavior, MockHandler, ServiceCall, Unknown } from "../contracts/index.js";
 import { contentHash } from "../contracts/index.js";
 import { matchUrl } from "../urlMatch.js";
+import { siteOf, type CallSite } from "./callsites.js";
 import { sealFixtureSet } from "./fixtures.js";
 import { endpointPattern, missingFixture } from "./missing.js";
 import { payloadCheck } from "./schema.js";
@@ -28,7 +29,7 @@ const concrete = (pattern: string, value = "1"): string => withoutOrigin(pattern
  * Brings a set up to date with the calls of a revision. Existing handlers keep their place and priority;
  * what is missing is added after them, only when its shape is known or it works on a known collection.
  */
-export function reconcileFixtures(set: FixtureSet, calls: KnownCall[]): Reconciliation {
+export function reconcileFixtures(set: FixtureSet, calls: KnownCall[], sites: readonly CallSite[] = []): Reconciliation {
   const handlers = [...set.handlers];
   const collections = { ...set.collections };
   const added: HandlerId[] = [];
@@ -60,7 +61,7 @@ export function reconcileFixtures(set: FixtureSet, calls: KnownCall[]): Reconcil
     }
     const answer = sampleAnswer(c, set);
     if (answer === undefined) {
-      const unknown = missingFixture(set.scenario.id, { method: c.method, endpoint: endpointPattern(withoutOrigin(c.urlPattern)) });
+      const unknown = missingFixture(set.scenario.id, { method: c.method, endpoint: endpointPattern(withoutOrigin(c.urlPattern)) }, "blocker", siteOf(sites, c.method, c.urlPattern)?.fragments);
       missing.set(unknown.id, unknown);
       continue;
     }
