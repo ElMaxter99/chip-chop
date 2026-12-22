@@ -1,0 +1,131 @@
+import type { AppInventory, FixtureSet, InventoryRoute } from "../contracts/index.js";
+
+export interface RouteMatch {
+  route: InventoryRoute;
+  params: Record<string, string>;
+}
+
+const PARAM = /^:([A-Za-z0-9_]+)(\?|\*)?$/;
+
+/** Routes with a page of their own: abstract layouts and pure redirects have none. */
+export const pageRoutes = (inventory: AppInventory): InventoryRoute[] => inventory.routes.filter((r) => !r.abstract && !r.redirectTo);
+
+/** Static segments win over parameters, so `/contacts/new` is not `/contacts/:id`. */
+const specificity = (route: InventoryRoute): string =>
+  route.path.split("/").map((s) => (s.includes("*") ? "2" : s.startsWith(":") ? "1" : "0")).join("");
+
+export function matchRoute(routes: readonly InventoryRoute[], path: string): RouteMatch | undefined {
+  const parts = segments(path);
+  const found = routes.flatMap((route) => {
+    const params = matchPattern(route.path, parts);
+    return params ? [{ route, params }] : [];
+  });
+  return found.sort((a, b) => (specificity(a.route) < specificity(b.route) ? -1 : specificity(a.route) > specificity(b.route) ? 1 : 0))[0];
+}
+
+const segments = (path: string): string[] => path.split(/[?#]/)[0]!.split("/").filter(Boolean);
+
+function matchPattern(pattern: string, parts: string[]): Record<string, string> | undefined {
+  const params: Record<string, string> = {};
+  const wanted = segments(pattern.replace(/\?(?=\/|$)/g, "\u0000"));
+  let i = 0;
+  for (const raw of wanted) {
+    const segment = raw.replace("\u0000", "?");
+    const [, name, mark] = PARAM.exec(segment) ?? [];
+    if (mark === "*" || segment === "**" || (segment === "*" && raw === wanted.at(-1))) {
+      if (name) params[name] = parts.slice(i).map(decode).join("/");
+      return params;
+    }
+    const part = parts[i];
+    if (part === undefined) {
+      if (mark === "?") continue;
+      return undefined;
+    }
+    if (name) params[name] = decode(part);
+    else if (segment !== "*" && segment !== decode(part)) return undefined;
+    i++;
+  }
+  return i === parts.length ? params : undefined;
+}
+
+function decode(text: string): string {
+  try { return decodeURIComponent(text); } catch { return text; }
+}
+
+/** Concrete path of a route, or undefined when a mandatory parameter has no value. */
+export function fillPath(route: InventoryRoute, values: Record<string, string | undefined>): string | undefined {
+  const parts: string[] = [];
+  for (const segment of route.path.split("/").filter(Boolean)) {
+    const [, name, mark] = PARAM.exec(segment) ?? [];
+    if (!name) { parts.push(segment); continue; }
+    const value = values[name];
+    if (value) parts.push(mark === "*" ? value.split("/").map(encodeURIComponent).join("/") : encodeURIComponent(value));
+    else if (!mark) return undefined;
+  }
+  return `/${parts.join("/")}`;
+}
+
+/**
+ * Paths to try for a route with parameters, best first: links the app itself shows, rows of the simulated
+ * data whose collection is named in the route, and the example of the inventory.
+ */
+export function candidatePaths(route: InventoryRoute, routes: readonly InventoryRoute[], seenPaths: Iterable<string>, fixtures: FixtureSet): string[] {
+  if (!route.path.includes(":")) return [route.path];
+  const exact: Record<string, string>[] = [];
+  const related: Record<string, string>[] = [];
+  const names = route.path.split("/").flatMap((s) => PARAM.exec(s)?.[1] ?? []);
+  for (const path of seenPaths) {
+    const match = matchRoute(routes, path);
+    if (!match) continue;
+    if (match.route.id === route.id) exact.push(match.params);
+    // `/contacts/:id/edit` can use the id seen in a link to `/contacts/:id`.
+    else if (route.path.startsWith(`${match.route.path}/`) && names.every((n) => match.params[n])) related.push(match.params);
+  }
+  // One link of each kind: more rows of the same list say nothing new.
+  const values = [...exact.slice(0, 1), ...related.slice(0, 1)];
+  const fromData = dataValues(route.path, fixtures);
+  if (fromData) values.push(fromData);
+  values.push(Object.fromEntries(route.params.flatMap((p) => (p.example ? [[p.name, p.example]] : []))));
+  return [...new Set(values.flatMap((v) => fillPath(route, v) ?? []))];
+}
+
+function dataValues(pattern: string, fixtures: FixtureSet): Record<string, string> | undefined {
+  const values: Record<string, string> = {};
+  const parts = pattern.split("/").filter(Boolean);
+  for (const [i, segment] of parts.entries()) {
+    const name = PARAM.exec(segment)?.[1];
+    if (!name) continue;
+    const collection = parts[i - 1];
+    const row = collection ? fixtures.collections?.[collection]?.[0] : undefined;
+    const crud = fixtures.handlers.flatMap((h) => (h.behavior.kind === "crud" && h.behavior.collection === collection ? [h.behavior.idField ?? "id"] : []))[0];
+    const value = row?.[crud ?? "id"];
+    if (typeof value === "string" || typeof value === "number") values[name] = String(value);
+  }
+  return Object.keys(values).length ? values : undefined;
+}
+
+/** Turns an address of the running app into a route path, whatever the router mode. Undefined = outside the app. */
+export function routePathOf(href: string, baseUrl: string, prefix: string): string | undefined {
+  const url = URL.parse(href);
+  const base = new URL(baseUrl);
+  if (!url || url.origin !== base.origin) return undefined;
+  const root = base.pathname.replace(/\/$/, "");
+  if (prefix) {
+    if (url.hash.startsWith(prefix)) return clean(url.hash.slice(prefix.length));
+    return url.pathname === `${root}/` || url.pathname === root || url.pathname === `${root}/index.html` ? "/" : undefined;
+  }
+  return url.pathname.startsWith(`${root}/`) || url.pathname === root ? clean(url.pathname.slice(root.length)) : undefined;
+}
+
+const clean = (path: string): string => {
+  const p = `/${path.split("?")[0]!}`.replace(/\/{2,}/g, "/");
+  return p.length > 1 ? p.replace(/\/$/, "") : p;
+};
+
+/** Address to open. `value` is a route path (`/contacts`) or what a person recorded (`/#!/contacts`, a whole URL). */
+export function urlFor(value: string, baseUrl: string, prefix: string): string {
+  const root = `${baseUrl.replace(/\/$/, "")}/`;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return value;
+  if (prefix && !/^\/?#/.test(value)) return `${root}${prefix}${value.startsWith("/") ? "" : "/"}${value}`;
+  return root + value.replace(/^\//, "");
+}
