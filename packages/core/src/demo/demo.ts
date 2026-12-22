@@ -38,7 +38,8 @@ export class DemoSession {
     const { lifecycle, baseUrl } = options.runtime;
     if (lifecycle !== "ready" || !baseUrl) throw new Error(`the runtime session is not ready (${lifecycle})`);
     if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseUrl).hostname)) throw new Error("the demo only opens apps served on this computer");
-    const browser = await chromium.launch({ headless: !options.headed, args: ISOLATED_BROWSER_ARGS });
+    // Ctrl+C is how a person ends a demo: the caller handles it and closes us, Playwright must not exit first.
+    const browser = await chromium.launch({ headless: !options.headed, handleSIGINT: false, handleSIGTERM: false, args: ISOLATED_BROWSER_ARGS });
     try {
       return new DemoSession(browser, options, await openScene(browser, options, options.fixtures, options.startPath, 1));
     } catch (error) {

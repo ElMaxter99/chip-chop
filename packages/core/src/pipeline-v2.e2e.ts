@@ -1,5 +1,6 @@
 // The v2 composition end to end on the QA app: real git, real W1 analysis, real build (W2), simulated backend (W3),
-// snapshots and comparison on disk (W5). The explorer is still W8's flow replay double until W4 is merged.
+// snapshots and comparison on disk (W5). One test uses W4's explorer, the default; the others W8's flow replay
+// double, whose states are known in advance.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { after, before, test } from "node:test";
@@ -65,4 +66,19 @@ t("prepare → capture → reuse → compare a CSS change", async () => {
   assert.deepEqual([result.report.added, result.report.removed], [[], []]);
   assert.ok(result.report.summary.visualOnly > 0, "the CSS rule changes pixels");
   assert.ok(result.files.json && result.files.markdown);
+});
+
+t("prepare → capture with the default explorer (W4), through the public pipeline", async () => {
+  const prepared = await prepareRevision({ projectDir: repo.dir, ref: "main" });
+  const result = await captureRevision({
+    projectDir: repo.dir, prepared, consent: executionConsentFor(prepared, "user"), unisolatedConsent: unisolated(prepared.revision.buildRecipeHash),
+    reuse: false, limits: { maxDurationMs: 90_000 }, ports: { chipchop: "e2e" },
+  });
+  assert.deepEqual(validateContract("snapshot", result.snapshot), []);
+  assert.equal(result.snapshot.versions.explorer, "1.0.0");
+  assert.ok(["complete", "partial"].includes(result.snapshot.status), result.snapshot.status);
+  assert.ok(result.snapshot.states.some((s) => s.kind === "page" && s.status === "verified"), "W4 reaches at least one page of the app");
+  assert.ok(result.snapshot.artifacts.some((a) => a.path.endsWith(".png")), "with captures");
+  assert.equal(result.metrics.ai.invocations.status === "measured" && result.metrics.ai.invocations.value, 0);
+  assert.equal(execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: repo.dir, encoding: "utf8" }).split("\n").filter((l) => l.startsWith("worktree ")).length, 1);
 });

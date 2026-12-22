@@ -1,6 +1,6 @@
 # Composición del motor v2 (W0)
 
-`packages/core/src/pipeline-v2.ts` es la única composición del motor v2. Une el análisis (W1), la ejecución por commit (W2), el backend simulado (W3), la exploración (W4, por puerto) y los snapshots y la comparación (W5). La resolución con IA (W6) solo se usa si alguien la pide. El consumidor (W7, la CLI y el servidor) la usa solo cuando `resolveEngineMode(config) === "v2"`. El pipeline legacy no cambia.
+`packages/core/src/pipeline-v2.ts` es la única composición del motor v2. Une el análisis (W1), la ejecución por commit (W2), el backend simulado (W3), la exploración (W4, `PlaywrightExplorer` por defecto; `ports.explorer` lo sustituye en las pruebas) y los snapshots y la comparación (W5). La resolución con IA (W6) solo se usa si alguien la pide. El consumidor (W7, la CLI y el servidor) la usa solo cuando `resolveEngineMode(config) === "v2"`. El pipeline legacy no cambia.
 
 No hay callbacks de permiso: cada paso que ejecuta código del proyecto recibe el consentimiento como argumento, así la CLI y el servidor lo piden igual.
 
@@ -24,7 +24,7 @@ Argumento `recipe` > `config.yaml` (`build`, `serve` y `branchOverrides` del ref
 
 - Sin `consent` y con algo que ejecutar: `RuntimeFailureError` `consent-missing`, con los comandos en `hint`. No arranca nada.
 - Los fallos de W2 salen tal cual. Con `isolation-unavailable` se pide `UnisolatedConsent` aparte y se repite con el mismo `recipeHash`.
-- `PipelineV2Error`: `no-adapter`, `no-recipe`, `no-explorer` (hasta que W4 se fusione no hay explorador de producción; se inyecta en `ports.explorer`) e `inconsistent-input` (fixtures editadas sin volver a sellar, o receta que no es la de la revisión).
+- `PipelineV2Error`: `no-adapter`, `no-recipe` e `inconsistent-input` (fixtures editadas sin volver a sellar, o receta que no es la de la revisión).
 
 ## Caché y reutilización
 

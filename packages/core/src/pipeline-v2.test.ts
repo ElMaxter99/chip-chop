@@ -233,12 +233,13 @@ test("captureRevision without consent fails with consent-missing and starts noth
   }
 });
 
-test("captureRevision fails with no-explorer until W4 provides one", async () => {
+test("captureRevision without an injected explorer uses W4's: a missing explorer is no longer an error", async () => {
   const t = setup();
   try {
     const p = prepared();
     const { explorer: _, ...ports } = t.ports;
-    await assert.rejects(captureRevision({ projectDir: t.projectDir, prepared: p, consent: executionConsentFor(p, "user"), ports }), (e: unknown) => e instanceof PipelineV2Error && e.code === "no-explorer");
+    // Without consent it stops at the permission, before any browser: proof that it got past choosing the explorer.
+    await assert.rejects(captureRevision({ projectDir: t.projectDir, prepared: p, ports }), (e: unknown) => e instanceof RuntimeFailureError && e.code === "consent-missing");
     assert.equal(t.runtime.requests.length, 0);
   } finally {
     t.remove();
