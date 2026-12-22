@@ -570,6 +570,46 @@ test("without system isolation nothing runs unless this recipe has its own permi
   assert.equal((await failure(refused)).code, "isolation-unavailable");
 });
 
+test("what install or build leave in the background ends with them, also without isolation", async () => {
+  withoutIsolation();
+  const dir = mkdtempSync(join(tmpdir(), "chipchop-left-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  // Detached on Windows only: elsewhere that leaves the process group, a documented limit without isolation.
+  const app = makeApp({
+    "left.mjs": 'import { appendFileSync } from "node:fs"; setInterval(() => appendFileSync(process.argv[2], "x"), 20);',
+    "leave.mjs": `import { spawn } from "node:child_process"; import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+      const beat = process.argv[2];
+      spawn(process.execPath, ["left.mjs", beat], { detached: process.platform === "win32", stdio: "ignore" }).unref();
+      while (!existsSync(beat)) await new Promise((r) => setTimeout(r, 20));
+      mkdirSync("dist", { recursive: true }); writeFileSync("dist/index.html", "ok");`,
+  });
+  const beats = [join(dir, "install"), join(dir, "build")];
+  const recipe = staticRecipe({ install: `node leave.mjs "${beats[0]}"`, build: `node leave.mjs "${beats[1]}"` });
+  const session = await start({ ...await request(app, recipe), unisolatedConsent: unisolated(recipe) });
+  await session.whenReady();
+  assert.equal(session.info().isolation, "unisolated");
+  await delay(100);
+  const sizes = beats.map((beat) => readFileSync(beat).length);
+  await delay(200);
+  assert.deepEqual(beats.map((beat) => readFileSync(beat).length), sizes, "a background process outlived its command");
+  await session.dispose();
+  assertClean(app);
+});
+
+test("commands keep their quotes, output, exit code and environment without isolation", async () => {
+  withoutIsolation();
+  const app = makeApp({
+    "echo.mjs": 'console.log("args " + JSON.stringify(process.argv.slice(2)) + " ñ€"); console.log("extra " + Object.keys(process.env).filter((k) => /^(CHIPCHOP|PSModulePath)/i.test(k))+"."); process.exit(41);',
+  });
+  const recipe = staticRecipe({ build: 'node echo.mjs "a b" "ñ&€" && node echo.mjs never || node echo.mjs last' });
+  const session = await start({ ...await request(app, recipe), unisolatedConsent: unisolated(recipe) });
+  const error = await failure(session);
+  assert.match(error.message, /código 41/);
+  const args = error.logTail.map((line) => line.trim()).filter((line) => line.startsWith("args "));
+  assert.deepEqual(args, ['args ["a b","ñ&€"] ñ€', 'args ["last"] ñ€']);
+  assert.ok(error.logTail.some((line) => line.trim() === "extra ."), error.logTail.join("\n"));
+});
+
 test("a revision without commands needs no isolation", async () => {
   withoutIsolation();
   const app = makeApp();
