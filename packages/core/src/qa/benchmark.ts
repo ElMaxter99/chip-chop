@@ -14,7 +14,7 @@ import { chipDir } from "../paths.js";
 import { prepareTarget } from "../runner.js";
 import { makeQaRepo, qaFixtureSet, qaFlows, qaInventory, qaRecipe, qaRevision, qaStaticFiles } from "./fixture.js";
 import { qaDoubles, runRevision } from "./harness.js";
-import { trackPreparation } from "./measure.js";
+import { effectiveInstall, trackPreparation } from "./measure.js";
 
 const projectNote = (label: string): string => `project: ${label}`;
 export const projectOf = (m: RunMetrics): string => m.notes?.find((n) => n.startsWith("project: "))?.slice(9) ?? "unknown";
@@ -71,7 +71,7 @@ export async function measureLegacyCompare(run: LegacyRun): Promise<RunMetrics> 
   try {
     const config = loadCatalog(run.appDir).config;
     for (const [i, ref] of [run.base, run.head].entries()) {
-      const tracker = trackPreparation(rec, config.build?.install);
+      const tracker = trackPreparation(rec, run.install ? effectiveInstall(run.appDir, ref) : undefined);
       let target;
       try {
         target = await prepareTarget({ hostAppDir: run.appDir, target: { label: labels[i]!, ref }, catalog: "auto", install: run.install, keepWorktree: false, log: (l) => { tracker.line(l); log(l); } });

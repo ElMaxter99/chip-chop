@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,12 +12,14 @@ import { adapterConformance, mockEngineConformance } from "../contracts/testing/
 import { InMemorySnapshotStore } from "../contracts/testing/fakes.js";
 import { BASE_COMMIT, REPO_ID, sampleRunMetrics, sampleSnapshot } from "../contracts/testing/fixtures.js";
 import { appendRunMetrics, createMetricsRecorder } from "../metrics/recorder.js";
+import { makeRepo } from "../demoRepo.js";
+import { prepareTarget } from "../runner.js";
 import { validateCatalogDir } from "../validate.js";
 import { artifactDifferences } from "./acceptance.js";
 import { compareBenchmarks, legacyAiMetrics, summarize } from "./benchmark.js";
 import { StatefulMockEngine } from "./doubles.js";
 import { qaPolicy } from "./harness.js";
-import { trackPreparation } from "./measure.js";
+import { effectiveInstall, trackPreparation } from "./measure.js";
 import {
   QA_REVISIONS, QA_SCENARIOS, fixturesRoot, listFiles, makeQaRepo, qaAdapterCases, qaExpected, qaFiles, qaFixtureSet, qaFlows, qaInventory, type QaRevision,
 } from "./fixture.js";
@@ -150,6 +153,36 @@ test("the npm install retry of a failed npm ci is measured as install, not as bu
   assert.deepEqual(await phases("npm ci --no-audit", "npm install --no-audit"), ["install"]);
   assert.deepEqual(await phases("npm ci --no-audit", "npm install --no-audit", "npm run build"), ["install", "build"]);
   assert.deepEqual(await phases("npm ci --no-audit", "npm run build"), ["install", "build"]);
+});
+
+test("the install time of each ref is measured with the command that ref really runs", async () => {
+  const dir = makeRepo();
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=qa", "-c", "user.email=qa@example.com", ...args], { cwd: dir, stdio: "pipe" });
+  const configure = (yaml: string) => appendFileSync(join(dir, ".chipchop", "config.yaml"), `\n${yaml}\n`);
+  try {
+    for (const [ref, install] of [["own-install", "node --version"], ["no-install", ""], ["overridden", "node --version"]] as const) {
+      git("checkout", "-q", "-b", ref, "develop");
+      configure(install ? `build: { install: "${install}", command: "node -p 1" }` : 'build: { command: "node -p 1" }');
+      git("commit", "-qam", ref);
+    }
+    git("checkout", "-q", "develop");
+    configure('build: { install: "node -p 2", command: "node -p 1" }\nbranchOverrides: { overridden: { build: { install: "node -p 3" } } }');
+
+    for (const [ref, install, expected] of [
+      ["own-install", "node --version", ["checkout", "install", "build", "boot"]],
+      ["no-install", undefined, ["checkout", "build", "boot"]],
+      ["overridden", "node -p 3", ["checkout", "install", "build", "boot"]],
+    ] as const) {
+      assert.equal(effectiveInstall(dir, ref), install, ref);
+      const rec = createMetricsRecorder({ runId: ref, engine: "legacy", command: "compare", commits: [], chipchop: "qa" });
+      const tracker = trackPreparation(rec, effectiveInstall(dir, ref));
+      const target = await prepareTarget({ hostAppDir: dir, target: { label: ref, ref }, catalog: "auto", install: true, keepWorktree: false, log: tracker.line });
+      await target.cleanup();
+      await tracker.end();
+      assert.deepEqual(rec.finish("ok").phases.map((p) => p.phase), expected, ref);
+    }
+    assert.equal(git("worktree", "list").toString().trim().split("\n").length, 1, "no checkout is left behind");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("the comparison of two runs sees a changed pixel, another encoding, other content and a missing file", () => {
