@@ -23,6 +23,7 @@ import {
 } from "./mocks/index.js";
 import { GitRuntimeProvider, RuntimeFailureError, gitSourceTree, recipeCommands, resolveRevision } from "./runtime/index.js";
 import { DiskSnapshotStore } from "./snapshots/index.js";
+import { PlaywrightExplorer } from "./explorer/index.js";
 import { ResolutionStore, createTask, type ResolutionResult, type ResolutionSession } from "./resolver/index.js";
 import type { ResolutionTask, UnknownId } from "./contracts/index.js";
 import { currentVersion } from "./updater.js";
@@ -31,7 +32,7 @@ import { readConfigOnly } from "./runner.js";
 
 // ---------- Ports ----------
 
-/** One implementation of each port. Defaults are the merged modules; `explorer` has none until W4 lands. */
+/** One implementation of each port. Defaults are the real modules (W1–W5); tests inject doubles. */
 export interface V2Ports {
   adapters?: FrameworkAdapter[];
   runtime?: RuntimeProvider;
@@ -48,7 +49,7 @@ export interface V2Ports {
   chipchop?: string;
 }
 
-export type PipelineV2ErrorCode = "no-adapter" | "no-recipe" | "no-explorer" | "inconsistent-input";
+export type PipelineV2ErrorCode = "no-adapter" | "no-recipe" | "inconsistent-input";
 
 /** A v2 step that cannot start. Runtime failures are not these: they come out as W2's `RuntimeFailureError`. */
 export class PipelineV2Error extends Error {
@@ -385,8 +386,7 @@ export async function captureRevision(options: CaptureOptions): Promise<CaptureR
   const { prepared, signal } = options;
   const fixtures = options.fixtures ?? prepared.fixtures;
   assertConsistent(prepared, fixtures);
-  if (!ports.explorer) throw new PipelineV2Error("no-explorer", "The v2 explorer is not available yet.", "Capturing needs W4; the demo already works.");
-  const explorer = ports.explorer;
+  const explorer = ports.explorer ?? new PlaywrightExplorer();
   const mockEngine = ports.mocks ?? new StatefulMockEngine({ callSites: prepared.callSites });
   const viewports = options.viewports ?? prepared.viewports;
   const limits = captureLimits(options.limits);
