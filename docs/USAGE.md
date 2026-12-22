@@ -148,6 +148,49 @@ stages:
 Providers: `claude` (Claude Code), `copilot` (GitHub Copilot CLI), `codex` (OpenAI Codex CLI, runs `codex exec --sandbox workspace-write`; log in once with `codex login`), or `custom` (any CLI, with `{prompt}` / `{model}` placeholders).
 Prompts can be replaced with `settings.promptsDir` (`discover.md`, `flows.md`, `mocks.md`, `repair.md`).
 
+## The v2 engine (in progress)
+
+Off by default. Turn it on for one project with `engine: v2` in `.chipchop/config.yaml`, or for one run with
+`CHIPCHOP_ENGINE=v2`. Without it, everything on this page works as before and the new commands only say how to enable them.
+It supports AngularJS.
+
+| Command | What it does | Runs project commands |
+| --- | --- | --- |
+| `analyze --ref <ref>` | Routes, actions and calls found in the code of the ref | never |
+| `demo --ref <ref>` | Opens the real app with a simulated backend. `r` + Enter restores the initial data; Ctrl+C ends it | yes |
+| `discover --ref <ref>` | Explores within limits (`--max-duration-ms`, `--max-states`). A partial result is not an error | yes |
+| `snapshot --ref <ref>` | Captures the ref. A complete capture of the same commit and data is reused unless you pass `--no-reuse` | if it has to capture |
+| `compare --base <ref> --head <ref>` | Captures what is missing and writes the report to `.chipchop/comparisons/` (`--mode restyle\|flow-audit`, `--format json,html,markdown`) | if it has to capture |
+| `ai resolve <id> --ref <ref>` | Answers one open question | never |
+
+`--scenario <id>` picks the example data: a file of `.chipchop/fixtures/`. `--json` prints one JSON document on stdout; progress
+and questions go to stderr. Exit codes: `0` correct, `1` failed, incomplete or with changes the mode does not accept, `2` wrong
+arguments, `130` interrupted.
+
+### Permissions
+
+1. `--authorize`: run the commands shown. The answer only counts for those exact commands.
+2. `--authorize-unisolated`: run them although this system cannot isolate them. They run as your user and could use the
+   network and write to your folder. It is only asked after an isolated run turned out to be impossible.
+3. `--authorize-ai`: send the text shown to your AI CLI.
+
+In a terminal they are asked one by one. Without one (CI), the command stops and names the missing option.
+Exploring never performs destructive actions such as deleting: they are left out of the result.
+An isolated run is not a guarantee against malicious code: the install step can use the network.
+
+### Open questions
+
+A request without a simulated answer is blocked and listed with an id (`uk_…`). To answer it:
+
+```bash
+chip-chop ai resolve uk_… --ref develop --answer answer.json          # by hand, no AI
+chip-chop ai resolve uk_… --ref develop --provider claude --max-calls 1  # shows the exact text and asks first
+```
+
+The answer of the AI is a proposal: it is only saved to `.chipchop/fixtures/` if you accept it (or pass `--save`).
+`--accept-soft-limits` accepts that the provider may exceed the limits, `--max-cost-usd` needs a provider that reports cost,
+and `--retry` asks again about code that was already asked.
+
 ## What has been tested
 
 Honest list, as of v0.1:

@@ -21,6 +21,8 @@ import { chipDir, hasHtmlReport, projectDataDir, uiDir } from "./paths.js";
 import type { StageName } from "./types.js";
 import { formatIssues, validateAgainst, validateCatalogDir } from "./validate.js";
 import { parseDocument, stringify } from "yaml";
+import { resolveEngineMode } from "./contracts/index.js";
+import { createV2Service, v2Routes, type V2Service } from "./v2/index.js";
 import { checkForUpdate, getChannel, installUpdate, normalizeChannel, setChannel } from "./updater.js";
 
 interface BranchPair { base: string; head: string }
@@ -42,7 +44,7 @@ interface Job {
 
 function jobSummary(job: Job) {
   const { id, title, status, startedAt, finishedAt, pair, workspaceId } = job;
-  const unsuccessful = status === "done" && (title === "ai" || title === "validate")
+  const unsuccessful = status === "done" && (title === "ai" || title === "validate" || title.startsWith("v2-"))
     && (job.result as { ok?: boolean } | undefined)?.ok === false;
   return { id, title, status: unsuccessful ? "failed" as const : status, cancelling: status === "running" && !!job.controller?.signal.aborted,
     canCancel: status === "running" && !!job.controller, startedAt, finishedAt, pair, workspaceId, lastLine: job.lines.at(-1) };
@@ -63,6 +65,8 @@ export interface UiOptions {
   installUpdate?: (log: (l: string) => void) => Promise<unknown>;
   /** Avisa de que un trabajo en segundo plano (capture, compare, ai, update) empieza o termina. */
   onJob?: (e: { title: string; state: "start" | "done" | "failed" | "cancelled" }) => void;
+  /** Servicio del flujo nuevo (`engine: v2`). Las pruebas pasan uno con dobles. */
+  v2?: V2Service;
 }
 
 export async function startUi(appDir: string, port = 0, options: UiOptions = {}): Promise<UiServer> {
@@ -136,6 +140,17 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
     return false;
   };
 
+  // The new flow: none of it exists for a project that uses the legacy engine.
+  const engineMode = () => { try { return resolveEngineMode(readConfigOnly(appDir)); } catch { return resolveEngineMode(undefined); } };
+  let v2: { service: V2Service; handle: ReturnType<typeof v2Routes> } | undefined;
+  const v2Flow = () => {
+    if (!v2) {
+      const service = options.v2 ?? createV2Service(appDir);
+      v2 = { service, handle: v2Routes(service, { send, body, start: (title, work) => start(title, work).id }) };
+    }
+    return v2;
+  };
+
   const reportsRoot = join(chipDir(appDir), "reports");
   const server = createServer(async (req, res) => {
     try {
@@ -147,7 +162,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
       const cookieOk = (req.headers.cookie ?? "").split(/;\s*/).includes(`cc=${token}`);
       const authed = u.searchParams.get("token") === token || req.headers["x-chipchop-token"] === token || cookieOk;
 
-      if (req.method === "GET" && (u.pathname === "/" || /^\/(app\.js|workspaces\.js|ai-editor\.js|update-modal\.js|run-modal\.js|icons\/[\w.-]+|style\.css|favicon\.svg|index\.html|fonts\/[\w.-]+)$/.test(u.pathname))) {
+      if (req.method === "GET" && (u.pathname === "/" || /^\/(app\.js|workspaces\.js|ai-editor\.js|v2\.js|update-modal\.js|run-modal\.js|icons\/[\w.-]+|style\.css|favicon\.svg|index\.html|fonts\/[\w.-]+)$/.test(u.pathname))) {
         const rel = u.pathname === "/" ? "index.html" : u.pathname.slice(1);
         const f = resolve(uiDir, rel);
         if (!f.startsWith(uiDir + sep) || !exists(f)) return void send(res, 404, { error: "not found" });
@@ -166,6 +181,8 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
         res.writeHead(200, { "content-type": MIME[type] ?? "application/octet-stream", ...session }).end(readFileSync(file));
         return;
       }
+
+      if (/^\/(?:api\/)?v2\//.test(u.pathname) && engineMode() === "v2" && await v2Flow().handle(req, res, u)) return;
 
       if (u.pathname === "/api/project" && req.method === "GET") {
         const refs = (() => {
@@ -188,7 +205,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
         const initialized = hasCatalog(appDir);
         const detection = detectFramework(appDir);
         const framework = (() => { try { return readConfigOnly(appDir)?.framework; } catch { return undefined; } })();
-        return void send(res, 200, { appDir, projectName, version: currentVersion(), hasCatalog: initialized, detection, framework, counts, refs, reports, branchPair, jobs: [...recent.values()].map(jobSummary) });
+        return void send(res, 200, { appDir, projectName, engine: engineMode(), version: currentVersion(), hasCatalog: initialized, detection, framework, counts, refs, reports, branchPair, jobs: [...recent.values()].map(jobSummary) });
       }
       if (u.pathname === "/api/project/branches" && req.method === "PUT") {
         const { side, ref } = await body(req);
@@ -458,6 +475,7 @@ export async function startUi(appDir: string, port = 0, options: UiOptions = {})
       const stopped = new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections?.(); });
       current?.controller?.abort();
       await current?.settled;
+      await v2?.service.close();
       await stopped;
     })()),
   };
