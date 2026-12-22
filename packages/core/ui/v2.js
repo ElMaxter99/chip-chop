@@ -198,7 +198,9 @@
       $("capture").onclick = act(async () => {
         const again = !!data.snapshot;
         const result = await run(`Explorar ${plan.ref}`, "capture", () => ({ plan: plan.plan, permissions: granted[plan.plan], reuse: !again }));
-        if (result) await refresh();
+        if (!result) return;
+        await refresh();
+        if (result.keptPrevious) showFailure({ message: "La exploración nueva no se completó.", hint: `Se conservan las capturas completas anteriores, que son las que ves. La nueva: ${result.coverage}.` });
       });
     }
     function drawViews() {

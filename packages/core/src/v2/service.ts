@@ -270,6 +270,14 @@ export class V2Service {
     const capture = async (side: "base" | "head"): Promise<CaptureResult> => done.get(sides[side].plan) ?? this.capture(sides[side].plan, sides[side].permissions, controls);
     const captures = { base: await capture("base"), head: await capture("head") };
     controls.signal?.throwIfAborted();
+    // The store keeps an older complete capture rather than an incomplete new one. Comparing by key would then use the old one unnoticed.
+    const kept = (["base", "head"] as const).filter((side) => captures[side].published?.published === false && captures[side].snapshot.status !== "complete");
+    if (kept.length) {
+      throw new V2Error({
+        code: "error", message: `La captura nueva de ${kept.map((side) => this.permission(sides[side].plan).ref).join(" y ")} no se completó, así que no se ha comparado.`,
+        hint: "Se conserva la captura completa anterior. Para compararla, repite sin forzar una captura nueva (sin --no-reuse).",
+      });
+    }
     const fixtures = { base: this.find(sides.base.plan).fixtures, head: this.find(sides.head.plan).fixtures };
     const result = await compareSnapshots({
       projectDir: this.projectDir, base: captures.base.snapshot.key, head: captures.head.snapshot.key, fixtures, ...(controls.formats ? { formats: controls.formats } : {}),

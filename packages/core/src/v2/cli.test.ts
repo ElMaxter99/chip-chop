@@ -118,6 +118,12 @@ test("compare asks for both refs at once, before capturing any", async (t) => {
     e instanceof V2Error && e.failure.permissions?.map((p) => p.ref).join() === "main,css");
 });
 
+test("a forced capture that does not finish is not replaced by the older complete one", async (t) => {
+  const { service } = setup(t, { capture: async () => ({ snapshot: { ...sampleSnapshot(), status: "partial" }, published: { published: false, reason: "kept-existing-complete", path: "." }, reused: false, unknowns: [] }) });
+  await assert.rejects(run(service, "compare", { base: "main", head: "css", authorize: true, "no-reuse": true }, terminal().io), (e: unknown) =>
+    e instanceof V2Error && /main y css no se completó/.test(e.failure.message) && /--no-reuse/.test(e.failure.hint!));
+});
+
 /** The question that the demo raises when the reports view asks for something without an answer. */
 async function raise(repo: { dir: string }, service: V2Service): Promise<Unknown> {
   const prepared = await testEngine({ flows: [] }).prepareRevision({ projectDir: repo.dir, ref: "main", scenario: "missing-endpoint" });
