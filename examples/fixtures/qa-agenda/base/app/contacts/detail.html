@@ -1,0 +1,15 @@
+<p role="alert" data-testid="detail-error" ng-if="vm.error">{{vm.error}}</p>
+<section ng-if="vm.contact">
+  <h1>{{vm.contact.name}}</h1>
+  <div role="tablist">
+    <button role="tab" data-testid="data" data-default-tab aria-selected="{{vm.tab === 'data'}}" ng-click="vm.tab = 'data'">Datos</button>
+    <button role="tab" data-testid="notes" aria-selected="{{vm.tab === 'notes'}}" ng-click="vm.showNotes()">Notas</button>
+  </div>
+  <p ng-if="vm.tab === 'data'">Teléfono: {{vm.contact.phone}}</p>
+  <ul ng-if="vm.tab === 'notes'"><li ng-repeat="note in vm.notes track by note.id">{{note.text}}</li></ul>
+  <p>
+    <button data-testid="edit-contact" ui-sref="app.contacts.detail.edit">Editar</button>
+    <button data-testid="delete-contact" ng-click="vm.askDelete()">Eliminar</button>
+  </p>
+  <delete-dialog ng-if="vm.confirming" name="vm.contact.name" on-cancel="vm.cancelDelete()" on-confirm="vm.remove()"></delete-dialog>
+</section>

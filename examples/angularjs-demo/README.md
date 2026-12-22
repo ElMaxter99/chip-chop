@@ -7,6 +7,8 @@ A small AngularJS 1.8 app ("Vault") used to test chip-chop end to end on a real 
   delete and share dialogs (`ng-if`, `role="dialog"`), a `$interval` clock (masked) and an external banner image.
 - AngularJS and `angular-route` come from npm (`package.json`); `build.mjs` copies them into `vendor/` during the
   build, exactly like a real app's build step. Nothing from AngularJS is committed.
+- `@uirouter/angularjs` is not used by this demo: it is here so that one install also serves
+  [`examples/fixtures/qa-agenda`](../fixtures/qa-agenda/README.md).
 
 | Folder | What it is |
 | --- | --- |

@@ -1,0 +1,25 @@
+{
+  "description": "Añade la ruta /settings con su controlador, su plantilla y su enlace.",
+  "replace": [
+    {
+      "file": "app/app.routes.js",
+      "from": "      // Future state:",
+      "to": "      .state(\"app.settings\", {\n        url: \"/settings\",\n        templateUrl: \"app/settings/settings.html\",\n        controller: \"SettingsController as vm\"\n      })\n      // Future state:"
+    },
+    {
+      "file": "app/layout/layout.controller.js",
+      "from": "label: \"Estadísticas\" }",
+      "to": "label: \"Estadísticas\" },\n      { state: \"app.settings\", label: \"Ajustes\" }"
+    },
+    {
+      "file": "index.html",
+      "from": "  <script src=\"app/reports/reports.controller.js\"></script>",
+      "to": "  <script src=\"app/reports/reports.controller.js\"></script>\n  <script src=\"app/settings/settings.controller.js\"></script>"
+    },
+    {
+      "file": "build.files.json",
+      "from": "  \"app/stats/stats.module.js\"",
+      "to": "  \"app/settings/settings.controller.js\",\n  \"app/settings/settings.html\",\n  \"app/stats/stats.module.js\""
+    }
+  ]
+}

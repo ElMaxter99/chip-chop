@@ -1,0 +1,29 @@
+{
+  "description": "Retira la ruta /reports con su controlador, su plantilla y su enlace.",
+  "replace": [
+    {
+      "file": "app/app.routes.js",
+      "from": "      .state(\"app.reports\", {\n        url: \"/reports\",\n        templateUrl: \"app/reports/reports.html\",\n        controller: \"ReportsController as vm\"\n      })\n",
+      "to": ""
+    },
+    {
+      "file": "app/layout/layout.controller.js",
+      "from": "      { state: \"app.reports\", label: \"Informes\" },\n",
+      "to": ""
+    },
+    {
+      "file": "index.html",
+      "from": "  <script src=\"app/reports/reports.controller.js\"></script>\n",
+      "to": ""
+    },
+    {
+      "file": "build.files.json",
+      "from": "  \"app/reports/reports.controller.js\",\n  \"app/reports/reports.html\",\n",
+      "to": ""
+    }
+  ],
+  "delete": [
+    "app/reports/reports.controller.js",
+    "app/reports/reports.html"
+  ]
+}

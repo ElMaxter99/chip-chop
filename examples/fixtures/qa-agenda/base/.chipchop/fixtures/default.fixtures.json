@@ -1,0 +1,229 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "qa-agenda-default",
+  "scenario": {
+    "id": "default",
+    "title": "Usuario con tres contactos"
+  },
+  "seed": 7,
+  "clock": {
+    "fixedTime": "2026-01-15T09:00:00.000Z",
+    "timezone": "Europe/Madrid"
+  },
+  "locale": "es-ES",
+  "session": {
+    "kind": "fictitious-user",
+    "user": {
+      "id": "u-1",
+      "name": "Ana Prueba"
+    },
+    "storage": {
+      "sessionStorage": {
+        "agenda.session": "fake-session"
+      }
+    }
+  },
+  "handlers": [
+    {
+      "id": "auth-login",
+      "match": {
+        "method": "POST",
+        "urlPattern": "/api/login"
+      },
+      "behavior": {
+        "kind": "static",
+        "response": {
+          "status": 200,
+          "json": {
+            "token": "fake-session"
+          }
+        }
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "contacts-list",
+      "match": {
+        "method": "GET",
+        "urlPattern": "/api/contacts"
+      },
+      "behavior": {
+        "kind": "crud",
+        "collection": "contacts",
+        "operation": "list"
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "contacts-get",
+      "match": {
+        "method": "GET",
+        "urlPattern": "/api/contacts/:id"
+      },
+      "behavior": {
+        "kind": "crud",
+        "collection": "contacts",
+        "operation": "get",
+        "idParam": "id"
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "contacts-create",
+      "match": {
+        "method": "POST",
+        "urlPattern": "/api/contacts"
+      },
+      "behavior": {
+        "kind": "crud",
+        "collection": "contacts",
+        "operation": "create"
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "contacts-update",
+      "match": {
+        "method": "PUT",
+        "urlPattern": "/api/contacts/:id"
+      },
+      "behavior": {
+        "kind": "crud",
+        "collection": "contacts",
+        "operation": "update",
+        "idParam": "id"
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "contacts-delete",
+      "match": {
+        "method": "DELETE",
+        "urlPattern": "/api/contacts/:id"
+      },
+      "behavior": {
+        "kind": "crud",
+        "collection": "contacts",
+        "operation": "delete",
+        "idParam": "id"
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "contact-notes",
+      "match": {
+        "method": "GET",
+        "urlPattern": "/api/contacts/:id/notes"
+      },
+      "behavior": {
+        "kind": "static",
+        "response": {
+          "status": 200,
+          "json": [
+            {
+              "id": "n-1",
+              "text": "Prefiere que la llamen por la tarde"
+            }
+          ]
+        }
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "stats",
+      "match": {
+        "method": "GET",
+        "urlPattern": "/api/stats"
+      },
+      "behavior": {
+        "kind": "static",
+        "response": {
+          "status": 200,
+          "json": {
+            "total": 3
+          }
+        }
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "settings",
+      "match": {
+        "method": "GET",
+        "urlPattern": "/api/settings"
+      },
+      "behavior": {
+        "kind": "static",
+        "response": {
+          "status": 200,
+          "json": {
+            "language": "es"
+          }
+        }
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "reports",
+      "match": {
+        "method": "GET",
+        "urlPattern": "/api/reports/*"
+      },
+      "behavior": {
+        "kind": "static",
+        "response": {
+          "status": 200,
+          "json": {
+            "created": 3
+          }
+        }
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    }
+  ],
+  "collections": {
+    "contacts": [
+      {
+        "id": "c-001",
+        "name": "Lucía Ejemplo",
+        "phone": "600 000 001"
+      },
+      {
+        "id": "c-002",
+        "name": "Marcos Ficticio",
+        "phone": "600 000 002"
+      },
+      {
+        "id": "c-003",
+        "name": "Irene Inventada",
+        "phone": "600 000 003"
+      }
+    ]
+  },
+  "resetPolicy": "per-flow",
+  "synthetic": true,
+  "origin": "manual",
+  "evidence": [],
+  "contractHash": "sha256:d4e90bee4e438f4e3deaffa9a013e86f883b5c7aa86545a2bf9b0cc0f4c34b14",
+  "fixtureHash": "sha256:9c0a40a67d71c8b3177bc70ad756dd47b373e516813ab82624231c34431f7f76"
+}

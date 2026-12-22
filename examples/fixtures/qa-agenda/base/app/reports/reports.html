@@ -1,0 +1,7 @@
+<h1>Informes</h1>
+<select data-testid="report-kind" aria-label="Periodo" ng-model="vm.kind" ng-change="vm.load()">
+  <option value="monthly">Mensual</option>
+  <option value="yearly">Anual</option>
+</select>
+<p role="alert" data-testid="report-error" ng-if="vm.error">{{vm.error}}</p>
+<p ng-if="vm.report">Contactos creados: {{vm.report.created}}</p>

@@ -1,0 +1,9 @@
+<main>
+  <h1>Entrar</h1>
+  <form ng-submit="vm.submit()">
+    <label>Usuario <input data-testid="user" ng-model="vm.user" required></label>
+    <label>Contraseña <input data-testid="password" type="password" ng-model="vm.password" required></label>
+    <button data-testid="login" type="submit">Entrar</button>
+  </form>
+  <p role="alert" data-testid="login-error" ng-if="vm.error">{{vm.error}}</p>
+</main>

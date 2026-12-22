@@ -1,0 +1,10 @@
+{
+  "description": "El build no termina nunca: sirve para cancelarlo a mitad.",
+  "replace": [
+    {
+      "file": "build.mjs",
+      "from": "rmSync(\"dist\", { recursive: true, force: true });",
+      "to": "console.log(\"build waiting\");\nsetInterval(() => {}, 1000);\nrmSync(\"dist\", { recursive: true, force: true });"
+    }
+  ]
+}

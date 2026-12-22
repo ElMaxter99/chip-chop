@@ -1,0 +1,10 @@
+{
+  "description": "build.files.json nombra un archivo que no existe: el build termina con código 1.",
+  "replace": [
+    {
+      "file": "build.files.json",
+      "from": "  \"app/stats/stats.module.js\"",
+      "to": "  \"app/stats/stats.module.js\",\n  \"app/export/export.controller.js\""
+    }
+  ]
+}

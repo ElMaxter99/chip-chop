@@ -1,0 +1,6 @@
+<h1>{{vm.title}}</h1>
+<form ng-submit="vm.save()">
+  <label>Nombre <input data-testid="name" ng-model="vm.contact.name" required></label>
+  <label>Teléfono <input data-testid="phone" ng-model="vm.contact.phone"></label>
+  <button data-testid="save-contact" type="submit">Guardar</button>
+</form>
