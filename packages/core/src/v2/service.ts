@@ -8,14 +8,12 @@ import type {
   ComparisonReport, ExecutionConsent, ExplorationLimits, FixtureSet, MockHandler, PipelineEvent, ReportFormat, ResolutionTask, RevisionSnapshot,
   RuntimeSessionInfo, UnisolatedConsent, Unknown, UnknownId, UnknownResolver, UsageReport,
 } from "../contracts/index.js";
-import { appendRunMetrics, createMetricsRecorder } from "../metrics/recorder.js";
 import { loadFixtureSets } from "../mocks/index.js";
 import { CliResolver, ResolutionSession, ResolutionStore, canAskAi, createTask, type ResolutionResult } from "../resolver/index.js";
 import { buildPrompt } from "../resolver/prompt.js";
 import { gitSourceTree } from "../runtime/index.js";
 import { DiskSnapshotStore } from "../snapshots/index.js";
 import { matchUrl } from "../urlMatch.js";
-import { currentVersion } from "../updater.js";
 import type { CaptureResult, PreparedRevision, RevisionDemo, V2Engine } from "./engine.js";
 import { V2Error, toFailure, type PermissionRequest } from "./failure.js";
 import { HANDLER_SCHEMA, checkHandler, handlerDraft, saveHandler } from "./scenarios.js";
@@ -270,8 +268,8 @@ export class V2Service {
     const capture = async (side: "base" | "head"): Promise<CaptureResult> => done.get(sides[side].plan) ?? this.capture(sides[side].plan, sides[side].permissions, controls);
     const captures = { base: await capture("base"), head: await capture("head") };
     controls.signal?.throwIfAborted();
-    // The store keeps an older complete capture rather than an incomplete new one. Comparing by key would then use the old one unnoticed.
-    const kept = (["base", "head"] as const).filter((side) => captures[side].published?.published === false && captures[side].snapshot.status !== "complete");
+    // Asked to capture again, but the store kept an older complete capture because the new one is not: comparing would use the old one unnoticed.
+    const kept = controls.reuse === false ? (["base", "head"] as const).filter((side) => captures[side].published?.published === false) : [];
     if (kept.length) {
       throw new V2Error({
         code: "error", message: `La captura nueva de ${kept.map((side) => this.permission(sides[side].plan).ref).join(" y ")} no se completó, así que no se ha comparado.`,
@@ -328,7 +326,8 @@ export class V2Service {
   async askAi(id: string, unknownId: UnknownId, permission: AiPermission, controls: RunControls = {}): Promise<AiAnswer> {
     const { plan, unknown } = this.question(id, unknownId);
     const { signal, onEvent } = controls;
-    const task = await this.task(plan, unknown, signal);
+    // The same checks as the preview: there is code to show and it is the code of this revision.
+    await this.task(plan, unknown, signal);
     const resolver = await this.resolver(permission, signal);
     const session = new ResolutionSession({
       resolver, store: this.answers, acceptSoftBudget: permission.acceptSoftBudget, ...(onEvent ? { onEvent } : {}),
@@ -337,18 +336,13 @@ export class V2Service {
         ...(permission.maxCostUsd !== undefined ? { maxCostUsd: permission.maxCostUsd } : {}), grantedAt: new Date().toISOString(),
       },
     });
-    const { revision } = plan.prepared;
-    const metrics = createMetricsRecorder({ runId: randomUUID(), engine: "v2", command: "ai-resolve", repoId: revision.repoId, commits: [revision.commit], chipchop: currentVersion() });
-    const [result] = await metrics.phase("ai-resolve", () => session.run([task], { ...(signal ? { signal } : {}), ...(permission.retry ? { authorized: [unknownId] } : {}) }));
-    const { invocations, usage } = session.totals();
+    const { results: [result], tasks: [task] } = await this.options.engine.resolveUnknowns({
+      projectDir: this.projectDir, revision: plan.prepared.revision, unknowns: [unknown], session, ...(permission.retry ? { authorized: [unknownId] } : {}), ...(signal ? { signal } : {}),
+    });
     const outcome = result && "outcome" in result ? result.outcome : undefined;
-    if (invocations) {
-      metrics.setAi(invocations, usage);
-      appendRunMetrics(storageLayout(this.projectDir).metrics.runs, metrics.finish(outcome?.kind === "resolved" ? "ok" : outcome?.kind === "cancelled" ? "cancelled" : "failed"));
-    }
     if (outcome?.kind === "cancelled") throw new DOMException("cancelled", "AbortError");
     if (!result || "skipped" in result) return { result: "skipped", reason: SKIPPED[result?.skipped ?? "not-open"] };
-    if (outcome?.kind === "resolved") {
+    if (outcome?.kind === "resolved" && task) {
       const handler = checkHandler(outcome.output);
       this.proposals.set(`${id} ${unknownId}`, { handler, task, session });
       return { result: "proposal", handler, cached: outcome.cached, usage: outcome.usage };
@@ -467,12 +461,22 @@ export class V2Service {
       .sort((a, b) => b!.finishedAt.localeCompare(a!.finishedAt))[0];
   }
 
-  /** `current`: raised with the answers the plan has now, so an answer that was meant to solve it did not. */
+  /**
+   * `current`: raised with the answers the plan has now, so an answer that was meant to solve it did not. Questions about
+   * the code are raised by the analysis whatever the answers say, so for them only the person's answer counts.
+   */
   private remember(plan: Plan, raised: Unknown[], current = false): void {
     for (const unknown of raised) {
-      if (current || !plan.unknowns.has(unknown.id)) plan.unknowns.set(unknown.id, unknown);
+      const stored = this.answers.unknown(unknown.id);
       // On disk too, so `ai resolve <id>` finds what a demo or a capture raised.
-      if (!this.answers.unknown(unknown.id)) this.answers.saveUnknown(unknown);
+      if (!stored) this.answers.saveUnknown(unknown);
+      const previous = plan.unknowns.get(unknown.id);
+      const observed = unknown.category === "missing-fixture" || unknown.category === "response-shape";
+      if (previous && (!current || (!observed && previous.status !== "open"))) continue;
+      // `resolved-ai` in the store may be a proposal that nobody saved: it is still open.
+      const closed = unknown.status === "dismissed" || unknown.status === "unsupported";
+      const answered = !observed && stored?.status === "resolved-manual" && stored.contextHash === unknown.contextHash;
+      plan.unknowns.set(unknown.id, { ...unknown, status: closed ? unknown.status : answered ? "resolved-manual" : "open" });
     }
   }
 

@@ -7,6 +7,7 @@ import { DemoSession } from "../demo/index.js";
 import { StatefulMockEngine, callSites, demoNetworkPolicy, loadFixtureSets } from "../mocks/index.js";
 import { qaRecipe } from "../qa/fixture.js";
 import { qaDoubles, runRevision } from "../qa/harness.js";
+import { createTask } from "../resolver/index.js";
 import { GitRuntimeProvider, RuntimeFailureError, gitSourceTree, recipeCommands, resolveRevision } from "../runtime/index.js";
 import { DiskSnapshotStore } from "../snapshots/index.js";
 import type { PreparedRevision, V2Engine } from "./engine.js";
@@ -80,6 +81,12 @@ export function testEngine({ flows, isolates = true }: TestEngineOptions): V2Eng
       signal?.throwIfAborted();
       if (!result.snapshot) throw new RuntimeFailureError(result.failure!);
       return { snapshot: result.snapshot, ...(result.published ? { published: result.published } : {}), reused: false, unknowns: result.exploration!.unknowns };
+    },
+
+    async resolveUnknowns({ projectDir, revision, unknowns, session, authorized, signal }) {
+      const tree = await gitSourceTree(projectDir, revision.commit);
+      const tasks = (await Promise.all(unknowns.map((u) => createTask(u, tree)))).filter((task) => !!task);
+      return { tasks, results: await session.run(tasks, { ...(authorized ? { authorized } : {}), ...(signal ? { signal } : {}) }) };
     },
   };
 }

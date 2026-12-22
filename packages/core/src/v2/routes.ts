@@ -76,7 +76,7 @@ export function v2Routes(service: V2Service, host: V2Host) {
     "demo/close": async () => { await service.closeDemo(); return demoBody(undefined); },
     capture: ({ plan, permissions: given, reuse }) => job("v2-capture", async (controls) => {
       const { snapshot, reused, published } = await service.capture(String(plan), permissions(given), { ...controls, reuse: reuse !== false });
-      return { status: snapshot.status, reused, keptPrevious: published?.published === false, coverage: describeCoverage(snapshot.coverage) };
+      return { status: snapshot.status, reused, keptPrevious: reuse === false && published?.published === false, coverage: describeCoverage(snapshot.coverage) };
     }),
     compare: ({ base, head, mode, permissions: given }) => {
       if (!isText(base) || !isText(head) || base === head) throw new V2Error({ code: "invalid-answer", message: "Elige dos revisiones distintas." });

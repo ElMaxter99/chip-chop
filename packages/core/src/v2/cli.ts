@@ -161,6 +161,7 @@ export async function runV2Command(command: V2Command, service: V2Service, o: Op
       ...(published?.published === false ? ["Se conservan las capturas completas que ya había de este commit."] : []), ...unknownLines(unknowns),
     ]);
     // Exploring stops at its limits by design; a snapshot is expected to be whole.
+    if (command.name === "snapshot" && command.reuse === false && published?.published === false) return 1;
     return snapshot.status === "complete" || (command.name === "discover" && snapshot.status === "partial") ? 0 : 1;
   }
 

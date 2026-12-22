@@ -69,7 +69,7 @@ test("analyzing runs nothing; the demo says which commands need permission", asy
 test("nothing is sent to an AI without its own permission", async (t) => {
   const { call, job, resolver } = await serve(t);
   const { plan } = (await job("/api/v2/analyze", { ref: "main" })).result;
-  const unknown = plan.unknowns.find((u: { canAskAi: boolean }) => u.canAskAi);
+  const unknown = plan.unknowns.find((u: { canAskAi: boolean; summary: string }) => u.canAskAi && /reports/.test(u.summary));
   const ask = { plan: plan.plan, unknown: unknown.id, provider: "fake", maxCalls: 1, acceptSoftBudget: true };
   assert.match((await call("/api/v2/unknowns/preview", ask)).json().prompt, /reports/);
   assert.equal((await call("/api/v2/unknowns/ask", ask)).status, 403);

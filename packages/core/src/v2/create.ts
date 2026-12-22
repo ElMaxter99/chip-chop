@@ -21,5 +21,6 @@ export const createV2Service = (projectDir: string): V2Service => new V2Service(
     prepareRevision: async (input) => (await engine()).prepareRevision(input),
     openRevisionDemo: async (input) => (await engine()).openRevisionDemo(input),
     captureRevision: async (input) => (await engine()).captureRevision(input),
+    resolveUnknowns: async (input) => (await engine()).resolveUnknowns(input),
   },
 });

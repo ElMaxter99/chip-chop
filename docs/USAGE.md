@@ -176,6 +176,7 @@ arguments, `130` interrupted.
 3. `--authorize-ai`: send the text shown to your AI CLI.
 
 In a terminal they are asked one by one. Without one (CI), the command stops and names the missing option.
+Exploring never performs destructive actions such as deleting: they are left out of the result.
 An isolated run is not a guarantee against malicious code: the install step can use the network.
 
 ### Open questions
