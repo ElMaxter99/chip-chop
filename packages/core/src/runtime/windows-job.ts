@@ -43,15 +43,20 @@ public static class ChipChopJob {
   }
 }`;
 
-/** PowerShell adds PSModulePath to its own environment; the command must not see a difference. */
-const script = `$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
+// Only .NET calls, no cmdlets: with the empty profile of the commands, the first cmdlet (Add-Type
+// included) makes PowerShell index every installed module, which took over 20 s; this takes 0.1 s.
+// PowerShell adds PSModulePath to its own environment; the command must not see it.
+const script = `$ErrorActionPreference = 'Stop'
 $command = $env:${variable}
-Add-Type -TypeDefinition @'
+$options = [System.CodeDom.Compiler.CompilerParameters]::new()
+$options.GenerateInMemory = $true
+[void]$options.ReferencedAssemblies.Add('System.dll')
+$built = [Microsoft.CSharp.CSharpCodeProvider]::new().CompileAssemblyFromSource($options, @'
 ${source}
-'@
-Remove-Item Env:${variable}
-Remove-Item Env:PSModulePath -ErrorAction SilentlyContinue
-[ChipChopJob]::Run($env:ComSpec, $command)
+'@)
+[Environment]::SetEnvironmentVariable('${variable}', $null)
+[Environment]::SetEnvironmentVariable('PSModulePath', $null)
+[void]$built.CompiledAssembly.GetType('ChipChopJob').GetMethod('Run').Invoke($null, @($env:ComSpec, $command))
 exit 1`;
 
 function launch(command: string): Launch {
