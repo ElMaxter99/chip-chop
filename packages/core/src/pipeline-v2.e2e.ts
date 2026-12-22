@@ -113,6 +113,7 @@ t("automatic exploration detects the changed save destination on Agenda QA", asy
   const html = readFileSync(result.files.html!, "utf8");
   assert.match(html, /Cobertura por revisión/);
   assert.match(html, /Transiciones con otro resultado/);
+  assert.match(html, /main \([0-9a-f]+\) → \/contacts\/:id · nav-changed/);
 });
 
 t("an imported AngularJS app without fixtures uses documented shapes and leaves other calls unknown", async () => {

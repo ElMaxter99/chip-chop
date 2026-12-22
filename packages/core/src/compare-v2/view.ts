@@ -71,8 +71,19 @@ export class ReportView {
     const baseId = transitionId(baseFrom, head.action);
     const base = this.sources?.base.transitions.find((t) => t.id === baseId);
     if (!base) return this.transitionName(id);
-    const result = (t: ObservedTransition) => t.to ? this.stateName(t.to) : t.outcome.kind;
-    return `${this.stateName(head.from)} · ${head.action.kind} ${locatorKey(head.action.locator)} · ${this.ref("base")} → ${result(base)} · ${this.ref("head")} → ${result(head)}`;
+    const result = (t: ObservedTransition, side: SideName): string => {
+      if (!t.to) return t.outcome.kind;
+      const state = this.sources?.[side].states.find((s) => s.id === t.to);
+      if (!state?.route || !state.routeParams) return this.stateName(t.to);
+      // A state may first have been captured with a different example id than the transition used.
+      const params = Object.entries(state.routeParams);
+      const route = state.route.split("/").map(segment => {
+        const param = params.find(([, value]) => segment === value || segment === encodeURIComponent(value));
+        return param ? `:${param[0]}` : segment;
+      }).join("/");
+      return state.variant === "default" ? route : `${route} · ${state.variant}`;
+    };
+    return `${this.stateName(head.from)} · ${head.action.kind} ${locatorKey(head.action.locator)} · ${this.ref("base")} → ${result(base, "base")} · ${this.ref("head")} → ${result(head, "head")}`;
   }
 
   mermaid(): string {
