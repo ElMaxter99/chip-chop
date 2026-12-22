@@ -18,6 +18,7 @@ import { gitSourceTree } from "./git-tree.js";
 import { createRedactor } from "./redact.js";
 import { exposePort, openSandbox, type Sandbox } from "./sandbox.js";
 import { confirmStaticFiles } from "./static-resources.js";
+import { openWindowsJob, type WindowsJob } from "./windows-job.js";
 
 export interface GitRuntimeOptions {
   /** Names of extra host variables for the install command only, e.g. a private registry token. */
@@ -103,6 +104,7 @@ export class GitRuntimeSession implements RuntimeSession {
   private worktree: string | undefined;
   private home: string | undefined;
   private sandbox: Sandbox | undefined;
+  private job?: WindowsJob;
   private server: RunningCommand | undefined;
   private cancelReason = "Arranque cancelado.";
   private readonly closers: (() => Promise<void>)[] = [];
@@ -370,6 +372,9 @@ export class GitRuntimeSession implements RuntimeSession {
     }
     this.isolationLevel = "unisolated";
     this.log("Aviso: ejecución SIN aislamiento, autorizada para esta receta. Los comandos corren con tu usuario y podrían usar la red o escribir en tu checkout.");
+    if (process.platform !== "win32") return;
+    this.job = await openWindowsJob(this.signal);
+    if (!this.job) this.log("Aviso: este Windows no permite agrupar los procesos de cada comando. Lo que dejen en segundo plano al terminar puede seguir en marcha.");
   }
 
   private mayRunUnisolated(): boolean {
@@ -401,7 +406,7 @@ export class GitRuntimeSession implements RuntimeSession {
     await this.phase(phase, async () => {
       const cwd = await this.commandCwd(worktree);
       this.log(`$ ${command}`);
-      const result = await runCommand(this.sandbox?.launch(command, cwd, { network: phase === "install" }) ?? command, {
+      const result = await runCommand(this.sandbox?.launch(command, cwd, { network: phase === "install" }) ?? this.job?.launch(command) ?? command, {
         cwd, env: this.environment(phase), redact: this.redact, log: this.log, signal: this.signal, timeoutMs,
       });
       if (result === "timeout") throw new Failure(code, `«${command}» no terminó en ${Math.round(timeoutMs / 1000)} s.`, "Comprueba que el comando termina solo y no deja un servidor en marcha.");
@@ -437,7 +442,7 @@ export class GitRuntimeSession implements RuntimeSession {
       const command = serve.command.replaceAll("{port}", String(port));
       const baseUrl = serve.url.replace("{port}", String(port)).replace(/\/+$/, "");
       const cwd = await this.commandCwd(root);
-      let launch: Parameters<typeof startCommand>[0] = command;
+      let launch: Parameters<typeof startCommand>[0] = this.job?.launch(command) ?? command;
       if (this.sandbox) {
         const socket = join(this.home!, "app.sock");
         launch = this.sandbox.launch(command, cwd, { network: false, expose: { socket, port } });

@@ -15,8 +15,8 @@ export interface RunningCommand {
   /** Set as soon as the command has ended. */
   result(): CommandResult | undefined;
   /**
-   * Stops the whole process tree. On Linux and macOS also what a finished command left in the
-   * background; on Windows that survives, because the tree cannot be followed once its root is gone.
+   * Stops the whole process tree, also what a finished command left in the background. On Windows
+   * that last part needs the command to run in a job (windows-job.ts), which ends with it.
    */
   stop(): Promise<void>;
 }
@@ -61,7 +61,7 @@ export function startCommand(command: string | Launch, options: { cwd: string; e
   const common = { cwd: options.cwd, env: options.env, detached: process.platform !== "win32", windowsHide: true };
   const child = typeof command === "string"
     ? spawn(command, { ...common, shell: true, stdio: ["ignore", "pipe", "pipe"] })
-    : spawn(command.file, command.args, { ...common, stdio: ["ignore", "pipe", "pipe"] });
+    : spawn(command.file, command.args, { ...common, env: { ...options.env, ...command.env }, stdio: ["ignore", "pipe", "pipe"] });
   running.add(child);
   for (const stream of [child.stdout, child.stderr]) {
     const reader = lines((line) => options.log("  " + options.redact(line).slice(0, maxLine)));

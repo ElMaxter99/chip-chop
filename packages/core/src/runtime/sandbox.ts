@@ -54,6 +54,8 @@ net.createServer((client) => {
 export interface Launch {
   file: string;
   args: string[];
+  /** Added to the environment of the command. */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface Sandbox {
