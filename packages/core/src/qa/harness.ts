@@ -11,6 +11,7 @@ import type {
 } from "../contracts/index.js";
 import { FakeResolver, IdOnlyComparator, InMemorySnapshotStore } from "../contracts/testing/fakes.js";
 import { appendRunMetrics, createMetricsRecorder, unmeasuredUsage } from "../metrics/recorder.js";
+import { recipeCommands } from "../runtime/index.js";
 import { FlowReplayExplorer, LegacyRuntimeProvider, StatefulMockEngine } from "./doubles.js";
 
 /** One implementation of each port. The integrator swaps a double for the real module when it is merged. */
@@ -113,7 +114,7 @@ export async function runRevision(ports: QaPorts, run: RevisionRun): Promise<Rev
   const startedAt = new Date().toISOString();
   const session = await ports.runtime.start({
     projectDir: run.projectDir, revision, recipe: run.recipe, reuseBuild: false, ...(signal ? { signal } : {}), ...(run.log ? { log: run.log } : {}),
-    consent: { scope: "execute", commands: [run.recipe.install, run.recipe.build].filter((c): c is string => !!c), recipeHash: revision.buildRecipeHash, grantedAt: startedAt, grantedBy: "config" },
+    consent: { scope: "execute", commands: recipeCommands(run.recipe), recipeHash: revision.buildRecipeHash, grantedAt: startedAt, grantedBy: "config" },
     // The fixture apps are ours: where the system cannot isolate their commands (Windows, macOS, some CI runners) they may run anyway.
     unisolatedConsent: { scope: "run-unisolated", recipeHash: revision.buildRecipeHash, grantedAt: startedAt, grantedBy: "user" },
   });

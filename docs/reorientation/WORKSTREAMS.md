@@ -88,7 +88,7 @@ Las rutas son propuestas: cada agente crea su carpeta y no toca las de otro sin 
 1. Esta PR (W0) se aprueba y se fusiona en `reorientation/integration`.
 2. Ola 1 en paralelo: W1, W2, W3, W6 (contra dobles); W4, W5, W7 contra fixtures.
 3. Puente de recursos estáticos (contratos 1.1.0): con `serve: command`, `pipeline-v2` pasa a `session.staticFiles(candidates)` las plantillas del inventario de W1 (`InventoryComponent.templateFile`, convertidas a ruta URL) más las rutas que una persona haya configurado, y entrega el resultado a `demoNetworkPolicy({ staticFiles })`. Si no hay candidatas confirmadas, esas peticiones siguen bloqueadas y se registran como incógnitas. W8 lo cubre con una app AngularJS con `templateUrl` servida por comando.
-4. El integrador crea `src/pipeline-v2.ts`, que compone W2 → W1 → W3 → W4 → W5 detrás de `engine: v2`, empezando por la prueba «target flow over the doubles» de `contracts.test.ts` y sustituyendo cada doble por su implementación real cuando se fusione.
+4. El integrador crea `src/pipeline-v2.ts`, que compone W2 → W1 → W3 → W4 → W5 detrás de `engine: v2`, empezando por la prueba «target flow over the doubles» de `contracts.test.ts` y sustituyendo cada doble por su implementación real cuando se fusione. Estado: hecho; detalle de la API, la caché, las incógnitas y la limpieza en [PIPELINE-V2.md](PIPELINE-V2.md).
 5. W6 y W7 se integran con dobles y se validan de extremo a extremo al final.
 6. W8 valida en CI y con la app real; solo entonces se plantea cambiar el valor por defecto de `engine`.
 

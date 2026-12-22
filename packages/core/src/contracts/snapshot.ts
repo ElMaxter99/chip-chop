@@ -56,7 +56,11 @@ export interface SnapshotWriter {
   readonly key: SnapshotKey;
   /** Files go to a staging folder until `publish`. */
   readonly artifacts: ArtifactSink;
-  /** Atomic: rename staging → final. Never replaces a complete snapshot with a non-complete one. */
+  /**
+   * Atomic: rename staging → final. Never replaces a complete snapshot with a non-complete one.
+   * Rejects a manifest whose refs disagree with the files written, and a complete one that cites a file
+   * (inventory or capture) not written through `artifacts`: a complete snapshot is reused for ever.
+   */
   publish(manifest: RevisionSnapshot): Promise<PublishOutcome>;
   /** Drops the staging folder. Idempotent. */
   abort(): Promise<void>;

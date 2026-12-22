@@ -10,7 +10,7 @@ import { DEFAULT_NETWORK_POLICY, V2_GITIGNORE_LINES, fixtureHashes, storageLayou
 import type { AnalyzeOutput, FrameworkAdapter, InterceptedRequest, MockSession, RunMetrics, SnapshotStore } from "../contracts/index.js";
 import { adapterConformance, mockEngineConformance } from "../contracts/testing/conformance.js";
 import { InMemorySnapshotStore } from "../contracts/testing/fakes.js";
-import { BASE_COMMIT, REPO_ID, sampleRunMetrics, sampleSnapshot } from "../contracts/testing/fixtures.js";
+import { BASE_COMMIT, REPO_ID, sampleRunMetrics, sampleSnapshot, writeCitedFiles } from "../contracts/testing/fixtures.js";
 import { appendRunMetrics, createMetricsRecorder } from "../metrics/recorder.js";
 import { makeRepo } from "../demoRepo.js";
 import { prepareTarget } from "../runner.js";
@@ -211,7 +211,8 @@ test("a cancelled run is readable, never reused, and gives way to a complete one
   const complete = sampleSnapshot(BASE_COMMIT);
   await (await store.begin(complete.key)).publish({ ...complete, status: "cancelled" });
   assert.equal(await store.findReusable(complete.key), undefined);
-  const outcome = await (await store.begin(complete.key)).publish(complete);
+  const writer = await store.begin(complete.key);
+  const outcome = await writer.publish(await writeCitedFiles(writer, complete));
   assert.deepEqual([outcome.published, outcome.published && outcome.replaced], [true, "cancelled"]);
   assert.ok(await store.findReusable(complete.key));
 });

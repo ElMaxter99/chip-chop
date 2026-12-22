@@ -24,6 +24,8 @@ La app incluye a propósito un estado abstracto con plantilla inline, vistas ani
 
 ## Uso
 
+La app se sirve de dos maneras: con el servidor estático de ChipChop (`qaRecipe`) o con su propio `server.mjs` (`qaCommandRecipe`), que además responde a todo `/api/` para comprobar que nadie llega a ese backend.
+
 `packages/core/src/qa/fixture.ts` monta un repositorio git temporal con una rama por revisión y siempre los mismos commits. AngularJS y ui-router no se guardan aquí: se copian de npm (`npm install --prefix examples/angularjs-demo`) a `vendor/` dentro de ese repositorio, así el build no necesita red, instalación ni variables del equipo.
 
 ```ts

@@ -108,6 +108,7 @@ La tercera columna es una **prueba local, sin fusionar nada**, del 21 de diciemb
 | Cancelar durante el build y durante la exploración | Sí | Build, sí con W2; exploración, pendiente de W4 |
 | Sin tráfico fuera del navegador (servidor testigo) | Sí | Sí con W3 |
 | Archivos de la app sin mock; una ruta del backend que lo parece, bloqueada | Sí | Sí con W3 |
+| App servida por su propio comando: solo pasan las plantillas que W1 encuentra y W2 confirma; nada llega a su backend | — | Sí con W1, W2, W3 y W5 (`command-serve.e2e.ts`); explorador, doble hasta W4 |
 | Endpoint sin fixture: bloqueado, 0 IA; resolución pedida, validada, revisada y aplicada; reset, repetición y caché | — | Sí con W3 y W6 en el CI (IA simulada), con el código localizado por W1 |
 | Cero IA (CLI de IA sustituidos por testigos) | Sí | Sí con W2, W3 y W5; sin el pipeline |
 | Estado retirado en el motor legacy | — | Sí (`legacy-regression.e2e.ts`) |

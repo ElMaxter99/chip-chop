@@ -137,10 +137,13 @@ export const qaRecipe = (): BuildRecipe => ({
   packageManager: "npm", build: "node build.mjs", serve: { kind: "static", dir: "dist", entry: "index.html" }, origin: "manual", evidence: [],
 });
 
-export function qaRevision(repo: QaRepo, revision: QaRevision): ProjectRevision {
+/** The same app served by the project's own command: its files cannot be listed, only confirmed one by one. */
+export const qaCommandRecipe = (): BuildRecipe => ({ ...qaRecipe(), serve: { kind: "command", command: "node server.mjs {port}", url: "http://127.0.0.1:{port}" } });
+
+export function qaRevision(repo: QaRepo, revision: QaRevision, recipe = qaRecipe()): ProjectRevision {
   return {
     schemaVersion: CONTRACTS_VERSION, repoId: repoIdFromRootCommit(repo.rootCommit), ref: revision === "base" ? "main" : revision, commit: repo.commits[revision],
-    framework: "angularjs", adapter: ORACLE, buildRecipeHash: recipeHash(qaRecipe()), resolvedAt: "2026-01-15T09:00:00.000Z",
+    framework: "angularjs", adapter: ORACLE, buildRecipeHash: recipeHash(recipe), resolvedAt: "2026-01-15T09:00:00.000Z",
   };
 }
 
