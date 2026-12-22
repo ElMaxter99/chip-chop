@@ -60,7 +60,8 @@ test("command: analyze, demo, snapshot and compare with the defaults", { skip, t
     assert.equal(analyzed.code, 0, analyzed.err);
 
     const demo = await chipchop(["demo", "--ref", "main", "--no-open", ...PERMISSIONS], /abierta en http:\/\/127\.0\.0\.1/);
-    assert.equal(demo.code, 0, demo.err);
+    // Windows has no signals between processes: there `kill` ends the command at once, without its own exit code.
+    assert.equal(demo.code, process.platform === "win32" ? null : 0, demo.err);
 
     const denied = await chipchop(["snapshot", "--ref", "main"]);
     assert.equal(denied.code, 1);
