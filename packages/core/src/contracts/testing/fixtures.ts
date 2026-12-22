@@ -6,12 +6,12 @@ import {
   actionId, componentId, contentHash, evidenceId, fixtureHashes, recipeHash, repoIdFromRootCommit, routeId, serviceCallId,
   serviceId, snapshotKey, stateId, transitionId, unknownId,
 } from "../ids.js";
-import type { CommitSha, Measurement } from "../common.js";
+import type { ArtifactRef, CommitSha, Measurement } from "../common.js";
 import type { Evidence } from "../evidence.js";
 import type { AppInventory } from "../inventory.js";
 import type { FixtureSet } from "../mocks.js";
 import type { BuildRecipe, ProjectRevision } from "../revision.js";
-import type { CaptureEnvironment, RevisionSnapshot } from "../snapshot.js";
+import type { CaptureEnvironment, RevisionSnapshot, SnapshotWriter } from "../snapshot.js";
 import type { ComparisonReport } from "../comparison.js";
 import type { Coverage, ObservedState, ObservedTransition } from "../exploration.js";
 import type { Unknown, UsageReport } from "../unknowns.js";
@@ -268,6 +268,29 @@ export function sampleSnapshot(commit: CommitSha = BASE_COMMIT, overrides: { con
     versions: { contracts: CONTRACTS_VERSION, chipchop: "0.0.0-fixture", adapter: ADAPTER.version },
     diagnostics: [],
   };
+}
+
+/** Paths a manifest cites (inventory and captures): a complete snapshot must carry every one. */
+export function citedPaths({ inventory, states }: Pick<RevisionSnapshot, "inventory" | "states">): string[] {
+  const captures = states.flatMap((s) => s.captures.flatMap(({ viewport: _, ...files }) => Object.values(files)));
+  return [...new Set([inventory.path, ...captures])];
+}
+
+/**
+ * sampleSnapshot only describes files. This writes each file it cites through the writer, as an explorer
+ * does, and returns the manifest pointing at what was written. `written` = refs already put by the caller.
+ */
+export async function writeCitedFiles(writer: SnapshotWriter, manifest: RevisionSnapshot, written: ArtifactRef[] = []): Promise<RevisionSnapshot> {
+  const refs = new Map(written.map((r) => [r.path, r]));
+  const put = async (path: string, data: string, mediaType: string): Promise<ArtifactRef> => {
+    if (!refs.has(path)) refs.set(path, await writer.artifacts.put(path, data, mediaType));
+    return refs.get(path)!;
+  };
+  const inventory = await put(manifest.inventory.path, JSON.stringify(sampleInventory(manifest.key.commit)), "application/json");
+  for (const path of citedPaths(manifest)) {
+    await put(path, `fixture file ${path}`, path.endsWith(".png") ? "image/png" : path.endsWith(".json") ? "application/json" : "text/plain");
+  }
+  return { ...manifest, inventory, artifacts: [...refs.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) };
 }
 
 /** Expected comparison of sampleSnapshot(BASE) vs sampleSnapshot(HEAD): CSS change on the list, /settings added. */

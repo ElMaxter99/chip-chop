@@ -9,7 +9,7 @@ import {
 } from "./index.js";
 import {
   BASE_COMMIT, HEAD_COMMIT, sampleComparison, sampleFixtureSet, sampleInventory, sampleRecipe, sampleRevision, sampleRunMetrics,
-  sampleSnapshot, sampleUnknown, STATES,
+  sampleSnapshot, sampleUnknown, STATES, writeCitedFiles,
 } from "./testing/fixtures.js";
 import {
   FakeResolver, FakeRuntimeProvider, IdOnlyComparator, InMemorySnapshotStore, ScriptedExplorer, StaticMockEngine, memoryTree,
@@ -194,7 +194,7 @@ test("target flow over the doubles: runtime → mocks → explore → snapshot �
       viewports: expected.environment.viewports, limits: { strategy: "bfs", maxDurationMs: 1000, maxDepth: 2, maxActions: 10, maxStates: 10, destructiveActions: "deny" },
       artifacts: writer.artifacts,
     });
-    assert.equal((await writer.publish({ ...expected, states: result.states, transitions: result.transitions })).published, true);
+    assert.equal((await writer.publish(await writeCitedFiles(writer, { ...expected, states: result.states, transitions: result.transitions }))).published, true);
     keys.push(expected.key);
     await mockSession.close();
     await session.dispose();
