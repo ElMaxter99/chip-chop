@@ -18,7 +18,8 @@ const installed = angularJsInstalled();
 if (!installed && process.env.CI) throw new Error('AngularJS is not installed: run "npm install --prefix examples/angularjs-demo"');
 const skip = installed ? false : 'AngularJS not installed (run "npm install --prefix examples/angularjs-demo")';
 
-const packages = ["angular", "angular-route"].map((name) => `"${join(angularJsDemoModules, name)}"`).join(" ");
+// Every dependency of the demo: any other would be looked for in the npm cache, which may not have it.
+const packages = ["angular", "angular-route", "@uirouter/core", "@uirouter/angularjs"].map((name) => `"${join(angularJsDemoModules, name)}"`).join(" ");
 const recipe = (serve: BuildRecipe["serve"]): BuildRecipe => ({
   packageManager: "npm", install: `npm install --offline --install-links ${packages}`, build: "node build.mjs", serve, origin: "manual", evidence: [],
 });

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { tmpdir } from "node:os";
 import { contentHash, type CommitSha, type ContentHash, type RelPath, type SourceTree } from "../contracts/index.js";
 import { git, gitEnv, isFullSha } from "./git.js";
 
@@ -20,7 +21,7 @@ class BlobReader {
   private expected: { header: number; body: number } | undefined;
   private idle: NodeJS.Timeout | undefined;
 
-  constructor(private readonly cwd: string) {}
+  constructor(private readonly gitDir: string) {}
 
   read(oid: string): Promise<Buffer> {
     clearTimeout(this.idle);
@@ -32,7 +33,8 @@ class BlobReader {
 
   private process(): ChildProcessWithoutNullStreams {
     if (this.child) return this.child;
-    const child = spawn("git", ["cat-file", "--batch"], { cwd: this.cwd, env: gitEnv(), windowsHide: true });
+    // Not started in the project: Windows locks the working folder of a process, and this one stays idle for a while.
+    const child = spawn("git", [`--git-dir=${this.gitDir}`, "cat-file", "--batch"], { cwd: tmpdir(), env: gitEnv(), windowsHide: true });
     this.child = child;
     let stderr = "";
     const fail = (error: Error): void => {
@@ -105,7 +107,7 @@ export async function gitSourceTree(projectDir: string, commit: CommitSha, signa
     const match = /^100\d{3} blob ([0-9a-f]+)\t([^]+)$/.exec(entry);
     if (match) files.set(match[2]!, match[1]!);
   }
-  const reader = new BlobReader(projectDir);
+  const reader = new BlobReader((await git(projectDir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], signal)).trim());
   const hashes = new Map<RelPath, ContentHash>();
   const bytes = (path: RelPath): Promise<Buffer> => {
     const oid = files.get(path);
