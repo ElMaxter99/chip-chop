@@ -105,6 +105,7 @@ Todas estas pruebas son e2e del CI:
 - `v2Acceptance` (`packages/core/src/qa/acceptance.ts`) recibe los puertos v1. Se ejecuta con los dobles (`v2-acceptance.e2e.ts`) y con los módulos reales: runtime W2, mocks W3, explorador W4 y almacén y comparador W5 (`integrated-acceptance.e2e.ts`). Usa el inventario escrito a mano y los flujos grabados.
 - `pipeline.e2e.ts` ejecuta la composición del producto (`pipeline-v2.ts`) con todo real, incluido el analizador de W1, sin dobles ni flujos.
 - `command-serve.e2e.ts` sirve la app con el comando del proyecto. `w1-conformance.test.ts` compara el adaptador de W1 con la verdad del fixture.
+- `angular.e2e.ts` y `react.e2e.ts` (W9) instalan, compilan, capturan, comparan y abren en demo `examples/angular-demo` y `examples/react-demo` con todo real.
 - `w3-w6.e2e.ts` prueba W3 y W6 juntos con un proveedor de IA simulado (`FakeResolver`): cuenta llamadas, pero **no mide calidad, tokens ni ahorro**. También comprueba que `createTask` (W6) acepta las incógnitas de W1 y las de W3 con el código que localiza el `AngularJsAdapter` real (`callSites`), y que una API externa bloqueada no gasta IA.
 
 | Caso del plan | Con los dobles | Con los módulos reales |

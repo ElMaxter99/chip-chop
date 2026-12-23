@@ -299,7 +299,7 @@ export class GitRuntimeSession implements RuntimeSession {
     await this.command("build", recipe.build, worktree);
     if (produces) {
       try {
-        await publishBuild(projectDir, this.fingerprint, { commit, worktree, isolated: this.isolationLevel === "isolated" }, this.signal);
+        await publishBuild(projectDir, this.fingerprint, { commit, worktree, isolated: this.isolationLevel === "isolated", ...(recipe.serve.kind === "static" ? { served: recipe.serve.dir } : {}) }, this.signal);
       } catch (error) {
         this.signal.throwIfAborted();
         this.log(`El build no se guardará para reutilizarlo: ${message(error)}`);

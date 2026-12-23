@@ -51,7 +51,7 @@ Las rutas son propuestas: cada agente crea su carpeta y no toca las de otro sin 
 | **W6** IA puntual | `UnknownResolver` por proveedor, cola y caché de incógnitas | `Unknown`, `ResolutionTask`, `ResolutionBudget`, `AiConsent`, `mayAttempt`, `resolutionCacheKey`, `usageFromLegacy` | `src/resolver/**` (extrae de `ai.ts`, reutiliza `aiUsage.ts`, `aiInfo.ts`) | pruebas con `FakeResolver`: 0 llamadas en ruta feliz, caché, límite y cancelación | `sampleUnknown`, `FakeResolver` |
 | **W7** Producto, UX, CLI | comandos `V2Command`, endpoints del servidor, vistas Demo/Vistas/Flujos/Comparación | `PipelineEvent`, `resolveEngineMode`, todos los contratos de lectura | `src/cli.ts` y `src/server.ts` (solo rutas nuevas, bajo `engine: v2`), `ui/**`, docs de usuario | e2e de UI y CLI | `sampleSnapshot`, `sampleComparison`, `IdOnlyComparator`, `ScriptedExplorer` |
 | **W8** QA | matriz de fixtures, benchmark, gates | `RunMetrics`, `Coverage`, todas las suites | `examples/fixtures/**`, `scripts/reorientation-baseline.mjs` y sucesores, `docs/reorientation/BASELINE.md` | todas | todo |
-| **W9** Otros frameworks | `FrameworkAdapter` para `angular`, `react`, `generic` | lo mismo que W1 | `src/adapters/<framework>/**` | `adapterConformance` | `memoryTree` |
+| **W9** Otros frameworks | `FrameworkAdapter` para `angular` y `react` ([detalle](W9-FRAMEWORKS.md)); `generic` está pendiente | lo mismo que W1 | `src/adapters/{angular,react,spa}/**` | `adapterConformance` | `memoryTree` |
 
 ### Archivos compartidos con dueño único
 

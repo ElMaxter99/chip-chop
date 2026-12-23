@@ -1,0 +1,225 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "taller-default",
+  "scenario": {
+    "id": "default",
+    "title": "Taller con dos reparaciones"
+  },
+  "seed": 7,
+  "clock": {
+    "fixedTime": "2026-01-15T09:00:00.000Z",
+    "timezone": "Europe/Madrid"
+  },
+  "locale": "es-ES",
+  "session": {
+    "kind": "fictitious-user",
+    "user": {
+      "id": "u-1",
+      "name": "Ana Prueba"
+    }
+  },
+  "handlers": [
+    {
+      "id": "session",
+      "match": {
+        "method": "GET",
+        "urlPattern": "/api/session"
+      },
+      "behavior": {
+        "kind": "static",
+        "response": {
+          "status": 200,
+          "json": {
+            "name": "Ana Prueba"
+          }
+        }
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "sign-in",
+      "match": {
+        "method": "POST",
+        "urlPattern": "/api/session"
+      },
+      "behavior": {
+        "kind": "static",
+        "response": {
+          "status": 200,
+          "json": {
+            "name": "Ana Prueba"
+          }
+        }
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "sign-out",
+      "match": {
+        "method": "DELETE",
+        "urlPattern": "/api/session"
+      },
+      "behavior": {
+        "kind": "static",
+        "response": {
+          "status": 204
+        }
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "repairs-list",
+      "match": {
+        "method": "GET",
+        "urlPattern": "/api/repairs"
+      },
+      "behavior": {
+        "kind": "crud",
+        "collection": "repairs",
+        "operation": "list"
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "repairs-get",
+      "match": {
+        "method": "GET",
+        "urlPattern": "/api/repairs/:id"
+      },
+      "behavior": {
+        "kind": "crud",
+        "collection": "repairs",
+        "operation": "get",
+        "idParam": "id"
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "repairs-create",
+      "match": {
+        "method": "POST",
+        "urlPattern": "/api/repairs"
+      },
+      "behavior": {
+        "kind": "crud",
+        "collection": "repairs",
+        "operation": "create"
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "repairs-update",
+      "match": {
+        "method": "PUT",
+        "urlPattern": "/api/repairs/:id"
+      },
+      "behavior": {
+        "kind": "crud",
+        "collection": "repairs",
+        "operation": "update",
+        "idParam": "id"
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "repairs-delete",
+      "match": {
+        "method": "DELETE",
+        "urlPattern": "/api/repairs/:id"
+      },
+      "behavior": {
+        "kind": "crud",
+        "collection": "repairs",
+        "operation": "delete",
+        "idParam": "id"
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "stats",
+      "match": {
+        "method": "GET",
+        "urlPattern": "/api/stats"
+      },
+      "behavior": {
+        "kind": "static",
+        "response": {
+          "status": 200,
+          "json": {
+            "pending": 1,
+            "done": 1
+          }
+        }
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    },
+    {
+      "id": "customers",
+      "match": {
+        "method": "GET",
+        "urlPattern": "/api/customers"
+      },
+      "behavior": {
+        "kind": "static",
+        "response": {
+          "status": 200,
+          "json": [
+            {
+              "id": "c-1",
+              "name": "Lucía Ejemplo"
+            },
+            {
+              "id": "c-2",
+              "name": "Marcos Ficticio"
+            }
+          ]
+        }
+      },
+      "version": 1,
+      "origin": "manual",
+      "evidence": []
+    }
+  ],
+  "collections": {
+    "repairs": [
+      {
+        "id": "r-001",
+        "bike": "Bicicleta urbana azul",
+        "customer": "Lucía Ejemplo",
+        "status": "pending",
+        "notes": "Cambiar la cadena y ajustar los frenos."
+      },
+      {
+        "id": "r-002",
+        "bike": "Plegable verde",
+        "customer": "Marcos Ficticio",
+        "status": "done",
+        "notes": "Pinchazo en la rueda trasera."
+      }
+    ]
+  },
+  "resetPolicy": "per-flow",
+  "synthetic": true,
+  "origin": "manual",
+  "evidence": [],
+  "contractHash": "sha256:e7104727cb880b2c32f48caede02acd020fc583f47805e557b496866abec6426",
+  "fixtureHash": "sha256:87a6dd6d55f33fb4ba27d6f56240903e5e3b85d73795c571f9d8635c561fe6a0"
+}

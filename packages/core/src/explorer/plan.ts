@@ -49,10 +49,22 @@ export function isExcludedRoute(route: InventoryRoute, limits: ExplorationLimits
   });
 }
 
-export const inventoryHints = (inventory: AppInventory): InventoryHint[] =>
-  inventory.actions.flatMap((a) => (a.locator?.selector || a.locator?.testId
-    ? [{ id: a.id, submit: a.event === "submit", ...(a.locator.selector ? { selector: a.locator.selector } : {}), ...(a.locator.testId ? { testId: a.locator.testId } : {}) }]
-    : []));
+export function inventoryHints(inventory: AppInventory): InventoryHint[] {
+  const byName = new Map<string, InventoryAction[]>();
+  const hints = inventory.actions.flatMap((a): InventoryHint[] => {
+    const { selector, testId, role, name } = a.locator ?? {};
+    const submit = a.event === "submit";
+    if (selector || testId) return [{ id: a.id, submit, ...(selector ? { selector } : {}), ...(testId ? { testId } : {}) }];
+    if (role && name) byName.set(`${submit} ${role} ${name}`, [...(byName.get(`${submit} ${role} ${name}`) ?? []), a]);
+    return [];
+  });
+  for (const same of byName.values()) {
+    // Two "Save" buttons cannot be told apart. If one of them changes data, both are treated with that care.
+    const action = same.length === 1 ? same[0]! : same.find((a) => a.destructive);
+    if (action) hints.push({ id: action.id, submit: action.event === "submit", role: action.locator!.role!, name: action.locator!.name! });
+  }
+  return hints;
+}
 
 export function makePlans(elements: ElementSeen[], policy: Policy, here: string): { plans: Plan[]; refused: Refusal[] } {
   const plans = new Map<string, Plan>();
@@ -69,7 +81,9 @@ export function makePlans(elements: ElementSeen[], policy: Policy, here: string)
     const place = path === undefined ? "" : target?.id ?? path;
     const codeKey = known?.id ?? (element.codeSelector ? element.selector : undefined);
     const own = locatorFor(element, known, target);
-    const group = `${element.kind}|${codeKey ?? locatorKey(own)}|${place}`;
+    // The rows of a list lead to the same page with other data, and here nothing in the code tells them apart.
+    const row = !codeKey && target?.path.includes(":") ? "row" : undefined;
+    const group = `${element.kind}|${codeKey ?? row ?? locatorKey(own)}|${place}`;
     if (plans.has(group) || refused.has(group)) continue;
     const refuse = (reason: Refusal["reason"]): void => void refused.set(group, { group, reason, name: element.testId ?? (locatorKey(own) || element.tag), ...(known ? { actionId: known.id } : {}) });
 

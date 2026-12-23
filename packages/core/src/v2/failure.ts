@@ -30,7 +30,7 @@ export class V2Error extends Error {
 
 /** Steps that the engine cannot start (`PipelineV2Error`), in the words of the app. */
 const CANNOT_START: Record<string, { message: string; hint: string }> = {
-  "no-adapter": { message: "Chip Chop no reconoce la aplicación de esta revisión.", hint: "El motor v2 solo entiende AngularJS por ahora. Para este proyecto usa `engine: legacy`." },
+  "no-adapter": { message: "Chip Chop no reconoce la aplicación de esta revisión.", hint: "El motor v2 entiende AngularJS, Angular y React por ahora. Para este proyecto usa `engine: legacy`." },
   "no-recipe": { message: "No se sabe cómo compilar y servir esta revisión.", hint: "Indica build y serve en .chipchop/config.yaml." },
   "inconsistent-input": { message: "Los datos de ejemplo o la configuración han cambiado desde el análisis.", hint: "Analiza de nuevo la rama." },
 };

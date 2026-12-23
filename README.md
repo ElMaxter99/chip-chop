@@ -210,7 +210,7 @@ Opciones comunes: `--dir <carpeta>`, `--base/--head <ref>`, `--mode restyle|flow
 
 ## Motor nuevo (en pruebas)
 
-Con `engine: v2` en `.chipchop/config.yaml` (o `CHIPCHOP_ENGINE=v2`) se activa un flujo distinto, todavía en desarrollo. **Está desactivado por defecto** y no cambia nada de lo anterior. Solo entiende AngularJS.
+Con `engine: v2` en `.chipchop/config.yaml` (o `CHIPCHOP_ENGINE=v2`) se activa un flujo distinto, todavía en desarrollo. **Está desactivado por defecto** y no cambia nada de lo anterior. Entiende AngularJS, Angular y React (con React Router). Qué lee de cada uno y qué no: [docs/reorientation/W9-FRAMEWORKS.md](docs/reorientation/W9-FRAMEWORKS.md).
 
 Lee el código de una rama sin IA y sin ejecutar nada, abre la aplicación real con un backend simulado y compara dos ramas a partir de lo que ha visto. En la app aparece la pestaña **Explorar**, con cuatro apartados:
 

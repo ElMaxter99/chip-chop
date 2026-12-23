@@ -1,0 +1,13 @@
+<header class="bar">
+  <strong>Taller</strong>
+  <nav aria-label="Principal">
+    @for (link of links; track link.path) {
+      <a [routerLink]="link.path" routerLinkActive="active">{{ link.label }}</a>
+    }
+  </nav>
+  <span>{{ user()?.name }}</span>
+  <button type="button" (click)="leave()">Salir</button>
+</header>
+<main>
+  <router-outlet />
+</main>

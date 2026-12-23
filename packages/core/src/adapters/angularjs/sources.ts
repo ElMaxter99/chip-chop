@@ -1,6 +1,6 @@
 import type { ContentHash, Diagnostic, RelPath, SourceTree } from "../../contracts/index.js";
 
-const IGNORED_DIRS = new Set([
+export const IGNORED_DIRS = new Set([
   "node_modules", "bower_components", "jspm_packages", "vendor", "vendors", "third_party", "dist", "build", "out", "coverage", "e2e", "cypress",
   "__tests__", "__mocks__", "docs", "test", "tests",
 ]);
@@ -12,7 +12,7 @@ const SKIPPED = /(\.min\.|\.d\.ts$|[.-](spec|test)\.|\.stories\.|^(gulpfile|grun
  * Configuration of known tools (`karma.conf.js`, `webpack.prod.js`). Any other `*.config.js` is read:
  * `app.config.js` or `router.config.js` is where AngularJS apps usually register their routes.
  */
-const TOOLING = /^\.?(karma|protractor|webpack|rollup|vite|vitest|parcel|esbuild|tsup|babel|swc|jest|playwright|cypress|wdio|nightwatch|testcafe|postcss|tailwind|svgo|eslint|prettier|stylelint|commitlint|lint-staged|release|nodemon|pm2|ecosystem|next|nuxt|metro|browser-?sync|bs)([.-](conf|config|rc|common|base|dev|development|prod|production|unit|e2e|ci|shared|local))+\.[cm]?[jt]s$/i;
+export const TOOLING = /^\.?(karma|protractor|webpack|rollup|vite|vitest|parcel|esbuild|tsup|babel|swc|jest|playwright|cypress|wdio|nightwatch|testcafe|postcss|tailwind|svgo|eslint|prettier|stylelint|commitlint|lint-staged|release|nodemon|pm2|ecosystem|next|nuxt|metro|browser-?sync|bs)([.-](conf|config|rc|common|base|dev|development|prod|production|unit|e2e|ci|shared|local))+\.[cm]?[jt]s$/i;
 /** Libraries copied into the repository. */
 const LIBRARY = /^(angular([-.](animate|aria|bootstrap|cookies|loader|material|messages|mocks|resource|route|sanitize|scenario|touch|translate|ui-router|ui-bootstrap.*|parse-ext))?|ui-(bootstrap|router).*|jquery.*|lodash.*|underscore|moment.*|bootstrap.*|d3|restangular|ng-?dialog|ocLazyLoad)([.-]v?\d[\w.-]*)?\.js$/i;
 /** A source file larger than this is generated or a library. */

@@ -1,9 +1,11 @@
 import type { AdapterDetection, Confidence, FrameworkAdapter, SourceTree } from "../contracts/index.js";
+import { AngularAdapter } from "./angular/angular-adapter.js";
 import { AngularJsAdapter } from "./angularjs/angularjs-adapter.js";
+import { ReactAdapter } from "./react/react-adapter.js";
 
-/** Adapters by order of preference. W9 adds its own here. */
+/** Adapters by order of preference. */
 export function createAdapters(): FrameworkAdapter[] {
-  return [new AngularJsAdapter()];
+  return [new AngularJsAdapter(), new AngularAdapter(), new ReactAdapter()];
 }
 
 export interface AdapterMatch {

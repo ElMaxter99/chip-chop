@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
-import { cp, lstat, mkdir, readFile, readlink, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { cp, lstat, mkdir, readFile, readdir, readlink, rename, stat, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, posix } from "node:path";
 import { storageLayout, type CommitSha, type ContentHash } from "../contracts/index.js";
 import { abandoned, ownedName, removeDir } from "./git.js";
 
@@ -47,7 +47,17 @@ export async function copyTree(from: string, to: string, signal: AbortSignal): P
   });
 }
 
-export async function publishBuild(projectDir: string, fingerprint: ContentHash, build: { commit: CommitSha; worktree: string; isolated: boolean }, signal: AbortSignal): Promise<void> {
+/** `dist/app` when that folder is all a static app needs. Links may lead to the rest of the worktree: then all of it is kept. */
+async function servedAlone(worktree: string, dir: string): Promise<string | undefined> {
+  const served = posix.normalize(dir.replaceAll("\\", "/")).replace(/^\/+|\/+$/g, "");
+  if (!served || served === "." || served.split("/").includes("..") || served.split("/").includes(".git")) return undefined;
+  for (let at = served; at !== "."; at = posix.dirname(at)) if (!(await lstat(join(worktree, at)).catch(() => undefined))?.isDirectory()) return undefined;
+  const entries = await readdir(join(worktree, served), { recursive: true, withFileTypes: true });
+  return entries.some((e) => e.isSymbolicLink()) ? undefined : served;
+}
+
+/** @param build.served folder of a static app. Without it the project's server runs from the copy, which needs everything. */
+export async function publishBuild(projectDir: string, fingerprint: ContentHash, build: { commit: CommitSha; worktree: string; isolated: boolean; served?: string }, signal: AbortSignal): Promise<void> {
   const { commit, worktree, isolated } = build;
   if (await findBuild(projectDir, fingerprint, isolated)) return;
   const dir = entryDir(projectDir, fingerprint, isolated);
@@ -55,7 +65,9 @@ export async function publishBuild(projectDir: string, fingerprint: ContentHash,
   const staging = join(builds, ownedName("staging"));
   try {
     await mkdir(staging, { recursive: true });
-    await copyTree(worktree, join(staging, "tree"), signal);
+    // Copying the installed packages of an Angular app takes minutes on Windows, and nobody would read them.
+    const alone = build.served === undefined ? undefined : await servedAlone(worktree, build.served);
+    await copyTree(join(worktree, alone ?? "."), join(staging, "tree", alone ?? "."), signal);
     const manifest: BuildManifest = { fingerprint, commit, createdAt: new Date().toISOString() };
     await writeFile(join(staging, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
     await mkdir(dirname(dir), { recursive: true });
