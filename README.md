@@ -233,7 +233,7 @@ chip-chop snapshot --ref develop
 chip-chop compare  --base develop --head restyle-nuevo
 ```
 
-**Limitaciones de hoy:** solo entiende AngularJS, y explorar no ejecuta acciones destructivas como borrar. Todas las opciones están en la [guía de uso](docs/USAGE.md#the-v2-engine-in-progress).
+**Limitaciones de hoy:** no entiende Next.js ni otros frameworks que dibujan en un servidor, y explorar no ejecuta acciones destructivas como borrar. Todas las opciones están en la [guía de uso](docs/USAGE.md#the-v2-engine-in-progress).
 
 ## La app de escritorio
 
