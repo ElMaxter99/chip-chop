@@ -33,6 +33,7 @@ Los tres son JavaScript puro. Babel sustituye al `acorn` que proponía WORKSTREA
 - Un estado de ui-router exportado en un archivo es una ruta solo si otro lo registra. Se siguen `import`, `require`, reexportaciones, objetos y listas con `forEach`, y la evidencia apunta al archivo que lo define. Si lo registrado no se puede leer, o falta parte de una lista, hay una `Unknown`.
 - Una plantilla que se incluye a sí misma se analiza una vez y se avisa con `recursive-template`.
 - El prefijo de las direcciones (`#!` o `#`), si el código no lo fija, depende de la versión de AngularJS que se instala: la del lockfile o, sin él, la más alta que admite el rango (`^1.5.0` instala la 1.8).
+- Un parámetro de varios segmentos conserva su marca (`/files/:rest*`). Si además es opcional (`:rest*?`), solo lo dice `params`.
 - Dos estados de ui-router con la misma URL son una sola ruta, porque `routeId` depende solo del patrón.
 - Una petición hecha fuera de un servicio registrado se agrupa en un servicio `<componente>:$http`.
 - `destructive` es verdadero si la acción alcanza una petición que cambia datos (salvo sesión o búsqueda) o, con destino desconocido, si su nombre indica borrado.

@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { arch, platform, release } from "node:os";
 import { posix } from "node:path";
 import { createAdapters, selectAdapter } from "./adapters/registry.js";
-import { compareSnapshots, type CompareSnapshotsResult } from "./compare-v2/index.js";
+import { compareSnapshots, thresholdsOf, type CompareSnapshotsResult } from "./compare-v2/index.js";
 import {
   CONTRACTS_VERSION, DEFAULT_EXPLORATION_LIMITS, assertContract, contentHash, fixtureHashes, recipeHash, snapshotKey, storageLayout,
 } from "./contracts/index.js";
@@ -202,7 +202,7 @@ export async function prepareRevision(options: PrepareOptions): Promise<Prepared
   const base = loadFixtureSets(options.projectDir).find((s) => s.scenario.id === scenario) ?? emptyFixtureSet(scenario, config?.determinism);
   const sites = await callSites(analysis.inventory, tree);
   const calls = await callsWithContracts(analysis.inventory, tree);
-  const staticAssetRequests = await sourceAssetRequests(calls, tree, recipe);
+  const staticAssetRequests = await sourceAssetRequests(calls, analysis.inventory, tree, recipe);
   const assets = new Set(staticAssetRequests);
   const reconciled = reconcileFixtures(base, calls.filter(call => !assets.has(requestKey(call))), sites);
   const unknowns = [...analysis.unknowns, ...reconciled.missing];
@@ -219,7 +219,7 @@ type InventoryCall = ReturnType<typeof inventoryCalls>[number];
 const requestKey = (call: InventoryCall): string => `${call.method} ${call.urlPattern}`;
 
 /** Identify requests backed by versioned assets. W2 and W3 still enforce exact paths at runtime. */
-async function sourceAssetRequests(calls: InventoryCall[], tree: SourceTree, recipe: BuildRecipe): Promise<string[]> {
+async function sourceAssetRequests(calls: InventoryCall[], inventory: AppInventory, tree: SourceTree, recipe: BuildRecipe): Promise<string[]> {
   if (recipe.serve.kind !== "static" || recipeCommands(recipe).length) return [];
   const root = posix.normalize(recipe.serve.dir).replace(/\/$/, "");
   if (posix.isAbsolute(root) || root.split("/").includes("..")) return [];
@@ -230,7 +230,28 @@ async function sourceAssetRequests(calls: InventoryCall[], tree: SourceTree, rec
   if (!candidates.length) return [];
   const paths = (await tree.list()).filter(file => file.startsWith(prefix) && extension.test(file)
     && !file.includes("\\") && !file.split("/").some(part => part.startsWith(".")));
-  return [...new Set(candidates.filter(call => paths.some(path => matchUrl(call.urlPattern, `/${path.slice(prefix.length)}`))).map(requestKey))];
+  const under = (folder: string) => (call: InventoryCall): boolean =>
+    paths.some(path => path.startsWith(folder) && matchUrl(call.urlPattern, `/${path.slice(folder.length)}`));
+  const found = candidates.filter(under(prefix));
+  // A relative request starts at the folder of the page. The inventory writes `list.json` as `/list.json`, so the code decides.
+  const page = posix.dirname(posix.normalize(recipe.serve.entry ?? "index.html"));
+  if (page !== ".") {
+    for (const call of candidates.filter(under(`${prefix}${page}/`))) if (await isRelativeCall(call, inventory, tree)) found.push(call);
+  }
+  return [...new Set(found.map(requestKey))];
+}
+
+/** Every place that makes the call writes its URL without the initial slash. In doubt, false: the question is asked. */
+async function isRelativeCall(call: InventoryCall, inventory: AppInventory, tree: SourceTree): Promise<boolean> {
+  const ids = new Set(inventory.services.flatMap(s => s.calls).filter(c => requestKey(c) === requestKey(call)).flatMap(c => c.evidence));
+  const url = call.urlPattern.slice(1);
+  const places = await Promise.all(inventory.evidence.filter(e => ids.has(e.id)).map(async ({ file, range }) => {
+    const text = file && range ? await tree.read(file).catch(() => "") : "";
+    const code = text.split(/\r?\n/).slice((range?.startLine ?? 1) - 1, range?.endLine ?? range?.startLine).join("\n");
+    const has = (start: string) => ["'", '"', "`"].some(quote => code.includes(quote + start + url));
+    return (has("") || has("./")) && !has("/");
+  }));
+  return places.length > 0 && places.every(Boolean);
 }
 
 const parameterPattern = (pattern: string): string => pattern.replace(/\/:[A-Za-z_]\w*(?=\/|$)/g, "/:param");
@@ -596,6 +617,7 @@ export async function compareRevisions(options: CompareRevisionsOptions): Promis
   const store = options.ports?.store?.(options.projectDir);
   const result = await compareSnapshots({
     projectDir: options.projectDir, base: base.snapshot.key, head: head.snapshot.key, ...(store ? { store } : {}), ...(formats ? { formats } : {}),
+    ...thresholdsOf(readConfigOnly(options.projectDir)),
     fixtures: { base: b.fixtures ?? b.prepared.fixtures, head: h.fixtures ?? h.prepared.fixtures },
   });
   return { ...result, base, head };

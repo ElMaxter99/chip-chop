@@ -23,6 +23,8 @@ const { report, files } = await compareSnapshots({ projectDir, base, head, fixtu
 const reasons = gateReasons(report, "restyle"); // vacío = pasa
 ```
 
+`thresholds` fija los umbrales de píxeles. Los comandos y la app usan los de `compare` de `.chipchop/config.yaml` (`thresholdsOf`).
+
 ## Almacén
 
 - Se escribe en `snapshots/.staging/<id>/`, el manifiesto va al final y la carpeta se renombra. Una carpeta sin manifiesto no es un snapshot.

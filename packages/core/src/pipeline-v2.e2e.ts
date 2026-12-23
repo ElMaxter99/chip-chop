@@ -160,3 +160,42 @@ t("an imported AngularJS app without fixtures uses documented shapes and leaves 
     } finally { await demo.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+t("an app in a subfolder that loads its libraries from outside boots, and its nested links are explored", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chip-nested-"));
+  try {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "ignore" });
+    git("init");
+    git("config", "user.email", "test@example.invalid");
+    git("config", "user.name", "Test");
+    mkdirSync(join(dir, "app/views"), { recursive: true });
+    mkdirSync(join(dir, "vendor"));
+    for (const [from, to] of [["angular/angular.min.js", "angular.js"], ["angular-route/angular-route.min.js", "angular-route.js"]]) {
+      copyFileSync(new URL(`../../../examples/angularjs-demo/node_modules/${from}`, import.meta.url), join(dir, "vendor", to!));
+    }
+    writeFileSync(join(dir, "app/index.html"), '<!doctype html><html ng-app="app"><body><div ng-view></div><script src="../vendor/angular.js"></script><script src="../vendor/angular-route.js"></script><script src="app.js"></script></body></html>');
+    writeFileSync(join(dir, "app/app.js"), `
+      angular.module("app", ["ngRoute"]).config(function ($routeProvider) {
+        $routeProvider.when("/", { templateUrl: "views/home.html", controller: "Home" })
+          .when("/files/:rest*", { templateUrl: "views/file.html", controller: "File" });
+      }).controller("Home", function ($scope, $http) { $http.get("list.json").then(function (r) { $scope.list = r.data; }); })
+        .controller("File", function ($scope, $routeParams) { $scope.name = $routeParams.rest; });
+    `);
+    writeFileSync(join(dir, "app/list.json"), JSON.stringify({ title: "Archivos" }));
+    writeFileSync(join(dir, "app/views/home.html"), '<h1 id="title">{{list.title}}</h1><a href="#!/files/docs/guia">Guía</a>');
+    writeFileSync(join(dir, "app/views/file.html"), '<h1 id="file">{{name}}</h1>');
+    git("add", ".");
+    git("commit", "-m", "app in a subfolder");
+    const prepared = await prepareRevision({ projectDir: dir, ref: "HEAD" });
+    assert.deepEqual(prepared.recipe.serve, { kind: "static", dir: ".", entry: "app/index.html", historyFallback: false });
+    assert.deepEqual(prepared.missingFixtures, [], "list.json is a file of the revision");
+    const consent = executionConsentFor(prepared, "user");
+    const demo = await openRevisionDemo({ projectDir: dir, prepared, consent });
+    try {
+      await demo.demo.page.locator("#title").filter({ hasText: "Archivos" }).waitFor({ timeout: 15_000 });
+    } finally { await demo.close(); }
+    const { snapshot } = await captureRevision({ projectDir: dir, prepared, consent, ports: { chipchop: "e2e" } });
+    assert.equal(snapshot.coverage.routes.verified, 2, JSON.stringify(snapshot.diagnostics));
+    assert.ok(snapshot.states.some((s) => s.route === "/files/docs/guia" && s.status === "verified"), JSON.stringify(snapshot.states.map((s) => [s.route, s.status])));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

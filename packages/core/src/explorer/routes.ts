@@ -21,14 +21,17 @@ function matchInner(segment: string, part: string): Record<string, string> | und
 /** Routes with a page of their own: abstract layouts and pure redirects have none. */
 export const pageRoutes = (inventory: AppInventory): InventoryRoute[] => inventory.routes.filter((r) => !r.abstract && !r.redirectTo);
 
-/** Static text wins over parameters, so `/contacts/new` is not `/contacts/:id` and `/@ana` is not `/:page`. */
+/**
+ * Static text wins over parameters, so `/contacts/new` is not `/contacts/:id` and `/@ana` is not `/:page`.
+ * After a rest parameter, more pattern wins: a route `edit` below `/files/:rest*` before `/files/:rest*` itself.
+ */
 const specificity = (route: InventoryRoute): string =>
-  route.path.split("/").map((s) => (s.includes("*") ? "3" : s.startsWith(":") ? "2" : paramNames(s).length ? "1" : "0")).join("");
+  route.path.split("/").map((s) => (s.includes("*") ? "3" : s.startsWith(":") ? "2" : paramNames(s).length ? "1" : "0")).join("") + (route.path.includes("*") ? "4" : "");
 
 export function matchRoute(routes: readonly InventoryRoute[], path: string): RouteMatch | undefined {
   const parts = segments(path);
   const found = routes.flatMap((route) => {
-    const params = matchPattern(route.path, parts);
+    const params = matchPattern(route, parts);
     return params ? [{ route, params }] : [];
   });
   return found.sort((a, b) => (specificity(a.route) < specificity(b.route) ? -1 : specificity(a.route) > specificity(b.route) ? 1 : 0))[0];
@@ -36,17 +39,26 @@ export function matchRoute(routes: readonly InventoryRoute[], path: string): Rou
 
 const segments = (path: string): string[] => path.split(/[?#]/)[0]!.split("/").filter(Boolean);
 
-function matchPattern(pattern: string, parts: string[]): Record<string, string> | undefined {
+function matchPattern(route: InventoryRoute, parts: string[]): Record<string, string> | undefined {
+  const optional = new Set(route.params.filter((p) => p.optional).map((p) => p.name));
+  return matchSegments(segments(route.path.replace(/\?(?=\/|$)/g, "\u0000")), parts, optional);
+}
+
+function matchSegments(wanted: string[], parts: string[], optional: ReadonlySet<string>): Record<string, string> | undefined {
   const params: Record<string, string> = {};
-  const wanted = segments(pattern.replace(/\?(?=\/|$)/g, "\u0000"));
   let i = 0;
-  for (const raw of wanted) {
+  for (const [at, raw] of wanted.entries()) {
     const segment = raw.replace("\u0000", "?");
     const [, name, mark] = PARAM.exec(segment) ?? [];
-    if (mark === "*" || segment === "**" || (segment === "*" && raw === wanted.at(-1))) {
-      if (name) params[name] = parts.slice(i).map(decode).join("/");
-      return params;
+    if (name && mark === "*") {
+      // As ngRoute does: the shortest value that lets the rest of the pattern match, never empty unless it is optional.
+      for (let end = i + (optional.has(name) ? 0 : 1); end <= parts.length; end++) {
+        const rest = matchSegments(wanted.slice(at + 1), parts.slice(end), optional);
+        if (rest) return { ...params, ...(end > i ? { [name]: parts.slice(i, end).map(decode).join("/") } : {}), ...rest };
+      }
+      return undefined;
     }
+    if (segment === "**" || (segment === "*" && at === wanted.length - 1)) return params;
     const part = parts[i];
     if (part === undefined) {
       if (mark === "?") continue;
@@ -80,7 +92,7 @@ export function fillPath(route: InventoryRoute, values: Record<string, string | 
     }
     const value = values[name];
     if (value) parts.push(mark === "*" ? value.split("/").map(encodeURIComponent).join("/") : encodeURIComponent(value));
-    else if (!mark) return undefined;
+    else if (mark !== "?" && !route.params.some((p) => p.name === name && p.optional)) return undefined;
   }
   return `/${parts.join("/")}`;
 }

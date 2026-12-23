@@ -32,6 +32,20 @@ test("routes: static segments win, optional and rest parameters match", () => {
   assert.equal(fillPath(route("/contacts/:id"), {}), undefined);
 });
 
+test("routes: a rest parameter takes several segments, and what follows it still counts", () => {
+  const optional = route("/docs/:rest*", { params: [{ name: "rest", optional: true }] });
+  const routes = [route("/files/:rest*"), route("/files/:rest*/edit"), optional];
+  const at = (path: string) => { const m = matchRoute(routes, path); return m && [m.route.path, m.params]; };
+  assert.deepEqual(at("/files/a/b"), ["/files/:rest*", { rest: "a/b" }]);
+  assert.deepEqual(at("/files/a/b/edit"), ["/files/:rest*/edit", { rest: "a/b" }]);
+  assert.equal(at("/files"), undefined, "it is not optional");
+  assert.deepEqual(at("/docs"), ["/docs/:rest*", {}]);
+  assert.equal(fillPath(routes[0]!, { rest: "a b/c" }), "/files/a%20b/c");
+  assert.equal(fillPath(routes[0]!, {}), undefined);
+  assert.equal(fillPath(optional, {}), "/docs");
+  assert.deepEqual(candidatePaths(routes[0]!, routes, ["/files/a/b"], { ...sampleFixtureSet(), collections: {} }), ["/files/a/b", "/files/ejemplo"]);
+});
+
 test("routes: fixed text next to a parameter is part of the address", () => {
   const routes = ["/@:username", "/@:username/favorites", "/:page", "/trips/:from-:to", "/v1.0:x"].map((p) => route(p));
   const at = (path: string) => { const m = matchRoute(routes, path); return m && [m.route.path, m.params]; };

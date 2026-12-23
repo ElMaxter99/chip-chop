@@ -315,11 +315,22 @@ test("ngRoute: optional and rest parameters, redirects and fallback", async () =
     l.html5Mode({ enabled: true });
     r.when("/a/:id?", { template: "<p></p>" }).when("/files/:path*", {}).when("/old", { redirectTo: "/a" }).otherwise("/a");
   }]);`);
-  assert.deepEqual(paths(o), ["/a/:id?", "/files/:path", "/old"]);
+  assert.deepEqual(paths(o), ["/a/:id?", "/files/:path*", "/old"]);
   assert.equal(o.inventory.routes[0]!.params[0]!.optional, true);
   assert.equal(o.inventory.routes[2]!.redirectTo, "/a");
   assert.equal(o.inventory.routePrefix, "");
   assert.ok(codes(o).includes("default-route"));
+});
+
+test("ngRoute: a link with several segments leads to the route with a rest parameter", async () => {
+  const o = await code(`app.config(function ($routeProvider) {
+    $routeProvider.when("/", { template: '<a href="#!/files/a/b">b</a> <a href="#!/files/a/b/edit">edit</a> <a href="#!/docs">docs</a>' })
+      .when("/files/:rest*/edit", { template: "<p></p>" }).when("/files/:rest*", { template: "<p></p>" }).when("/docs/:rest*?", { template: "<p></p>" });
+  });`);
+  assert.deepEqual(paths(o), ["/", "/docs/:rest*", "/files/:rest*", "/files/:rest*/edit"]);
+  assert.equal(o.inventory.routes.find((r) => r.path === "/docs/:rest*")?.params[0]?.optional, true);
+  const targets = o.inventory.actions.flatMap((a) => a.candidateTargets);
+  for (const path of ["/files/:rest*", "/files/:rest*/edit", "/docs/:rest*"]) assert.ok(JSON.stringify(targets).includes(routeId(path)), path);
 });
 
 test("route tables: forEach over a literal list, helper of states and nested children", async () => {

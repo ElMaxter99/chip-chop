@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   buildFingerprint, contentHash, recipeHash, type BuildRecipe, type ContentHash, type PhaseName, type RuntimeFailure, type RuntimeFailureCode,
@@ -434,7 +434,9 @@ export class GitRuntimeSession implements RuntimeSession {
       if (serve.kind === "static") {
         const entry = serve.entry ?? "index.html";
         this.closers.push(await serveStatic(root, serve.dir, port, entry, serve.historyFallback ?? false, this.log));
-        this.baseUrl = `http://127.0.0.1:${port}`;
+        // The page of a subfolder is opened there: its relative scripts and templates hang from that folder.
+        const folder = posix.basename(entry) === "index.html" ? posix.dirname(posix.normalize(entry)) : ".";
+        this.baseUrl = new URL(folder === "." ? "/" : `/${folder.split("/").map(encodeURIComponent).join("/")}`, `http://127.0.0.1:${port}`).href.replace(/\/$/, "");
         const response = await fetch(this.baseUrl + "/", { method: "HEAD", redirect: "manual", signal: this.signal });
         if (response.status !== 200) throw new Failure("boot-failed", `No se encontró la página de entrada «${entry}» en «${serve.dir}».`, "Corrige serve.dir y serve.entry: deben apuntar a la salida del build de esta rama.");
         return;

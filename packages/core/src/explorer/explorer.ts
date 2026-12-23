@@ -9,7 +9,7 @@ import { classify, type Baseline, type Classified } from "./classify.js";
 import { ObservedGraph, openQuestion } from "./graph.js";
 import { normalizedDom, type InventoryHint, type Seen } from "./page.js";
 import { excludedSelectors, inventoryHints, isExcludedRoute, makePlans, mayRun, type Plan, type Policy } from "./plan.js";
-import { candidatePaths, fillPath, matchRoute, pageRoutes, routePathOf, type RouteMatch } from "./routes.js";
+import { candidatePaths, fillPath, matchRoute, pageRoutes, routePathOf, urlFor, type RouteMatch } from "./routes.js";
 import { BrowserPool, DEFAULT_TIMEOUTS, PageHungError, Scene, type SceneTimeouts, type StepReport } from "./scene.js";
 
 type StopReason = NonNullable<ExplorationResult["stoppedBy"]>;
@@ -301,7 +301,7 @@ class Exploration {
   }
 
   private pathOf(value: string): string | undefined {
-    const url = /^[a-z]+:\/\//i.test(value) || /^\/?#/.test(value) ? new URL(value, `${this.policy.baseUrl}/`).href : undefined;
+    const url = /^[a-z]+:\/\//i.test(value) || /^\/?#/.test(value) ? urlFor(value, this.policy.baseUrl, this.policy.prefix) : undefined;
     return url ? routePathOf(url, this.policy.baseUrl, this.policy.prefix) : value.split("?")[0];
   }
 

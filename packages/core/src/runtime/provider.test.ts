@@ -171,6 +171,17 @@ test("the session serves the resolved commit even if the branch moved or its hoo
   assert.equal(existsSync(join(app.dir, "hook.txt")), false);
 });
 
+test("a page in a subfolder is opened in its folder, so its relative files are found", async () => {
+  const app = makeApp({ "app/index.html": "<!doctype html>nested", "app/app.js": "1", "vendor/lib.js": "2" });
+  const session = await start(await request(app, staticRecipe({ build: undefined, serve: { kind: "static", dir: ".", entry: "app/index.html" } } as Partial<BuildRecipe>)));
+  await session.whenReady();
+  const base = session.info().baseUrl!;
+  assert.match(base, /^http:\/\/127\.0\.0\.1:\d+\/app$/);
+  assert.match(await page(session), /nested/);
+  for (const path of ["app.js", "../vendor/lib.js"]) assert.equal((await fetch(new URL(path, `${base}/`))).status, 200, path);
+  assert.ok((await session.staticFiles())!.includes("/app/app.js"));
+});
+
 test("nothing runs or is written without consent for these exact commands", async () => {
   const app = makeApp();
   const good = await request(app, serverRecipe());

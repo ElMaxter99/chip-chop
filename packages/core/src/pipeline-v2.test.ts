@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -17,7 +17,7 @@ import {
 import { makeQaRepo, type QaRepo } from "./qa/fixture.js";
 import { RuntimeFailureError } from "./runtime/index.js";
 import { ResolutionStore, type ResolutionSession } from "./resolver/index.js";
-import type { ResolutionTask, SnapshotStore, Unknown } from "./contracts/index.js";
+import type { BuildRecipe, ResolutionTask, SnapshotStore, Unknown } from "./contracts/index.js";
 
 // ---------- prepare: real git, real W1 adapter, no command run ----------
 
@@ -462,5 +462,31 @@ test("resolveUnknowns asks only what the caller passes, skips a stale fragment w
     assert.deepEqual(result.metrics.ai.invocations, { status: "measured", value: 1, unit: "count", source: "chip-chop" });
   } finally {
     rmSync(projectDir, { recursive: true, force: true });
+  }
+});
+
+test("with the page in a subfolder, only relative requests are files of that folder", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chipchop-v2-assets-"));
+  try {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir });
+    git("init", "-q", "-b", "main");
+    mkdirSync(join(dir, "app"));
+    writeFileSync(join(dir, "app/index.html"), '<html ng-app="app"><body><script src="app.js"></script></body></html>');
+    writeFileSync(join(dir, "app/app.js"), `angular.module("app", []).run(function ($http) {
+      $http.get("relative.json");
+      $http.get("/absolute.json");
+      $http.get("/root.json");
+      $http.get("both.json");
+      $http.get("/both.json");
+    });`);
+    for (const file of ["app/relative.json", "app/absolute.json", "app/both.json", "root.json"]) writeFileSync(join(dir, file), "{}");
+    git("add", "-A");
+    git("commit", "-qm", "init");
+    const recipe: BuildRecipe = { packageManager: "none", serve: { kind: "static", dir: ".", entry: "app/index.html" }, origin: "manual", evidence: [] };
+    const prepared = await prepareRevision({ projectDir: dir, ref: "main", recipe });
+    assert.deepEqual([...prepared.staticAssetRequests ?? []].sort(), ["GET /relative.json", "GET /root.json"]);
+    for (const path of ["/absolute.json", "/both.json"]) assert.ok(prepared.missingFixtures.some((u) => u.summary.includes(path)), path);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

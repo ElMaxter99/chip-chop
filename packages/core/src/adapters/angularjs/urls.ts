@@ -2,7 +2,7 @@ import type { RouteParam } from "../../contracts/index.js";
 import type { Part } from "./symbols.js";
 
 export interface RouteUrl {
-  /** Pattern with every parameter as `:name` (or `:name?`). */
+  /** Pattern with every parameter as `:name`, `:name?` or `:name*` (several segments). */
   path: string;
   params: RouteParam[];
   /** ui-router `^/x`: does not hang from the parent. */
@@ -18,10 +18,11 @@ export function parseRouteUrl(source: string, optional: string[] = []): RouteUrl
   const text = absolute ? source.slice(1) : source;
   const params: RouteParam[] = [];
   let path = "";
-  const add = (name: string, isOptional: boolean, type?: string): void => {
+  const add = (name: string, isOptional: boolean, type?: string, wildcard = false): void => {
     const example = exampleFor(name, type);
     params.push({ name, optional: isOptional || optional.includes(name), ...(example ? { example } : {}) });
-    path += `:${name}${isOptional ? "?" : ""}`;
+    // The shared pattern has no `*?`: for an optional wildcard only `params` says so.
+    path += `:${name}${wildcard ? "*" : isOptional ? "?" : ""}`;
   };
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
@@ -40,10 +41,11 @@ export function parseRouteUrl(source: string, optional: string[] = []): RouteUrl
     } else if (c === ":" && /\w/.test(text[i + 1] ?? "")) {
       const name = /^\w+/.exec(text.slice(i + 1))![0];
       i += name.length;
-      if (text[i + 1] === "*") i++;
+      const wildcard = text[i + 1] === "*";
+      if (wildcard) i++;
       const isOptional = text[i + 1] === "?" && (i + 2 === text.length || text[i + 2] === "/");
       if (isOptional) i++;
-      add(name, isOptional);
+      add(name, isOptional, undefined, wildcard);
     } else path += c;
   }
   return { path, params, absolute };
@@ -72,6 +74,7 @@ export function joinPath(parent: string, child: string): string {
 export interface RouteCandidate {
   id: string;
   path: string;
+  params?: RouteParam[];
 }
 
 /**
@@ -85,7 +88,7 @@ export function matchRoute(parts: Part[], routes: RouteCandidate[]): RouteCandid
   const target = segments(text.replace(/^#!?/, "").split(/[?#]/)[0]!);
   let best: { route: RouteCandidate; score: number } | undefined;
   for (const route of routes) {
-    const pattern = segments(route.path);
+    const pattern = spread(route, target.length);
     const required = pattern.filter((s) => !(s.startsWith(":") && s.endsWith("?"))).length;
     if (target.length > pattern.length || target.length < required) continue;
     let score = 0;
@@ -102,6 +105,15 @@ export function matchRoute(parts: Part[], routes: RouteCandidate[]): RouteCandid
     if (ok && (!best || score > best.score)) best = { route, score };
   }
   return best?.route;
+}
+
+/** `:rest*` takes every segment the rest of the pattern leaves free: one parameter for each. */
+function spread(route: RouteCandidate, length: number): string[] {
+  const pattern = segments(route.path);
+  const at = pattern.findIndex((s) => /^:\w+\*$/.test(s));
+  if (at < 0) return pattern;
+  const least = route.params?.some((p) => p.optional && `:${p.name}*` === pattern[at]) ? 0 : 1;
+  return [...pattern.slice(0, at), ...Array<string>(Math.max(least, length - pattern.length + 1)).fill(":rest"), ...pattern.slice(at + 1)];
 }
 
 /** `/@:username`: the text around the parameters is fixed. */

@@ -17,7 +17,7 @@ await session.dispose();
 
 - `start()` devuelve la sesión enseguida; el progreso se lee en `info()` y el final en `whenReady()`, que rechaza con `RuntimeFailureError` (un `Error` con los campos de `RuntimeFailure`).
 - `consent.commands` debe contener **todos** los comandos que se van a ejecutar (`recipeCommands(recipe)`), además del `recipeHash`. Con la lista vacía y una receta con comandos, el arranque termina en `consent-missing`.
-- Todas las rutas (`recipe.cwd`, `serve.dir`, las de `SourceTree`) son relativas a la **raíz del repositorio**, como define `RelPath`, también si `projectDir` es una subcarpeta. `serve.entry` es relativa a `serve.dir`.
+- Todas las rutas (`recipe.cwd`, `serve.dir`, las de `SourceTree`) son relativas a la **raíz del repositorio**, como define `RelPath`, también si `projectDir` es una subcarpeta. `serve.entry` es relativa a `serve.dir`. Si es el `index.html` de una subcarpeta, `baseUrl` incluye esa carpeta, para que sus rutas relativas funcionen.
 - `serve.url` tiene que ser `http://localhost:{port}` o `http://127.0.0.1:{port}`, con o sin ruta. El puerto lo elige ChipChop.
 - `buildFingerprint` es provisional hasta que termina `resolve-ref`: antes no se conocen el lockfile ni las versiones de las herramientas.
 - `session.staticFiles()` da los archivos que W3 puede dejar pasar por XHR. Ver [Archivos autorizables](#archivos-autorizables).
