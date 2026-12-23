@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { arch, platform, release } from "node:os";
 import { posix } from "node:path";
 import { createAdapters, selectAdapter } from "./adapters/registry.js";
-import { compareSnapshots, type CompareSnapshotsResult } from "./compare-v2/index.js";
+import { compareSnapshots, thresholdsOf, type CompareSnapshotsResult } from "./compare-v2/index.js";
 import {
   CONTRACTS_VERSION, DEFAULT_EXPLORATION_LIMITS, assertContract, contentHash, fixtureHashes, recipeHash, snapshotKey, storageLayout,
 } from "./contracts/index.js";
@@ -230,7 +230,10 @@ async function sourceAssetRequests(calls: InventoryCall[], tree: SourceTree, rec
   if (!candidates.length) return [];
   const paths = (await tree.list()).filter(file => file.startsWith(prefix) && extension.test(file)
     && !file.includes("\\") && !file.split("/").some(part => part.startsWith(".")));
-  return [...new Set(candidates.filter(call => paths.some(path => matchUrl(call.urlPattern, `/${path.slice(prefix.length)}`))).map(requestKey))];
+  // Relative requests start at the folder of the page.
+  const page = `${prefix}${posix.dirname(recipe.serve.entry ?? "index.html")}/`.replace(/(^|\/)\.\/$/, "$1");
+  const urls = paths.flatMap(path => [prefix, page].filter(folder => path.startsWith(folder)).map(folder => `/${path.slice(folder.length)}`));
+  return [...new Set(candidates.filter(call => urls.some(url => matchUrl(call.urlPattern, url))).map(requestKey))];
 }
 
 const parameterPattern = (pattern: string): string => pattern.replace(/\/:[A-Za-z_]\w*(?=\/|$)/g, "/:param");
@@ -596,6 +599,7 @@ export async function compareRevisions(options: CompareRevisionsOptions): Promis
   const store = options.ports?.store?.(options.projectDir);
   const result = await compareSnapshots({
     projectDir: options.projectDir, base: base.snapshot.key, head: head.snapshot.key, ...(store ? { store } : {}), ...(formats ? { formats } : {}),
+    ...thresholdsOf(readConfigOnly(options.projectDir)),
     fixtures: { base: b.fixtures ?? b.prepared.fixtures, head: h.fixtures ?? h.prepared.fixtures },
   });
   return { ...result, base, head };

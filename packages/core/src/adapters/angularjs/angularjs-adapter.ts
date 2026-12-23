@@ -11,7 +11,7 @@ import { classify, Reader } from "./sources.js";
 
 export const ANGULARJS_ADAPTER_ID = "angularjs";
 /** Change it whenever the output for the same code changes: cached inventories depend on it. */
-export const ANGULARJS_ADAPTER_VERSION = "1.3.0";
+export const ANGULARJS_ADAPTER_VERSION = "1.4.0";
 
 /** What each file says, by path and content. Shared between commits; see `analysis-cache.ts` to keep it on disk. */
 export interface FactStore {

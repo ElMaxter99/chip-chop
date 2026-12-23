@@ -8,12 +8,15 @@ import { assertContract, storageLayout } from "../contracts/index.js";
 import type { RevisionSnapshot } from "../contracts/index.js";
 import { BASE_COMMIT, HEAD_COMMIT, STATES, sampleInventory, sampleSnapshot } from "../contracts/testing/fixtures.js";
 import { DiskSnapshotStore } from "../snapshots/index.js";
-import { ComparisonRenderer, compareSnapshots } from "./index.js";
+import { resolveConfig } from "../catalog.js";
+import type { Config } from "../types.js";
+import { ComparisonRenderer, compareSnapshots, thresholdsOf } from "./index.js";
 
 const root = mkdtempSync(join(tmpdir(), "chip-chop-compare-"));
 after(() => rmSync(root, { recursive: true, force: true }));
 let n = 0;
 const project = (): string => { const dir = join(root, `p${++n}`); mkdirSync(dir); return dir; };
+const CONFIG: Config = { app: "test", framework: "angularjs", serve: { staticDir: ".", url: "http://localhost:{port}" } };
 const HOSTILE = `<img src=x onerror=alert(1)> | @someone`;
 
 function png(color: number): Buffer {
@@ -62,6 +65,19 @@ test("two revisions on disk give a self-contained report; repeating it recapture
   assert.equal(again.report.id, report.id);
   assert.deepEqual(readdirSync(storageLayout(dir).comparisons.root), [report.id]);
   assert.ok(!existsSync(join(out, "report.html")), "the folder holds only the last comparison");
+});
+
+test("the thresholds of config.yaml decide which pixel differences count", async () => {
+  const dir = project();
+  const [base, head] = [await capture(dir, BASE_COMMIT), await capture(dir, HEAD_COMMIT)];
+  const compare = async (compareConfig: Config["compare"]) => {
+    const { report } = await compareSnapshots({ projectDir: dir, base: base.key, head: head.key, formats: [], ...thresholdsOf(resolveConfig({ ...CONFIG, ...(compareConfig ? { compare: compareConfig } : {}) })) });
+    return report.summary.visualOnly;
+  };
+  assert.equal(await compare(undefined), 1);
+  assert.equal(await compare({ maxDiffPixelRatio: 1 }), 0);
+  assert.equal(await compare({ pixelThreshold: 1 }), 0);
+  assert.deepEqual(thresholdsOf(undefined), {}, "without config.yaml the comparator keeps its defaults");
 });
 
 test("text from the app is inert in HTML and Markdown", async () => {

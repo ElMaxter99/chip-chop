@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import type { ResolvedConfig } from "../catalog.js";
 import { contentHash, storageLayout } from "../contracts/index.js";
 import type { ComparisonOptions, ComparisonReport, ReportFormat, SnapshotKey, SnapshotStore } from "../contracts/index.js";
 import { swapDir, withLock, writeDurable } from "../snapshots/fs.js";
@@ -24,6 +25,13 @@ export interface CompareSnapshotsResult {
   report: ComparisonReport;
   dir: string;
   files: Partial<Record<ReportFormat, string>>;
+}
+
+/** The `compare` section of config.yaml, which the legacy comparator also follows. */
+export function thresholdsOf(config: Pick<ResolvedConfig, "compare"> | undefined): Pick<CompareSnapshotsInput, "thresholds"> {
+  if (!config) return {};
+  const { pixelThreshold, maxDiffPixelRatio, ignoreAntialiasing } = config.compare;
+  return { thresholds: { pixelThreshold, maxDiffPixelRatio, ignoreAntialiasing } };
 }
 
 /**

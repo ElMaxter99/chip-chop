@@ -101,7 +101,8 @@ async function openScene(browser: Browser, options: DemoOptions, fixtures: Fixtu
   try {
     await mocks.attach(context);
     const page = await context.newPage();
-    await page.goto(new URL(path, baseUrl).href);
+    // `path` hangs from the app, which may be served in a folder.
+    await page.goto(new URL(path.replace(/^\//, ""), `${baseUrl.replace(/\/$/, "")}/`).href);
     return { context, page, mocks, fixtures };
   } catch (error) {
     await closeScene({ context, mocks });

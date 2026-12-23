@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { loadAiConfig } from "../ai.js";
-import { compareSnapshots, gateReasons, type CompareSnapshotsResult, type GateMode } from "../compare-v2/index.js";
+import { compareSnapshots, gateReasons, thresholdsOf, type CompareSnapshotsResult, type GateMode } from "../compare-v2/index.js";
 import { assertContract, canonicalJson, storageLayout } from "../contracts/index.js";
 import type {
   ComparisonReport, ExecutionConsent, ExplorationLimits, FixtureSet, MockHandler, PipelineEvent, ReportFormat, ResolutionTask, RevisionSnapshot,
@@ -11,6 +11,7 @@ import type {
 import { loadFixtureSets } from "../mocks/index.js";
 import { CliResolver, ResolutionSession, ResolutionStore, canAskAi, createTask, type ResolutionResult } from "../resolver/index.js";
 import { buildPrompt } from "../resolver/prompt.js";
+import { readConfigOnly } from "../runner.js";
 import { gitSourceTree } from "../runtime/index.js";
 import { DiskSnapshotStore } from "../snapshots/index.js";
 import { matchUrl } from "../urlMatch.js";
@@ -279,6 +280,7 @@ export class V2Service {
     const fixtures = { base: this.find(sides.base.plan).fixtures, head: this.find(sides.head.plan).fixtures };
     const result = await compareSnapshots({
       projectDir: this.projectDir, base: captures.base.snapshot.key, head: captures.head.snapshot.key, fixtures, ...(controls.formats ? { formats: controls.formats } : {}),
+      ...thresholdsOf(readConfigOnly(this.projectDir)),
     });
     return { ...result, reasons: gateReasons(result.report, controls.mode ?? "restyle"), captures };
   }
