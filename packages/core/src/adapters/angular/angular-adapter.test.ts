@@ -133,6 +133,29 @@ test("angular: which repositories are its own, and how they are built", async ()
   assert.equal((await detect(nx))?.framework, "angular");
 });
 
+test("angular: online fonts, a server and Angular CLI 1 change how it is built", async () => {
+  const main = { "src/main.ts": "bootstrapApplication(App);" };
+  const recipe = async (files: Record<string, string>) => { const r = await adapter.detectRecipe(memoryTree("1".repeat(40), files)); return r && [r.build, r.serve.kind === "static" ? r.serve.dir : r.serve]; };
+  const page = { "src/index.html": '<base href="/"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto">' };
+  const option = (path: string): string => `"projects['app'].architect.build.${path}"`;
+  const production = { configurations: { production: {} }, defaultConfiguration: "production" };
+  assert.deepEqual(await recipe({ ...app(main), ...page, "angular.json": workspace({}, production) }), [`npx --no-install ng config ${option("configurations.chipchop.optimization.fonts")} false && npx --no-install ng build --configuration=production,chipchop`, "dist/app/browser"]);
+  assert.deepEqual(await recipe({ ...app(main), ...page, "angular.json": workspace({ optimization: { fonts: true } }, production) }), [`npx --no-install ng config ${option("options.optimization.fonts")} false && npm run build`, "dist/app/browser"]);
+  assert.deepEqual(await recipe({ ...app(main), ...page, "angular.json": workspace({ optimization: false }) }), ["npm run build", "dist/app/browser"]);
+  assert.deepEqual(await recipe({ ...app(main), ...page, "package.json": pkg({ "@angular/core": "^9.0.0" }) }), ["npm run build", "dist/app/browser"], "Angular 9 does not copy the fonts");
+  assert.deepEqual(await recipe({ ...app(main), "angular.json": workspace({ server: "src/main.server.ts", ssr: { entry: "src/server.ts" }, prerender: true }) }), ["npx --no-install ng build --ssr=false --prerender=false", "dist/app/browser"]);
+  assert.deepEqual(await recipe({ ...app(main), "angular.json": workspace({ server: "src/main.server.ts", outputMode: "server" }) }), [`npx --no-install ng config ${option("options.outputMode")} undefined && npx --no-install ng build --ssr=false --prerender=false`, "dist/app/browser"]);
+  const cli1 = {
+    "package.json": JSON.stringify({ scripts: { build: "ng build --prod" }, dependencies: { "@angular/core": "4.4.7" }, devDependencies: { "@angular/cli": "1.4.10" } }),
+    ".angular-cli.json": JSON.stringify({ project: { name: "app" }, apps: [{ root: "src", outDir: "out", index: "index.html", main: "main.ts", environmentSource: "environments/environment.ts", environments: { prod: "environments/environment.prod.ts" } }] }),
+    "src/index.html": '<base href="/">', "src/main.ts": 'import { environment } from "./environments/environment"; fetch(environment.api + "/x");',
+    "src/environments/environment.ts": 'export const environment = { api: "/dev" };', "src/environments/environment.prod.ts": 'export const environment = { api: "/prod" };',
+  };
+  assert.deepEqual(await recipe(cli1), ["npm run build", "out"]);
+  assert.equal((await adapter.detect(memoryTree("1".repeat(40), cli1)))?.name, "Angular 4.4");
+  assert.deepEqual(summary(await analyzeFiles(adapter, cli1)).calls, ["GET /prod/x"], "the environment that the build uses");
+});
+
 test("angular templates: blocks, plurals, interpolations with braces and tags that HTML would move", () => {
   const outline = (nodes: TemplateNode[]): unknown[] => nodes.map((n) => (n.t === "text" ? n.text.trim() : [n.t === "element" ? n.tag : `@${n.name}${n.params ? `(${n.params})` : ""}`, ...outline(n.children)]));
   assert.deepEqual(outline(parseTemplate(`<table>@for (row of rows; track row.id) {<tr><td>{{ { a: '}' }.a }}</td></tr>} @empty {<tr></tr>}</table>`)), [["table", ["@for(row of rows; track row.id)", ["tr", ["td", "{{ { a: '}' }.a }}"]]], ["@empty", ["tr"]]]]);

@@ -16,7 +16,8 @@ const MAX_READER_CHARS = 10_000;
 
 /**
  * Source fragments of every call of an inventory, with real hashes, so that a missing fixture points at code.
- * Calls that share their only reference with a different call are left out: the reference does not tell them apart.
+ * Calls that share their only reference with a different call go without fragments: the reference does not tell them
+ * apart. They stay in the list so that `/articles/feed` is not taken for a value of `/articles/:slug`.
  */
 export async function callSites(inventory: AppInventory, tree: Pick<SourceTree, "read" | "hash">): Promise<CallSite[]> {
   const evidence = new Map(inventory.evidence.map((e) => [e.id, e]));
@@ -49,7 +50,7 @@ export async function callSites(inventory: AppInventory, tree: Pick<SourceTree, 
       sites.set(key, [...(sites.get(key) ?? []), { method: call.method, urlPattern: call.urlPattern, fragments: [own, ...readers] }]);
     }
   }
-  return [...sites.values()].flatMap((same) => (same.every((s) => s.method === same[0]!.method && s.urlPattern === same[0]!.urlPattern) ? [same[0]!] : []));
+  return [...sites.values()].flatMap((same) => (same.every((s) => s.method === same[0]!.method && s.urlPattern === same[0]!.urlPattern) ? [same[0]!] : same.map((s) => ({ ...s, fragments: [] }))));
 }
 
 /** Splits an absolute URL or pattern; a relative one belongs to the app's origin (`""`). */
@@ -66,13 +67,22 @@ export const endpointOf = (urlPattern: string): string => parts(urlPattern).endp
  * Calls of the same endpoint always give the same site, so the engine and `reconcileFixtures` ask one question.
  */
 export function siteOf(sites: readonly CallSite[], method: string, url: string, appOrigin?: string): CallSite | undefined {
+  const site = closestSite(sites, method, url, appOrigin);
+  return site?.fragments.length ? site : undefined;
+}
+
+function closestSite(sites: readonly CallSite[], method: string, url: string, appOrigin?: string): CallSite | undefined {
   const { origin, endpoint } = parts(url);
   const own = (value: string): string => (value === appOrigin ? "" : value);
   const candidates = sites.filter((s) => s.method === method && own(parts(s.urlPattern).origin) === own(origin));
-  const same = candidates.find((s) => parts(s.urlPattern).endpoint === endpoint);
+  const sameAs = (wanted: string): CallSite | undefined => {
+    const same = candidates.filter((s) => parts(s.urlPattern).endpoint === wanted);
+    return same.find((s) => s.fragments.length) ?? same[0];
+  };
+  const same = sameAs(endpoint);
   if (same) return same;
   // A parameter that does not look like an id (`/tags/:slug`). The fewest parameters win.
   const params = (s: CallSite): number => s.urlPattern.split("/:").length;
   const matched = candidates.filter((s) => matchUrl(s.urlPattern, url)).sort((a, b) => params(a) - params(b))[0];
-  return matched && candidates.find((s) => parts(s.urlPattern).endpoint === parts(matched.urlPattern).endpoint);
+  return matched && sameAs(parts(matched.urlPattern).endpoint);
 }

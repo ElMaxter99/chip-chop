@@ -42,6 +42,8 @@ export interface ElementSeen {
   role: string;
   /** Accessible name. Used to find the element, never to identify a state. */
   name: string;
+  /** The name was cut: it no longer finds the element. */
+  longName?: boolean;
   testId?: string;
   /** From an attribute of the code when there is one. */
   selector: string;
@@ -91,7 +93,7 @@ export function lookInPage({ hints, exclude }: { hints: InventoryHint[]; exclude
   const quote = (value: string): string => `"${value.replace(/["\\]/g, "\\$&").replace(/\n/g, "\\a ")}"`;
   const text = (el: Element | null | undefined): string => ((el as HTMLElement | null)?.innerText ?? el?.textContent ?? "").replace(/\s+/g, " ").trim();
   // Ids made by a library change with the order of creation.
-  const ownId = (el: Element): string | undefined => (el.id && !/\d{2,}|^\d|[{}]/.test(el.id) ? el.id : undefined);
+  const ownId = (el: Element): string | undefined => (el.id && !/\d{2,}|^\d|[{}]|^[:«_]r/i.test(el.id) ? el.id : undefined);
   const testId = (el: Element): string | undefined => el.getAttribute("data-testid") ?? undefined;
   const CODE = ["ui-sref", "ng-click", "ng-submit", "ng-change", "ng-model", "ui-state", "name", "formcontrolname", "routerlink"];
   const binding = (el: Element, names: string[]): { name: string; value: string } | undefined => {
@@ -173,12 +175,44 @@ export function lookInPage({ hints, exclude }: { hints: InventoryHint[]; exclude
     if (el.localName === "input") return type === "checkbox" || type === "radio" ? type : type === "number" ? "spinbutton" : type === "search" ? "searchbox" : type === "password" ? "" : "textbox";
     return "";
   };
-  const nameOf = (el: Element): string => {
+  const labelOf = (el: Element): string | undefined => {
     const label = el.getAttribute("aria-labelledby")?.split(/\s+/).map((id) => text(document.getElementById(id))).join(" ").trim() || el.getAttribute("aria-label");
     if (label) return label.trim();
     if (el instanceof HTMLInputElement && /^(?:submit|button|reset)$/.test(el.type)) return el.value;
-    if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) return "";
-    return text(el) || el.querySelector("img[alt]")?.getAttribute("alt") || el.getAttribute("title") || "";
+    return el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement ? "" : undefined;
+  };
+  /** The name as the code writes it, without pictures nor icons: the analysis only knows that one. */
+  const writtenName = (el: Element): string => labelOf(el) ?? (el.textContent?.replace(/\s+/g, " ").trim() || el.querySelector("img[alt]")?.getAttribute("alt") || "");
+  /**
+   * What the browser announces, which is how the element is looked for later: pictures and icon fonts count, `text-transform`
+   * does not, and a box apart is a word apart. The drawings of an icon font are left out: they are not words.
+   */
+  const spoken = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
+    if (!(node instanceof Element) || ["script", "style", "noscript", "template"].includes(node.localName)) return "";
+    const style = getComputedStyle(node);
+    if (node.getAttribute("aria-hidden") === "true" || style.display === "none" || style.visibility === "hidden") return "";
+    const label = node.getAttribute("aria-label")?.trim();
+    const own = label || (node.localName === "img" ? node.getAttribute("alt") ?? node.getAttribute("title") ?? "" : undefined);
+    const space = style.display !== "inline" || node.localName === "br" ? " " : "";
+    return space + (own ?? inside(node)) + space;
+  };
+  const generated = (el: Element, place: "::before" | "::after"): string => {
+    const style = getComputedStyle(el, place);
+    const found = /^"((?:[^"\\]|\\.)*)"/.exec(style.content);
+    if (!found || style.display === "none" || style.visibility === "hidden") return "";
+    const value = found[1]!.replace(/\\(.)/g, "$1");
+    return style.display === "inline" ? value : ` ${value} `;
+  };
+  const inside = (el: Element): string => {
+    if (el.localName === "svg") return [...el.children].find((c) => c.localName === "title")?.textContent ?? "";
+    const children = el.localName === "slot" && (el as HTMLSlotElement).assignedNodes().length ? (el as HTMLSlotElement).assignedNodes() : [...(el.shadowRoot ?? el).childNodes];
+    return generated(el, "::before") + children.map(spoken).join("") + generated(el, "::after");
+  };
+  const nameOf = (el: Element): string => {
+    const label = labelOf(el);
+    if (label !== undefined) return label;
+    return inside(el).replace(/[\u200b\u00ad]|[\ue000-\uf8ff]/g, (c) => (c < "\ue000" ? "" : " ")).replace(/\s+/g, " ").trim() || el.getAttribute("title")?.trim() || "";
   };
   const position = (el: Element): string => {
     const parts: string[] = [];
@@ -198,17 +232,18 @@ export function lookInPage({ hints, exclude }: { hints: InventoryHint[]; exclude
   const repeated = (el: Element): boolean => !!el.closest("[ng-repeat],[data-ng-repeat],[ng-repeat-start]");
   const hintFor = (el: Element, submit: boolean): string | undefined =>
     (hints.find((h) => h.submit === submit && ((h.selector && matches(el, h.selector)) || (h.testId && testId(el) === h.testId)))
-      ?? hints.find((h) => h.submit === submit && h.role && roleOf(el) === h.role && nameOf(el) === h.name))?.id;
+      ?? hints.find((h) => h.submit === submit && h.role && roleOf(el) === h.role && (nameOf(el) === h.name || writtenName(el) === h.name || text(el) === h.name)))?.id;
   const isExcluded = (el: Element): boolean => exclude.some((s) => { try { return !!el.closest(s); } catch { return false; } });
   const disabled = (el: Element): boolean => matches(el, ":disabled") || el.getAttribute("aria-disabled") === "true" || !!el.closest("fieldset:disabled");
 
   const describe = (el: Element, kind: ElementSeen["kind"], hint: string | undefined): ElementSeen => {
     const code = codeSelector(el);
     const id = testId(el);
+    const name = nameOf(el);
     // `ui-sref` also writes the address on buttons.
     const link = (el.closest("a[href]") ?? el).getAttribute("href");
     return {
-      kind, tag: el.localName, role: roleOf(el), name: nameOf(el).slice(0, 200), selector: code ?? position(el), codeSelector: !!code,
+      kind, tag: el.localName, role: roleOf(el), name: name.slice(0, 200), ...(name.length > 200 ? { longName: true } : {}), selector: code ?? position(el), codeSelector: !!code,
       repeated: repeated(el), shell: frame.length > 0 && !frame.some((v) => v.contains(el)) && !top?.contains(el), disabled: disabled(el), selected: isTab(el) && isSelected(el), excluded: isExcluded(el),
       ...(id ? { testId: id } : {}), ...(hint ? { inventoryId: hint } : {}), ...(link && !/^(?:#$|javascript:)/i.test(link) ? { href: new URL(link, document.baseURI).href } : {}),
     };
@@ -284,6 +319,8 @@ export function normalizedDom(): string {
   const SKIP = new Set(["script", "style", "link", "noscript", "template"]);
   const VOID = new Set(["area", "br", "col", "hr", "img", "input", "source", "track", "wbr"]);
   const escape = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  // `useId`: numbered by order of creation, and written differently by React 18, 19.0 and 19.1.
+  const REACT_ID = /:[rR][0-9a-zA-Z]+:|«[rR][0-9a-zA-Z]+»|_[rR]_[0-9a-zA-Z]+_/g;
   const lines: string[] = [];
   const walk = (node: Node, depth: number): void => {
     const pad = "  ".repeat(depth);
@@ -295,8 +332,11 @@ export function normalizedDom(): string {
     if (!(node instanceof Element) || SKIP.has(node.localName)) return;
     const attributes = [...node.attributes].flatMap(({ name, value }) => {
       // Angular numbers the styles of each component: the number changes with any change of its template.
-      if (name === "nonce" || name === "ng-version" || /^_ng(?:content|host)-/.test(name)) return [];
-      const clean = name === "class" ? value.split(/\s+/).filter((c) => c && !/^ng-/.test(c)).sort().join(" ") : value;
+      if (name === "nonce" || name === "ng-version" || name === "ng-server-context" || name === "ngh" || /^_ng(?:content|host)-|^ng-reflect-/.test(name)) return [];
+      // Marks that React writes or not depending on its version.
+      if (/^data-react(?:root|id|-checksum)$/.test(name)) return [];
+      const plain = value.replace(REACT_ID, "react-id");
+      const clean = name === "class" ? value.split(/\s+/).filter((c) => c && !/^ng-/.test(c)).sort().join(" ") : plain;
       return name === "class" && !clean ? [] : [` ${name}="${escape(clean)}"`];
     }).sort();
     lines.push(`${pad}<${node.localName}${attributes.join("")}>`);

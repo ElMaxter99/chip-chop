@@ -37,6 +37,8 @@ Si hay un build guardado del mismo commit, receta, lockfile y versiones, `instal
 
 La app está lista cuando `serve.url` + `serve.readyPath` responde 2xx. Las redirecciones se siguen solo dentro de la propia app; una que lleve a otro origen o puerto no se sigue y no cuenta. Un 4xx tiene 10 segundos para cambiar y un 5xx hasta el límite de arranque, porque algunos servidores de desarrollo responden así mientras compilan. Después el arranque falla con `boot-failed` e indica qué respondió. Si la portada exige iniciar sesión con un 401, `readyPath` debe apuntar a una página pública.
 
+**Node.** Si la receta o `.nvmrc` piden una versión que no está en el equipo (ni con nvm), se descarga la oficial de `nodejs.org` a `.chipchop/cache/node/`, se comprueba con su suma SHA-256 publicada y se usa solo para esa app. No se instala nada en el equipo; borrar la carpeta la quita. Ocurre al ejecutar con permiso, nunca al analizar. Si no se puede descargar, el error dice qué versión falta.
+
 No hay reintentos automáticos: el legacy cambia `npm ci` por `npm install` si falla, y aquí eso sería un comando sin permiso. Se propone en `failure.hint`.
 
 ## Archivos autorizables
@@ -93,7 +95,7 @@ El aislamiento necesita `unshare` (util-linux) y uno de `ip`, `ifconfig`, `perl`
 - **`install` tiene red y ejecuta scripts de dependencias.** No es un entorno para código en el que no confías: los comandos corren con tu usuario y pueden leer los archivos que tú puedes leer, aunque `HOME` apunte a una carpeta vacía.
 - `git worktree add` anota el worktree en `.git/worktrees` mientras dura la sesión. No cambian archivos, índice, ramas ni `HEAD`. ChipChop los registra de uno en uno y, si otro proceso está registrando el suyo en ese instante, lo reintenta.
 - Los registros privados de npm no funcionan sin `passEnv`, porque no se lee `~/.npmrc`. `passEnv` solo llega a `install`.
-- Un build que descarga algo falla (por ejemplo, fuentes en línea de Angular). Hay que pasar esa descarga a `install`.
+- Un build que descarga algo falla. Hay que pasar esa descarga a `install`. Las fuentes en línea de Angular ya no se descargan: ver [W9-FRAMEWORKS.md](W9-FRAMEWORKS.md).
 - No se inicializan submódulos. `SourceTree` no lista enlaces simbólicos ni submódulos y ve los punteros de Git LFS, no su contenido.
 - Los builds guardados incluyen `node_modules` y no se borran solos. Se puede eliminar `.chipchop/cache/builds` sin sesiones abiertas.
 - La ocultación de secretos en los registros reconoce formatos habituales y valores del entorno; no puede garantizar cualquier secreto que imprima el proyecto.

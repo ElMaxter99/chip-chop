@@ -45,7 +45,7 @@ export class InventoryBuilder {
   private readonly pending: PendingAction[] = [];
   private readonly uses: { component: string; effects: Effect[] }[] = [];
   private readonly loose: Effect[][] = [];
-  private readonly redirects: { route: string; to: string }[] = [];
+  private redirects: { route: string; to: string; overLayout?: boolean }[] = [];
 
   constructor(private readonly input: { commit: CommitSha; repoId: string; adapter: AdapterRef; producer: string }, private readonly modalId: (e: Effect & { kind: "modal" }) => string | undefined) {}
 
@@ -103,6 +103,9 @@ export class InventoryBuilder {
     if (known) {
       known.evidence = union(known.evidence, [evidence]);
       known.componentIds = union(known.componentIds, input.componentIds ?? []);
+      // A layout whose own address, the index, only goes somewhere else.
+      if (known.abstract && input.redirectTo !== undefined && !this.redirects.some((r) => r.route === id)) this.redirects.push({ route: id, to: input.redirectTo, overLayout: true });
+      else if (input.redirectTo === undefined && !input.abstract) this.redirects = this.redirects.filter((r) => r.route !== id || !r.overLayout);
       if (known.abstract && !input.abstract) known.abstract = false;
       // The page is worth more than a redirection written for the same address by another layout.
       if (known.redirectTo !== undefined && input.redirectTo === undefined && !input.abstract) delete known.redirectTo;
@@ -277,10 +280,10 @@ export class InventoryBuilder {
   }
 
   output(routePrefix: string, extra: Diagnostic[]): { inventory: AppInventory; unknowns: Unknown[]; diagnostics: Diagnostic[] } {
-    for (const { route, to } of this.redirects) {
+    for (const { route, to, overLayout } of this.redirects) {
       const known = this.routes.get(route)!;
       // Another layout may have given the address a page of its own.
-      if (!known.componentIds.length && !known.abstract && normalizeRoutePattern(to) !== known.path) known.redirectTo = normalizeRoutePattern(to);
+      if ((overLayout || !known.componentIds.length) && !known.abstract && normalizeRoutePattern(to) !== known.path) known.redirectTo = normalizeRoutePattern(to);
     }
     this.collectCalls();
     this.addActions();

@@ -11,6 +11,7 @@ const pkg = (dependencies: Record<string, string>, scripts: Record<string, strin
 const V5 = { react: "17.0.0", "react-dom": "17.0.0", "react-router-dom": "5.3.0", vite: "4.0.0" };
 const V6 = { react: "18.0.0", "react-dom": "18.0.0", "react-router-dom": "6.20.0", vite: "5.0.0" };
 const MAIN = 'import { createRoot } from "react-dom/client"; import App from "./App"; createRoot(document.getElementById("root")).render(<App />);';
+const NO_LOCK = "npm install || npm install --legacy-peer-deps";
 const app = (files: Record<string, string>, dependencies: Record<string, string> = V6): Record<string, string> => ({ "package.json": pkg(dependencies), "src/main.jsx": MAIN, ...files });
 
 /** Written by hand from the source of examples/react-demo. */
@@ -135,8 +136,64 @@ test("react: which repositories are its own, and how they are built", async () =
   assert.equal(await detect({ ...base, "package.json": pkg({ ...V6, next: "15" }) }), null, "the pages of Next.js are decided by its folders");
   assert.equal(await detect({ "package.json": pkg({ "react-dom": "18" }), "src/Button.jsx": "export const Button = () => <button />;" }), null, "a library has nothing to open");
   assert.deepEqual(await recipe({ ...base, "package-lock.json": "{}" }), [undefined, "npm ci", "npm run build", ["dist", true]]);
-  assert.deepEqual(await recipe({ ...base, "vite.config.js": 'export default { base: "/shop/", build: { outDir: "build" } };' }), [undefined, "npm install", "npm run build -- --base=/", ["build", true]]);
+  assert.deepEqual(await recipe({ ...base, "vite.config.js": 'export default { base: "/shop/", build: { outDir: "build" } };' }), [undefined, NO_LOCK, "npm run build -- --base=/", ["build", true]]);
   assert.equal(await recipe({ ...base, "vite.config.js": "export default { build: { outDir: process.env.OUT } };" }), null, "the folder is only known at runtime");
   const cra = { "web/package.json": pkg({ react: "17", "react-dom": "17", "react-scripts": "5" }, { build: "react-scripts build" }), "web/src/index.js": 'ReactDOM.render(<p />, document.body);', "yarn.lock": "" };
   assert.deepEqual(await recipe(cra), ["web", "yarn install --frozen-lockfile", "yarn run build", ["web/build", true]]);
+});
+
+test("react: React Router 1 to 3, with components written with createClass", async () => {
+  const deps = { react: "15.6.2", "react-dom": "15.6.2", "react-router": "3.2.6" };
+  const view = (name: string, body: string): string => `import React from "react"; import { Link } from "react-router"; const ${name} = React.createClass({ getInitialState() { return { rows: [] }; }, componentDidMount() { fetch("/api/${name.toLowerCase()}"); }, ${body} }); export default ${name};`;
+  const pages = {
+    "src/Users.js": view("Users", 'render() { return <ul>{this.state.rows.map((r) => <li><Link to={"/users/" + r.id}>{r.name}</Link></li>)}{this.props.children}</ul>; }'),
+    "src/User.js": view("User", 'remove() { fetch("/api/user/" + this.props.params.id, { method: "DELETE" }); }, render() { return <button onClick={this.remove}>Delete</button>; }'),
+    "src/About.js": "import React from 'react'; export default () => <p>About</p>;",
+  };
+  const start = (routes: string): Record<string, string> => ({
+    "package.json": pkg(deps), ...pages,
+    "src/index.js": `import React from "react"; import { render } from "react-dom"; import { Router, Route, IndexRoute, IndexRedirect, Redirect, browserHistory, hashHistory } from "react-router";
+      import Users from "./Users"; import User from "./User"; const App = (props) => <main>{props.children}</main>; const Home = () => <h1>Home</h1>; ${routes}`,
+  });
+  const elements = await analyzeFiles(adapter, start(`render(<Router history={browserHistory}><Route path="/" component={App}><IndexRoute component={Home} />
+    <Route path="users" component={Users}><Route path=":id" component={User} /></Route><Route path="old(/:page)" component={Home} />
+    <Route path="about" getComponent={(location, done) => { import("./About").then((m) => done(null, m.default)); }} /><Redirect from="who" to="/about" /></Route></Router>, document.body);`));
+  const { routes, calls, actions } = summary(elements);
+  assert.deepEqual(routes, ["/: App, Home", "/about: About, App", "/old/:page: App, Home", "/old: App, Home", "/users/:id: App, User, Users", "/users: App, Users", "/who → /about"].sort());
+  assert.deepEqual(calls, ["DELETE /api/user/:id", "GET /api/user", "GET /api/users"]);
+  assert.deepEqual(actions.map((a) => [a.handler, ...a.targets]), [["this.remove", "DELETE /api/user/:id"], ['"/users/" + r.id', "/users/:id"]]);
+
+  const objects = await analyzeFiles(adapter, start(`const routes = { path: "/", component: App, indexRoute: { onEnter() {} }, childRoutes: [{ path: "users", component: Users }, { path: "about", getComponent(l, cb) { require.ensure([], (require) => cb(null, require("./About").default)); } }] };
+    render(<Router history={hashHistory} routes={routes} />, document.body);`));
+  assert.deepEqual(summary(objects).routes, ["/: App", "/about: About, App", "/users: App, Users"]);
+  assert.equal(objects.inventory.routePrefix, "#");
+});
+
+test("react: an index that only goes somewhere else is a redirection, also below a layout", async () => {
+  const out = await analyzeFiles(adapter, app({ "src/App.jsx": `
+    import { createBrowserRouter, RouterProvider, Navigate, Outlet } from "react-router-dom"; const Shell = () => <Outlet />; const List = () => <p />;
+    const router = createBrowserRouter([{ path: "/", element: <Shell />, children: [{ index: true, element: <Navigate to="/items" /> }, { path: "items", element: <List /> }] }]);
+    export default () => <RouterProvider router={router} />;` }));
+  assert.deepEqual(summary(out).routes, ["/ → /items", "/items: List, Shell"]);
+});
+
+test("react: webpack, Rspack, Rsbuild and Parcel say where they leave the page", async () => {
+  const recipe = async (dependencies: Record<string, string>, script: string | undefined, files: Record<string, string>) => {
+    const r = await adapter.detectRecipe(memoryTree("1".repeat(40), { "package.json": pkg({ react: "18.0.0", "react-dom": "18.0.0", ...dependencies }, script ? { build: script } : {}), "src/index.js": MAIN, ...files }));
+    return r && [r.build, r.serve.kind === "static" ? `${r.serve.dir}/${r.serve.entry}` : r.serve.kind];
+  };
+  const config = (output: string, page = true): string => `const path = require("path"); module.exports = { entry: "./src/index.js", output: { filename: "[name].js", ${output} }, plugins: [${page ? 'new HtmlWebpackPlugin({ template: "src/page.html" })' : ""}] };`;
+  const webpack = { webpack: "5", "webpack-cli": "5" };
+  assert.deepEqual(await recipe(webpack, "webpack --mode production", { "webpack.config.js": config('path: path.resolve(__dirname, "build", "web"), publicPath: "/"') }), ["npm run build", "build/web/index.html"]);
+  assert.deepEqual(await recipe(webpack, "webpack", { "webpack.config.js": config('path: path.join(__dirname, "dist")') }), ["npm run build -- --output-public-path=/", "dist/index.html"], "with relative addresses only the first page works");
+  assert.deepEqual(await recipe(webpack, "npm run clean && webpack --config config/prod.js", { "config/prod.js": 'module.exports = merge(require("./common.js"), { mode: "production" });', "config/common.js": config('path: path.resolve(__dirname, "../out"), publicPath: "/"') }), ["npm run build", "out/index.html"]);
+  assert.deepEqual(await recipe({ webpack: "1" }, "webpack", { "webpack.config.js": config('path: __dirname + "/public/js"', false), "public/index.html": "" }), ["npm run build", "public/index.html"], "the page is written by hand");
+  assert.equal(await recipe(webpack, "webpack", { "webpack.config.js": config("path: process.env.OUT") }), null, "the folder is only known at runtime");
+  assert.equal(await recipe(webpack, "node build.js", { "webpack.config.js": config('path: "/x"') }), null, "nobody knows what the script does");
+  assert.deepEqual(await recipe({ "@rspack/core": "1" }, "rspack build", { "rspack.config.js": 'module.exports = { output: { publicPath: "/" }, plugins: [new rspack.HtmlRspackPlugin()] };' }), ["npm run build", "dist/index.html"]);
+  assert.deepEqual(await recipe({ "@rsbuild/core": "1" }, "rsbuild build", {}), ["npm run build", "dist/index.html"]);
+  assert.deepEqual(await recipe({ parcel: "2" }, "parcel build src/index.html --dist-dir out", {}), ["npm run build", "out/index.html"]);
+  const vite = app({ "src/App.jsx": "export default () => null;", "vite.config.js": 'export default { base: "./" };' });
+  const given = await adapter.detectRecipe(memoryTree("1".repeat(40), { ...vite, "package.json": pkg(V6, { build: "tsc && vite build --base=/" }) }));
+  assert.equal(given?.build, "npm run build", "what the command says wins over the configuration");
 });

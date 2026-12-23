@@ -158,7 +158,8 @@ export async function runV2Command(command: V2Command, service: V2Service, o: Op
     const unknowns = service.unknowns(plan.plan);
     print({ snapshot, reused, published, unknowns }, [
       summary(plan), `Capturas ${snapshot.status}${reused ? " (reutilizadas)" : ""}: ${describeCoverage(snapshot.coverage)}`,
-      ...(published?.published === false ? ["Se conservan las capturas completas que ya había de este commit."] : []), ...unknownLines(unknowns),
+      ...(published?.published === false ? ["Se conservan las capturas completas que ya había de este commit."] : []),
+      ...snapshot.diagnostics.filter((d) => d.level !== "info").map((d) => `Aviso: ${d.message}`), ...unknownLines(unknowns),
     ]);
     // Exploring stops at its limits by design; a snapshot is expected to be whole.
     if (command.name === "snapshot" && command.reuse === false && published?.published === false) return 1;

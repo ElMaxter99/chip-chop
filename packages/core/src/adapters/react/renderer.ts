@@ -62,7 +62,7 @@ export class ReactRenderer {
   private readonly ids = new Map<Node, string>();
   private renders = 0;
 
-  constructor(private readonly js: Interpreter, private readonly walker: EffectWalker, private readonly effects: EffectKnowledge, private readonly inventory: InventoryBuilder) {}
+  constructor(private readonly js: Interpreter, private readonly walker: EffectWalker, private readonly effects: EffectKnowledge, private readonly inventory: InventoryBuilder, private readonly routerMajor?: number) {}
 
   private at(node: Node, env: { module: JsxValue["env"]["module"] }): At {
     return { file: env.module.path, loc: locOf(env.module, node), loose: env.module.parsed.quality === "loose" };
@@ -270,6 +270,8 @@ export class ReactRenderer {
       } else {
         const inst = this.js.instance(value, [argument]);
         inst.extra.set("props", () => argument);
+        // Like `useState`: where it starts says nothing about what will be on screen.
+        inst.extra.set("state", () => any("state"));
         for (const m of value.node.body.body as Node[]) {
           const name = keyName(m);
           if (name && LIFECYCLE.test(name)) this.inventory.use(id, this.walker.of(this.js.instanceMember(inst, name)));
@@ -403,6 +405,7 @@ export class ReactRenderer {
         if (name === "HashRouter") this.routePrefix = "#";
         const history = props.get("history")?.();
         if (history?.t === "res" && externalName(history.callee)?.name === "createHashHistory") this.routePrefix = "#";
+        if (name === "Router" && this.tableRouter(value, props, history, place)) return;
         this.base(props.get("basename")?.() ?? (history?.t === "res" ? history.args[0] && this.js.member(history.args[0], "basename") : undefined), this.at(node.openingElement as Node, env));
         return this.kids(node, env, place);
       }
@@ -449,6 +452,95 @@ export class ReactRenderer {
         this.inAttributes(props, nodes, place);
         return this.kids(node, env, place);
     }
+  }
+
+  /** React Router 1 to 3: `<Router history={browserHistory} routes={routes} />`, or the routes inside, each one below its parent. */
+  private tableRouter(value: JsxValue, props: Map<string, () => Value>, history: Value | undefined, place: Place): boolean {
+    if (this.routerMajor === undefined || this.routerMajor > 3) return false;
+    const { node, env } = value;
+    // `syncHistoryWithStore(browserHistory, store)`, `useRouterHistory(createHashHistory)({ basename })`
+    const parts = (v: Value | undefined, depth = 4): Value[] => (!v || !depth ? [] : v.t === "res" ? [v, ...parts(v.callee, depth - 1), ...v.args.flatMap((a) => parts(a, depth - 1))] : [v]);
+    const all = parts(history);
+    if (all.some((v) => /^(hashHistory|createHashHistory)$/.test(externalName(v)?.name ?? "")) || (!history && this.routerMajor < 3)) this.routePrefix = "#";
+    const options = all.find((v) => v.t === "obj" && v.props.has("basename"));
+    const at = this.at(node.openingElement as Node, env);
+    this.base(options && this.js.member(options, "basename"), at);
+    const given = props.get("routes")?.() ?? props.get("children")?.() ?? NOTHING;
+    this.routes(this.table(given, at), place);
+    return true;
+  }
+
+  /** Routes written as elements, or as `{ path, component, indexRoute, childRoutes }`. */
+  private table(value: Value, at: At): RouteNode[] {
+    if (value.t === "alt") return value.options.flatMap((o) => this.table(o, at));
+    if (value.t === "arr") return value.items.flatMap((i) => this.table(i, at));
+    if (value.t === "const") return [];
+    if (value.t === "fn") return this.table(this.js.returned(value, []), at);
+    if (value.t === "obj") {
+      const get = (key: string): Value | undefined => value.props.get(key)?.();
+      const index = get("indexRoute");
+      const children = [...(index?.t === "obj" ? [this.tableRoute((k) => index.props.get(k)?.(), true, [], at)] : []), ...this.table(get("childRoutes") ?? NOTHING, at)].flat();
+      return this.tableRoute(get, false, children, at);
+    }
+    if (value.t !== "jsx") {
+      this.lost("Part of the list of routes is built at runtime", at);
+      return [];
+    }
+    const { node, env } = value;
+    if (node.type === "JSXFragment") return this.childValues(node, env).flatMap((c) => this.table(c(), at));
+    const { props } = this.attributes(node, env);
+    const get = (key: string): Value | undefined => props.get(key)?.();
+    const here = this.at(node.openingElement as Node, env);
+    const name = externalName(routerPart(optionsOf(this.js.evaluate(node.openingElement.name as Node, env))[0]!))?.name;
+    const children = this.childValues(node, env).flatMap((c) => this.table(c(), here));
+    const to = (v: Value | undefined): { redirect: Value } => ({ redirect: v ?? any("url") });
+    if (name === "Redirect" || name === "IndexRedirect") {
+      const from = get("from") ?? get("path");
+      return [{ ...(from ? { path: from } : {}), index: name === "IndexRedirect", children: [], lazy: false, at: here, ...to(get("to")) }];
+    }
+    if (name === "NotFoundRoute") return [];
+    return this.tableRoute(get, name === "IndexRoute" || name === "DefaultRoute", children, here);
+  }
+
+  private tableRoute(get: (key: string) => Value | undefined, index: boolean, children: RouteNode[], at: At): RouteNode[] {
+    let element = get("component") ?? get("handler");
+    let lazy = false;
+    const loader = get("getComponent");
+    if (!element && loader?.t === "fn") {
+      lazy = true;
+      element = this.handedOver(loader);
+      if (!element) this.lost("The page that a lazy route loads could not be read", at, "lazy-route-not-found");
+    }
+    // `components={{ main: Page, side: Menu }}`
+    const named = get("components");
+    if (!element && named?.t === "obj") element = { t: "arr", items: [...named.props.values()].map((v) => v()), open: false };
+    const path = get("path");
+    const own: RouteNode = { ...(path ? { path } : {}), index, ...(element ? { element } : {}), children, lazy, at };
+    // A route with children and a page of its own is also an address: `/users` with `/users/:id` inside.
+    if (children.length && path && !children.some((c) => c.index)) children.push({ index: true, children: [], lazy, at });
+    const text = path && this.js.fixed(path);
+    // `/users(/:id)`: the address with and without that part.
+    const variants = text === undefined ? [] : withOptional(text);
+    return variants.length > 1 ? variants.map((v) => ({ ...own, path: str(v) })) : [own];
+  }
+
+  /** `getComponent={(location, done) => import("./Page").then((m) => done(null, m.default))}`, and with `require.ensure`. */
+  private handedOver(loader: FnValue): Value | undefined {
+    let found: Value | undefined;
+    const visit = (n: Node, env: JsxValue["env"]): void => {
+      if (found) return;
+      const isModule = n.type === "ImportExpression" || (n.type === "CallExpression" && n.callee.type === "Identifier" && n.callee.name === "require");
+      if (isModule) {
+        // `require.ensure([], (require) => require("./Page"))`: that parameter is the same function.
+        const module = this.js.evaluate(n, n.type === "ImportExpression" ? env : this.js.envOf(env.module));
+        const page = module.t === "ns" || module.t === "obj" ? this.js.member(module, "default") : module;
+        if (this.componentOf(page)) found = page;
+        return;
+      }
+      children(n).forEach((c) => visit(c, isFunction(n) ? this.js.callEnv({ t: "fn", node: n, env }, []) : env));
+    };
+    visit(loader.node, loader.env);
+    return found;
   }
 
   private base(value: Value | undefined, at: At): void {
@@ -642,6 +734,13 @@ export class ReactRenderer {
       this.inventory.route({ ...url, at, componentIds: ids, ...(parent ? { parent } : {}), ...(lazy ? { lazy: true } : {}) });
     }
   }
+}
+
+/** `/users(/:id)` → `/users`, `/users/:id`: optional parts of React Router 1 to 3. */
+function withOptional(path: string): string[] {
+  const [group, inner] = /\(([^()]*)\)/.exec(path) ?? [];
+  if (group === undefined || path.includes(":") && /:\w+\(/.test(path)) return [path];
+  return [...new Set([path.replace(group, ""), path.replace(group, inner!)].flatMap(withOptional))];
 }
 
 const routeProps = (path: string): Map<string, () => Value> => new Map([["match", () => record({ path: str(path), url: str(path) }, true)]]);

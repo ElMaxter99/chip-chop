@@ -152,7 +152,7 @@ Prompts can be replaced with `settings.promptsDir` (`discover.md`, `flows.md`, `
 
 Off by default. Turn it on for one project with `engine: v2` in `.chipchop/config.yaml`, or for one run with
 `CHIPCHOP_ENGINE=v2`. Without it, everything on this page works as before and the new commands only say how to enable them.
-It supports AngularJS, Angular (2 and later) and React (alone or with React Router 4 to 8). Next.js, Remix, Gatsby and other frameworks
+It supports AngularJS, Angular (2 and later) and React (alone or with React Router 1 to 8). Next.js, Remix, Gatsby and other frameworks
 that draw on a server are not supported. What is read from each one: [W9-FRAMEWORKS](reorientation/W9-FRAMEWORKS.md).
 
 | Command | What it does | Runs project commands |
@@ -201,7 +201,7 @@ Honest list, as of v0.1:
   validation, mock matching, AI argument building and the repair loop (with a fake CLI).
 - **Not tested here:** the Claude CLI end to end (it was not signed in where this was built), the Copilot CLI
   (not installed; its flags follow its documentation and may need `extraArgs`), anything run on Windows beyond what CI covers (the Windows installer and
-  self-update are only smoke-tested in CI), the nvm wrapper, and any real Angular/React app with the engine of this page. The v2 engine captures and compares two small apps, `examples/angular-demo` and `examples/react-demo`, in CI; public Angular and React apps were only analyzed, not run. An AngularJS 1.8 demo (`examples/angularjs-demo`: ngRoute with `#!` URLs, `$http` mocks, a form, modals) runs in CI next to the static one; it is a small app, not a real-world one. Those are exactly what your first run will show.
+  self-update are only smoke-tested in CI), the nvm wrapper, and any real Angular/React app with the engine of this page. The v2 engine captures and compares `examples/angular-demo` and `examples/react-demo` in CI, and also installs, builds and explores Angular 5 and React 0.14. By hand, it did the same with one small app for each version of Angular (2 to 22) and React (0.14 to 19), and with one public app of each framework (Conduit). See [W9-FRAMEWORKS.md](reorientation/W9-FRAMEWORKS.md). An AngularJS 1.8 demo (`examples/angularjs-demo`: ngRoute with `#!` URLs, `$http` mocks, a form, modals) runs in CI next to the static one; it is a small app, not a real-world one. Those are exactly what your first run will show.
 
 ## Updates
 

@@ -15,7 +15,7 @@ import { ReactRenderer } from "./renderer.js";
 
 export const REACT_ADAPTER_ID = "react";
 /** Change it whenever the output for the same code changes: cached inventories depend on it. */
-export const REACT_ADAPTER_VERSION = "1.0.0";
+export const REACT_ADAPTER_VERSION = "1.1.0";
 
 /** Routers whose routes are not read yet. */
 const OTHER_ROUTERS = ["@tanstack/react-router", "wouter", "@reach/router", "react-location", "raviger", "@generouted/react-router"];
@@ -71,7 +71,7 @@ export class ReactAdapter implements FrameworkAdapter {
     const knowledge = reactEffects(() => js, context);
     const walker = new EffectWalker(js, knowledge);
     const inventory = new InventoryBuilder({ commit: tree.commit, repoId: revision.repoId, adapter: { id: this.id, version: this.version }, producer: "w9:react" }, () => undefined);
-    renderer = new ReactRenderer(js, walker, knowledge, inventory);
+    renderer = new ReactRenderer(js, walker, knowledge, inventory, project?.router);
     reportModules(graph, inventory);
 
     context.axiosBase = axiosDefault(js, graph);

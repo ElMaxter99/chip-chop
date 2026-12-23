@@ -32,7 +32,75 @@ export async function manifestsOf(reader: Reader, paths: RelPath[]): Promise<Man
 
 const LOCKFILES: [string, PackageManager, string][] = [
   ["package-lock.json", "npm", "npm ci"], ["npm-shrinkwrap.json", "npm", "npm ci"], ["yarn.lock", "yarn", "yarn install --frozen-lockfile"], ["pnpm-lock.yaml", "pnpm", "pnpm install --frozen-lockfile"],
+  // Bun only installs: the scripts are run with npm, which every Node brings.
+  ["bun.lock", "npm", "bun install --frozen-lockfile"], ["bun.lockb", "npm", "bun install --frozen-lockfile"],
 ];
+
+/** npm 7 stops at conflicts between peer dependencies that npm 6 and older, which wrote these lockfiles, only warned about. */
+async function writtenByOldNpm(tree: SourceTree, path: RelPath): Promise<boolean> {
+  const head = (await tree.read(path).catch(() => "")).slice(0, 2_000);
+  return /"lockfileVersion"\s*:\s*1\b/.test(head);
+}
+
+/** Newest Node each node-sass has a compiled binary for. Without it, it needs a compiler of C++ and often fails anyway. */
+const SASS_NODE: [major: number, minor: number, node: string][] = [[9, 0, "20"], [8, 0, "18"], [7, 0, "16"], [6, 0, "16"], [5, 0, "14"], [4, 14, "14"], [4, 13, "12"], [4, 12, "12"], [4, 9, "10"], [4, 0, "8"]];
+
+async function nodeOfSass(reader: Reader, manifest: Manifest, lockPath: RelPath | undefined): Promise<string | undefined> {
+  const range = manifest.dependencies["node-sass"];
+  // Angular CLI 1 always installs it.
+  const cli = range === undefined && majorOf(manifest.dependencies["@angular/cli"]) === 1;
+  if (range === undefined && !cli) return undefined;
+  const lock = lockPath ? (await reader.read(lockPath)) ?? "" : "";
+  const locked = /node_modules\/node-sass"\s*:\s*\{\s*"version"\s*:\s*"(\d+)\.(\d+)|"node-sass"\s*:\s*\{\s*"version"\s*:\s*"(\d+)\.(\d+)|^"?node-sass@[^\n]*:\n\s+version:?\s+"?(\d+)\.(\d+)|\/node-sass[@/](\d+)\.(\d+)|\["node-sass@(\d+)\.(\d+)/m.exec(lock)?.slice(1).filter((v) => v !== undefined);
+  const free = /^\^/.test(range ?? "^4") ? 99 : undefined;
+  const [major, minor] = (locked ?? /(\d+)(?:\.(\d+))?/.exec(range ?? "4")?.slice(1) ?? []).map((v) => Number(v ?? 0));
+  if (major === undefined) return undefined;
+  return SASS_NODE.find(([a, b]) => major > a || (major === a && (locked ? minor! : free ?? minor!) >= b))?.[2];
+}
+
+/** The newest Node before 17 that a range such as `^12.0.0`, `>=8 <15` or `10.x || 12.x` allows; newer ones are what a computer has. */
+export function oldNodeOf(range: string): string | undefined {
+  let newest = 0;
+  for (const part of range.split("||")) {
+    const upper = /<(=?)\s*v?(\d+)(?:\.(\d+))?/.exec(part);
+    const fixed = /^\s*[\^~=]?\s*v?(\d+)(?:\.[\dx*]+){0,2}\s*$/i.exec(part)?.[1];
+    if (upper) newest = Math.max(newest, Number(upper[2]) - (upper[1] || Number(upper[3] ?? 0) > 0 ? 0 : 1));
+    else if (fixed) newest = Math.max(newest, Number(fixed));
+    else return undefined;
+  }
+  return newest > 0 && newest < 17 ? String(newest) : undefined;
+}
+
+const SAFE_URL = /^https:\/\/[\w.-]+(?::\d+)?\/[\w./~-]+$/;
+const SAFE_PATH = /^\w[\w./-]*$/;
+
+/**
+ * Commands that bring the submodules the app is built with. The checkout leaves their folders empty, and `git submodule`
+ * would write in the repository of the person. Only those that the configuration or the sources of the app name.
+ */
+async function submoduleCommands(reader: Reader, paths: RelPath[], cwd: string): Promise<string[]> {
+  const links = (await reader.tree.submodules?.()) ?? [];
+  if (!links.length || !paths.includes(".gitmodules")) return [];
+  const modules = ((await reader.read(".gitmodules")) ?? "").split(/^\s*\[submodule\b.*$/m).slice(1).map((block) => ({
+    path: /^\s*path\s*=\s*(.+?)\s*$/m.exec(block)?.[1], url: /^\s*url\s*=\s*(.+?)\s*$/m.exec(block)?.[1],
+  }));
+  const config = paths.filter((p) => /(^|\/)(package|angular|\.angular-cli|workspace|project|tsconfig[\w.-]*)\.json$|(^|\/)(vite|webpack|craco|config-overrides)[\w.-]*\.[cm]?[jt]s$/.test(p) && !p.includes("node_modules/"));
+  const texts = await Promise.all(config.map((p) => reader.read(p)));
+  const commands: string[] = [];
+  for (const { path, commit } of links) {
+    const url = modules.find((m) => m.path === path)?.url;
+    const local = cwd && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path;
+    const used = /(^|\/)src\//.test(path) || texts.some((t) => t?.includes(`${local}/`) || t?.includes(`"${local}"`));
+    if (!used) continue;
+    const target = `${"../".repeat(cwd && local === path ? cwd.split("/").length : 0)}${local}`;
+    if (!url || !SAFE_URL.test(url) || !SAFE_PATH.test(local)) {
+      reader.diagnostics.push({ level: "warning", code: "submodule-not-fetched", message: `The app uses the submodule ${path}, whose address cannot be fetched by itself: describe build.install in .chipchop/config.yaml`, file: ".gitmodules" });
+      continue;
+    }
+    commands.push(`git init -q ${target}`, `git -C ${target} fetch -q --depth 1 ${url} ${commit}`, `git -C ${target} checkout -q FETCH_HEAD`);
+  }
+  return commands;
+}
 
 /** Installation shared by every recipe. In a workspace the lockfile is in a folder above the app. */
 export async function installRecipe(reader: Reader, paths: RelPath[], manifest: Manifest): Promise<Omit<BuildRecipe, "serve">> {
@@ -55,9 +123,16 @@ export async function installRecipe(reader: Reader, paths: RelPath[], manifest: 
   }
   if (!nodeVersion && manifest.engines && /^v?\d+(\.(\d+|x)){0,2}$/.test(manifest.engines.trim())) nodeVersion = manifest.engines.trim().replace(/^v/, "").replace(/\.x.*$/, "");
   const lockPath = lock ? under(cwd, lock[0]) : shared ? under(sharedAt, shared[0]) : undefined;
+  nodeVersion ??= (manifest.engines ? oldNodeOf(manifest.engines) : undefined) ?? await nodeOfSass(reader, manifest, lockPath);
   const lockfileHash = lockPath ? await reader.hash(lockPath) : undefined;
+  let install = (lock ?? shared)?.[2] ?? "npm install";
+  if (install === "npm ci" && lockPath && await writtenByOldNpm(reader.tree, lockPath)) install += " --legacy-peer-deps";
+  const submodules = await submoduleCommands(reader, paths, cwd);
+  // Without a lockfile the versions are those of today: an old app asks for peers that its own dependencies left behind.
+  if (install === "npm install") install = submodules.length ? "(npm install || npm install --legacy-peer-deps)" : "npm install || npm install --legacy-peer-deps";
+  install = [...submodules, install].join(" && ");
   return {
-    packageManager, ...(nodeVersion ? { nodeVersion } : {}), ...(cwd ? { cwd } : {}), install: (lock ?? shared)?.[2] ?? "npm install",
+    packageManager, ...(nodeVersion ? { nodeVersion } : {}), ...(cwd ? { cwd } : {}), install,
     ...(lockfileHash ? { lockfileHash } : {}), origin: "static", evidence: [configEvidence(reader.tree, manifest.path, "scripts").id],
   };
 }

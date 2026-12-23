@@ -127,7 +127,7 @@ export function makePlans(elements: ElementSeen[], policy: Policy, here: string)
  * not by the id or the name of the first contact, so the transition is the same with other data.
  */
 function locatorFor(element: ElementSeen, known: InventoryAction | undefined, target: InventoryRoute | undefined): LocatorHint {
-  const own: LocatorHint = { ...(element.testId ? { testId: element.testId } : {}), ...(element.role && element.name ? { role: element.role, name: element.name } : {}) };
+  const own: LocatorHint = { ...(element.testId ? { testId: element.testId } : {}), ...(element.role && element.name && !element.longName ? { role: element.role, name: element.name } : {}) };
   // A position in the page is the last resort.
   if (element.codeSelector || !locatorKey(own)) own.selector = element.selector;
   if (element.repeated && element.href && target && !target.path.includes(":")) return { selector: `a[href=${JSON.stringify(new URL(element.href).hash || new URL(element.href).pathname)}]` };
