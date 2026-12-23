@@ -32,6 +32,7 @@ Cada revisión se sirve desde la raíz. Si la app se publica en una subcarpeta (
 ## Cambios fuera de los adaptadores
 
 - **Explorador (1.1.0).** Angular y React no dejan en la página nada parecido a `ng-click`. Una acción sin selector propio se reconoce por su papel y su nombre, y si varias comparten nombre y una borra datos, todas se tratan como si borraran. También espera a que React enseñe una página cargada en diferido, y no cuenta como cambio los números que Angular pone a los estilos de cada componente.
+- **Caché de builds (`runtime/build-cache.ts`).** De una app estática se guarda solo la carpeta servida. Copiar los paquetes instalados de Angular (277 MB, 16 000 archivos) no servía para nada.
 - **`pipeline-v2.ts`.** Una receta escrita a mano responde con la página a todas las direcciones, y un archivo de `public/` o `src/assets/` que la app pide no necesita respuesta simulada.
 
 ## Qué no se lee

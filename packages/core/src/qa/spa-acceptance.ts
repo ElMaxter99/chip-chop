@@ -25,6 +25,9 @@ function noRegistry(): string | false {
 export function spaAcceptance(demo: SpaDemo): void {
   test(`${demo}: captured, compared and opened with the real modules`, { skip: noRegistry(), timeout: 540_000 }, async () => {
     const repo = makeSpaRepo(demo);
+    const started = Date.now();
+    // Installing and building take minutes on some machines: if the time runs out, this says where it went.
+    const log = (line: string): void => { if (!line.startsWith("  ")) console.log(`[${demo} ${Math.round((Date.now() - started) / 1000)} s] ${line}`); };
     try {
       const side = async (ref: string) => {
         const prepared = await prepareRevision({ projectDir: repo.dir, ref });
@@ -37,7 +40,7 @@ export function spaAcceptance(demo: SpaDemo): void {
         };
       };
       const [base, head] = [await side("main"), await side("feature")];
-      const { base: before, head: after, report } = await compareRevisions({ projectDir: repo.dir, base, head, formats: ["markdown"] });
+      const { base: before, head: after, report } = await compareRevisions({ projectDir: repo.dir, base, head, formats: ["markdown"], log });
 
       const patterns = new Map(head.prepared.inventory.routes.map((r) => [r.id, r.path]));
       const names = (s: RevisionSnapshot): string[] => s.states.map((x) => `${patterns.get(x.routeId!)} ${x.title}`).sort();
@@ -62,7 +65,7 @@ export function spaAcceptance(demo: SpaDemo): void {
       const login = before.snapshot.states.find((s) => s.routeId === routeId("/login"))!.id;
       assert.equal(report.pairs.find((p) => p.baseId === login)?.classification, "identical", "a page that did not change is not a difference");
 
-      const opened = await openRevisionDemo({ projectDir: repo.dir, ...base, startPath: "/repairs/r-001" });
+      const opened = await openRevisionDemo({ projectDir: repo.dir, ...base, startPath: "/repairs/r-001", log });
       try {
         const { page } = opened.demo;
         await page.getByRole("button", { name: "Eliminar" }).click();
