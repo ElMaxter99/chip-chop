@@ -11,7 +11,7 @@ export function RepairDetail() {
   const { data: repair, error, setData } = useQuery(() => repairsApi.get(repairId), repairId);
   const [asking, setAsking] = useState(false);
 
-  const finish = async () => setData(await repairsApi.finish(repairId));
+  const finish = async () => setData(await repairsApi.finish(repair!));
   const remove = async () => {
     await repairsApi.remove(repairId);
     navigate(PATHS.repairs);

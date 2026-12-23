@@ -80,13 +80,13 @@ export async function detectReactRecipe(tree: SourceTree): Promise<BuildRecipe |
     const text = config ? ((await reader.read(config)) ?? "") : "";
     const outDir = /\boutDir\s*:\s*["'`]([^"'`$]+)["'`]/.exec(text)?.[1];
     // The folder is decided by code, or the app is in a folder that Vite calls root.
-    if ((/\boutDir\s*:/.test(text) && !outDir) || /^\s*root\s*:/m.test(text)) return null;
+    if ((/\boutDir\s*:/.test(text) && !outDir) || /(^|[{,])\s*root\s*:/m.test(text)) return null;
     const dir = under(project.root, (outDir ?? "dist").replace(/^\.\//, "").replace(/\/$/, ""));
     if (dir.includes("..")) return null;
     const script = scripts["build"];
     let build = script ? run : "npx --no-install vite build";
     // `base: "/app/"` only works below that folder, and `"./"` only on the first page; every revision is served from the root.
-    if (/^\s*base\s*:/m.test(text) || /--base\b/.test(script ?? "")) {
+    if (/(^|[{,])\s*base\s*:/m.test(text) || /--base\b/.test(script ?? "")) {
       // What follows `--` goes to the last command of the script. Bun and Yarn 1 take it the same way.
       if (script && !/\bvite\s+build(\s+--?[\w-]+(=\S+)?)*\s*$/.test(script)) return null;
       if (/--base\b/.test(script ?? "")) return null;

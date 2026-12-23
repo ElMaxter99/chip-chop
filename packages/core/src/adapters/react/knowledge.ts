@@ -116,6 +116,10 @@ export function reactEffects(js: () => Interpreter, context: EffectContext): Eff
 /** RTK Query: the generated hook `useGetUsersQuery` asks for the endpoint `getUsers`. */
 function rtkQuery(js: Interpreter, callee: Value, args: Value[]): Request[] | undefined {
   if (callee.t !== "mem" || callee.base.t !== "res") return undefined;
+  // `const [addTag] = useAddTagMutation()`: the request is made by what the hook gives.
+  const trigger = callee.name === "0";
+  if (trigger && callee.base.callee.t === "mem") callee = callee.base.callee;
+  if (callee.t !== "mem" || callee.base.t !== "res") return undefined;
   const api = callee.base;
   const [, lazy, hook, kind] = /^use(Lazy)?(\w+?)(Query|Mutation)$/.exec(callee.name) ?? [];
   if (!hook || !kind) return undefined;
@@ -125,6 +129,7 @@ function rtkQuery(js: Interpreter, callee: Value, args: Value[]): Request[] | un
   for (let at: Value = api, i = 0; at.t === "res" && i < 8; i++) {
     const name = at.callee.t === "mem" ? at.callee.name : externalName(at.callee)?.name;
     if (name !== "createApi" && name !== "injectEndpoints" && name !== "enhanceEndpoints") return undefined;
+    if (i === 0 && trigger !== !!(lazy || kind === "Mutation")) return trigger ? undefined : [];
     if (at.args[0]) configs.push(at.args[0]);
     if (name === "createApi") {
       base = at.args[0]?.t === "obj" ? at.args[0].props.get("baseQuery")?.() : undefined;
@@ -142,7 +147,7 @@ function rtkQuery(js: Interpreter, callee: Value, args: Value[]): Request[] | un
     const definition = definitionOf(endpoints, id);
     const query = definition && js.evaluate(definition.node, definition.env(js));
     if (query?.t !== "fn") return undefined;
-    const answer = js.returned(query, lazy || kind === "Mutation" ? [] : args, undefined, false);
+    const answer = js.returned(query, args, undefined, false);
     const baseUrl = base?.t === "res" && base.args[0]?.t === "obj" ? base.args[0].props.get("baseUrl")?.() : undefined;
     return optionsOf(answer).map((a) => {
       const prop = (name: string): Value | undefined => (a.t === "obj" ? a.props.get(name)?.() : undefined);

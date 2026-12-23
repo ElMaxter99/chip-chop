@@ -22,7 +22,8 @@ export interface Place {
 interface RouteNode { path?: Value; index: boolean; element?: Value; children: RouteNode[]; lazy: boolean; at: At; redirect?: Value }
 
 type Drawable = FnValue | ClassValue;
-interface Component { value: Drawable; lazy: boolean; props: Map<string, () => Value> }
+/** `open`: something else gives it more properties (a store, a router). */
+interface Component { value: Drawable; lazy: boolean; props: Map<string, () => Value>; open?: boolean }
 
 const EVENTS: Record<string, InventoryAction["event"]> = {
   onClick: "click", onPress: "click", onMouseDown: "click", onPointerDown: "click", onSelect: "click", onDoubleClick: "custom", onSubmit: "submit", onChange: "change", onValueChange: "change", onCheckedChange: "change",
@@ -200,7 +201,9 @@ export class ReactRenderer {
       const actions = map?.t === "fn" ? this.js.returned(map, [any("dispatch"), any("props")]) : map;
       if (actions?.t === "obj") actions.props.forEach((get, k) => props.set(k, get));
     }
-    return { ...found, props };
+    // `connect(state => ...)(View)`, `withRouter(View)`: a property that nobody writes is not `undefined`.
+    const wrapper = externalName(value.callee.t === "res" ? value.callee.callee : value.callee)?.name;
+    return { ...found, props, open: found.open || !/^(memo|forwardRef|observer|lazy)$/.test(wrapper ?? "") };
   }
 
   /** Module that a lazy loader brings, also through helpers of the app that retry it. */
@@ -230,8 +233,9 @@ export class ReactRenderer {
     return id;
   }
 
-  component(found: Component, given: Map<string, () => Value>, open: boolean, place: Place): string | undefined {
+  component(found: Component, given: Map<string, () => Value>, partial: boolean, place: Place): string | undefined {
     const { value } = found;
+    const open = partial || !!found.open;
     const id = this.idOf(value);
     const props = new Map([...given, ...found.props]);
     const key = digest({ t: "obj", props, open }, 2);

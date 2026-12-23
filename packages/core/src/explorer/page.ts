@@ -5,6 +5,9 @@ export interface InventoryHint {
   submit: boolean;
   selector?: string;
   testId?: string;
+  /** Only when nothing else in the code names the element, and no other action has the same ones. */
+  role?: string;
+  name?: string;
 }
 
 export interface Mark {
@@ -90,7 +93,7 @@ export function lookInPage({ hints, exclude }: { hints: InventoryHint[]; exclude
   // Ids made by a library change with the order of creation.
   const ownId = (el: Element): string | undefined => (el.id && !/\d{2,}|^\d|[{}]/.test(el.id) ? el.id : undefined);
   const testId = (el: Element): string | undefined => el.getAttribute("data-testid") ?? undefined;
-  const CODE = ["ui-sref", "ng-click", "ng-submit", "ng-change", "ng-model", "ui-state", "name"];
+  const CODE = ["ui-sref", "ng-click", "ng-submit", "ng-change", "ng-model", "ui-state", "name", "formcontrolname", "routerlink"];
   const binding = (el: Element, names: string[]): { name: string; value: string } | undefined => {
     for (const base of names) for (const name of [base, `data-${base}`]) {
       const value = el.getAttribute(name);
@@ -131,10 +134,16 @@ export function lookInPage({ hints, exclude }: { hints: InventoryHint[]; exclude
   const overlayKey = inner && keyOf(inner, 3);
 
   // ---- views of the router
-  const views = [...document.querySelectorAll("[ui-view],ui-view,[ng-view],ng-view,[data-ui-view],[data-ng-view],router-outlet")];
-  const leaves = views.filter((v) => !v.querySelector("[ui-view],ui-view,[ng-view],ng-view,[data-ui-view],[data-ng-view]"));
+  const VIEWS = "[ui-view],ui-view,[ng-view],ng-view,[data-ui-view],[data-ng-view],router-outlet";
+  // Angular puts the page after the outlet, in an element of its own, and not inside it.
+  const pageOf = (v: Element): Element => (v.localName === "router-outlet" && v.nextElementSibling?.localName.includes("-") ? v.nextElementSibling : v);
+  const views = [...document.querySelectorAll(VIEWS)].map(pageOf);
+  const leaves = views.filter((v) => !v.querySelector(VIEWS));
   const filled = (el: Element): boolean => !!text(el) || all("img,svg,canvas,video,input,button,select,textarea,iframe", el).length > 0;
   const fullLeaves = leaves.filter(filled);
+  // React leaves no trace of its router: the main region is what changes from one page to another.
+  const mains = views.length ? [] : [...document.querySelectorAll("main,[role=main]")];
+  const frame = views.length ? leaves : mains.length === 1 ? mains : [];
   const emptyView = leaves.length > 0 && !fullLeaves.length;
 
   // ---- marks of error, empty list and selected tab
@@ -188,7 +197,8 @@ export function lookInPage({ hints, exclude }: { hints: InventoryHint[]; exclude
   };
   const repeated = (el: Element): boolean => !!el.closest("[ng-repeat],[data-ng-repeat],[ng-repeat-start]");
   const hintFor = (el: Element, submit: boolean): string | undefined =>
-    hints.find((h) => h.submit === submit && ((h.selector && matches(el, h.selector)) || (h.testId && testId(el) === h.testId)))?.id;
+    (hints.find((h) => h.submit === submit && ((h.selector && matches(el, h.selector)) || (h.testId && testId(el) === h.testId)))
+      ?? hints.find((h) => h.submit === submit && h.role && roleOf(el) === h.role && nameOf(el) === h.name))?.id;
   const isExcluded = (el: Element): boolean => exclude.some((s) => { try { return !!el.closest(s); } catch { return false; } });
   const disabled = (el: Element): boolean => matches(el, ":disabled") || el.getAttribute("aria-disabled") === "true" || !!el.closest("fieldset:disabled");
 
@@ -199,7 +209,7 @@ export function lookInPage({ hints, exclude }: { hints: InventoryHint[]; exclude
     const link = (el.closest("a[href]") ?? el).getAttribute("href");
     return {
       kind, tag: el.localName, role: roleOf(el), name: nameOf(el).slice(0, 200), selector: code ?? position(el), codeSelector: !!code,
-      repeated: repeated(el), shell: leaves.length > 0 && !leaves.some((v) => v.contains(el)) && !top?.contains(el), disabled: disabled(el), selected: isTab(el) && isSelected(el), excluded: isExcluded(el),
+      repeated: repeated(el), shell: frame.length > 0 && !frame.some((v) => v.contains(el)) && !top?.contains(el), disabled: disabled(el), selected: isTab(el) && isSelected(el), excluded: isExcluded(el),
       ...(id ? { testId: id } : {}), ...(hint ? { inventoryId: hint } : {}), ...(link && !/^(?:#$|javascript:)/i.test(link) ? { href: new URL(link, document.baseURI).href } : {}),
     };
   };
@@ -241,8 +251,9 @@ export function lookInPage({ hints, exclude }: { hints: InventoryHint[]; exclude
     elements.push(describe(el, "click", hintFor(el, false)));
   }
   for (const el of all(FIELDS, scope) as HTMLInputElement[]) {
-    if (taken.has(el) || el.readOnly || !(binding(el, ["ng-change", "ng-model"]) || el.type === "search")) continue;
-    elements.push({ ...describe(el, "field", hintFor(el, false)), field: field(el) });
+    const hint = hintFor(el, false);
+    if (taken.has(el) || el.readOnly || !(binding(el, ["ng-change", "ng-model"]) || el.type === "search" || hint)) continue;
+    elements.push({ ...describe(el, "field", hint), field: field(el) });
   }
 
   const heading = all("h1,h2,[role=heading]", top ?? document)[0];
@@ -283,7 +294,8 @@ export function normalizedDom(): string {
     }
     if (!(node instanceof Element) || SKIP.has(node.localName)) return;
     const attributes = [...node.attributes].flatMap(({ name, value }) => {
-      if (name === "nonce") return [];
+      // Angular numbers the styles of each component: the number changes with any change of its template.
+      if (name === "nonce" || name === "ng-version" || /^_ng(?:content|host)-/.test(name)) return [];
       const clean = name === "class" ? value.split(/\s+/).filter((c) => c && !/^ng-/.test(c)).sort().join(" ") : value;
       return name === "class" && !clean ? [] : [` ${name}="${escape(clean)}"`];
     }).sort();

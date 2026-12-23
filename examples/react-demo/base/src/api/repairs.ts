@@ -14,6 +14,6 @@ export const repairsApi = {
   list: () => http.get<Repair[]>("/repairs"),
   get: (id: string) => http.get<Repair>(`/repairs/${id}`),
   create: (repair: Pick<Repair, "bike" | "customer">) => http.post<Repair>("/repairs", repair),
-  finish: (id: string) => http.put<Repair>(`/repairs/${id}/finish`, {}),
+  finish: (repair: Repair) => http.put<Repair>(`/repairs/${repair.id}`, { ...repair, status: "done" }),
   remove: (id: string) => http.delete(`/repairs/${id}`),
 };

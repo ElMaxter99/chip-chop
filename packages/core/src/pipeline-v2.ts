@@ -26,7 +26,7 @@ import { GitRuntimeProvider, RuntimeFailureError, gitSourceTree, recipeCommands,
 import { DiskSnapshotStore } from "./snapshots/index.js";
 import { PlaywrightExplorer } from "./explorer/index.js";
 import { ResolutionStore, createTask, type ResolutionResult, type ResolutionSession } from "./resolver/index.js";
-import type { ResolutionTask, UnknownId } from "./contracts/index.js";
+import type { FrameworkId, ResolutionTask, UnknownId } from "./contracts/index.js";
 import { currentVersion } from "./updater.js";
 import type { ResolvedConfig } from "./catalog.js";
 import { readConfigOnly } from "./runner.js";
@@ -181,6 +181,13 @@ export function staticCandidates(inventory: AppInventory, recipe: BuildRecipe): 
   return [...new Set(files.flatMap((f) => f.split("/").map((_, i, parts) => `/${parts.slice(i).join("/")}`)))].sort();
 }
 
+/** The addresses of Angular and React are paths, not `#!/`: the folder alone would answer 404 to all but the first. */
+const withPageForEveryAddress = (recipe: BuildRecipe, framework: FrameworkId): BuildRecipe =>
+  framework !== "angularjs" && recipe.serve.kind === "static" && recipe.serve.historyFallback === undefined ? { ...recipe, serve: { ...recipe.serve, historyFallback: true } } : recipe;
+
+/** Folders that Angular and Vite copy as they are, and where they end up. */
+const COPIED: [string, string][] = [["public/", ""], ["src/assets/", "assets/"]];
+
 /** Resolves the ref and analyzes the commit. Runs no command of the project. */
 export async function prepareRevision(options: PrepareOptions): Promise<PreparedRevision> {
   const ports = options.ports ?? {};
@@ -188,9 +195,10 @@ export async function prepareRevision(options: PrepareOptions): Promise<Prepared
   const tree = await (ports.sourceTree ?? gitSourceTree)(options.projectDir, resolved.commit, options.signal);
   const adapters = ports.adapters ?? createAdapters();
   const match = await selectAdapter(tree, adapters);
-  if (!match) throw new PipelineV2Error("no-adapter", `No adapter recognizes the app at ${resolved.commit.slice(0, 12)}.`, "The v2 engine supports AngularJS for now; use the legacy engine for this project.");
+  if (!match) throw new PipelineV2Error("no-adapter", `No adapter recognizes the app at ${resolved.commit.slice(0, 12)}.`, "The v2 engine supports AngularJS, Angular and React for now; use the legacy engine for this project.");
   const config = options.config === null ? undefined : options.config ?? readConfigOnly(options.projectDir);
-  const recipe = options.recipe ?? (config ? recipeFromConfig(config, options.ref) : undefined) ?? (await match.adapter.detectRecipe(tree));
+  const written = options.recipe ?? (config ? recipeFromConfig(config, options.ref) : undefined);
+  const recipe = (written && withPageForEveryAddress(written, match.detection.framework)) ?? (await match.adapter.detectRecipe(tree));
   if (!recipe) throw new PipelineV2Error("no-recipe", "Could not tell how to build and serve this revision.", "Describe build and serve in .chipchop/config.yaml.");
   const revision = assertContract("revision", {
     schemaVersion: CONTRACTS_VERSION, ...resolved, framework: match.detection.framework,
@@ -220,7 +228,12 @@ const requestKey = (call: InventoryCall): string => `${call.method} ${call.urlPa
 
 /** Identify requests backed by versioned assets. W2 and W3 still enforce exact paths at runtime. */
 async function sourceAssetRequests(calls: InventoryCall[], inventory: AppInventory, tree: SourceTree, recipe: BuildRecipe): Promise<string[]> {
-  if (recipe.serve.kind !== "static" || recipeCommands(recipe).length) return [];
+  if (recipe.serve.kind !== "static") return [];
+  if (recipeCommands(recipe).length) {
+    const base = recipe.cwd ? `${recipe.cwd}/` : "";
+    const files = (await tree.list()).flatMap(file => COPIED.flatMap(([from, to]) => file.startsWith(base + from) ? [`/${to}${file.slice(base.length + from.length)}`] : []));
+    return [...new Set(calls.filter(call => call.resolved && call.method === "GET" && /^\/(?!\/).*\.\w+$/.test(call.urlPattern) && !call.responseShape && files.some(file => matchUrl(call.urlPattern, file))).map(requestKey))];
+  }
   const root = posix.normalize(recipe.serve.dir).replace(/\/$/, "");
   if (posix.isAbsolute(root) || root.split("/").includes("..")) return [];
   const prefix = root === "." ? "" : `${root}/`;

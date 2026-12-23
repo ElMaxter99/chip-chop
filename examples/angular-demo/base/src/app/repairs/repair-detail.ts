@@ -14,7 +14,7 @@ import { type Repair, RepairsService } from './repairs.service';
         <p>{{ current.notes }}</p>
         <p>Estado: {{ current.status === 'done' ? 'Terminada' : 'Pendiente' }}</p>
         @if (current.status === 'pending') {
-          <button type="button" (click)="finish()">Marcar como terminada</button>
+          <button type="button" (click)="finish(current)">Marcar como terminada</button>
         }
         <button type="button" class="danger" (click)="asking.set(true)">Eliminar</button>
         @if (asking()) {
@@ -38,8 +38,8 @@ export class RepairDetail implements OnInit {
     this.repairs.get(this.repairId()).subscribe({ next: (r) => this.repair.set(r), error: () => this.missing.set(true) });
   }
 
-  finish(): void {
-    this.repairs.finish(this.repairId()).subscribe((r) => this.repair.set(r));
+  finish(repair: Repair): void {
+    this.repairs.finish(repair).subscribe((r) => this.repair.set(r));
   }
 
   remove(): void {

@@ -15,6 +15,7 @@ export interface SceneTimeouts {
   hangMs: number;
 }
 
+const REVEAL_MS = 400;
 export const DEFAULT_TIMEOUTS: SceneTimeouts = { actionMs: 5_000, settleMs: 10_000, hangMs: 30_000 };
 
 /** The page does not answer, for instance because of an endless loop. */
@@ -86,6 +87,7 @@ export class Scene {
   errorLog: string[] = [];
   private content = "";
   private readonly inflight = new Set<Request>();
+  private lastAnswer = 0;
   private sent: InterceptedRequest[] = [];
   private failed: number | undefined;
   private errors: string[] = [];
@@ -137,8 +139,11 @@ export class Scene {
         resourceType: (RESOURCE_TYPES.has(type) ? type : "other") as ResourceType, ...(body === null ? {} : { body }),
       });
     });
-    page.on("requestfinished", (request) => this.inflight.delete(request));
-    page.on("requestfailed", (request) => this.inflight.delete(request));
+    const answered = (request: Request): void => {
+      if (this.inflight.delete(request)) this.lastAnswer = performance.now();
+    };
+    page.on("requestfinished", answered);
+    page.on("requestfailed", answered);
     page.on("response", (response) => {
       const type = response.request().resourceType();
       if (response.status() >= 400 && (type === "xhr" || type === "fetch" || type === "document")) this.failed ??= response.status();
@@ -246,7 +251,9 @@ export class Scene {
       const content = await this.page.evaluate(() => document.body?.innerHTML ?? "").catch(() => "");
       const idle = this.inflight.size === 0 && stable !== "leaving";
       // A `$timeout` that repeats itself is never stable: equal content is enough then.
-      const quiet = idle && content === last;
+      // React keeps the "loading" of a `<Suspense>` for up to 300 ms, even when what it waited for is already there.
+      const early = stable === "no-angularjs" && performance.now() - this.lastAnswer < REVEAL_MS;
+      const quiet = idle && content === last && !early;
       last = idle ? content : undefined;
       // `ng-dirty`, `ng-touched` and the like are the framework's notes, not content.
       this.content = content.replace(/\bng-(?:(?:un)?touched|dirty|pristine|(?:in)?valid[\w-]*|(?:not-)?empty|scope|binding)\b|\s+/g, "");

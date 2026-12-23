@@ -27,8 +27,8 @@ export class RepairsService {
     return this.http.post<Repair>(this.url, repair);
   }
 
-  finish(id: string): Observable<Repair> {
-    return this.http.put<Repair>(`${this.url}/${id}/finish`, {});
+  finish(repair: Repair): Observable<Repair> {
+    return this.http.put<Repair>(`${this.url}/${repair.id}`, { ...repair, status: 'done' });
   }
 
   remove(id: string): Observable<void> {
