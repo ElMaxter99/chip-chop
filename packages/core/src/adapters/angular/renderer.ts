@@ -5,7 +5,7 @@ import { flatten, redacted } from "../angularjs/symbols.js";
 import { joinPath, parseRouteUrl } from "../angularjs/urls.js";
 import type { EffectWalker } from "../spa/effects.js";
 import type { At, InventoryBuilder } from "../spa/inventory.js";
-import { join, locOf, type ModuleGraph } from "../spa/modules.js";
+import { join, locOf, type ModuleGraph, type ParsedModule } from "../spa/modules.js";
 import { any, Env, optionsOf, type ClassValue, type FnValue, type InstanceValue, type Interpreter, type Value } from "../spa/values.js";
 import { decorated, isExt, linkOf, madeBy, ROUTER, type AngularContext, type Injector } from "./knowledge.js";
 import { expressionOf, parseBinding, parseTemplate, splitTop, type Attribute, type TemplateNode } from "./template.js";
@@ -34,12 +34,14 @@ const MAX_ITEMS = 12;
 
 /** Names of a template: the ones it creates and the members of its component. */
 class Scope extends Env {
-  constructor(private readonly js: Interpreter, private readonly inst: InstanceValue, private readonly locals = new Map<string, Value>()) {
-    super(inst.env.module, inst.env);
+  constructor(private readonly js: Interpreter, private readonly inst: InstanceValue, private readonly locals = new Map<string, Value>(), written: ParsedModule = inst.env.module) {
+    super(written, inst.env);
   }
   override has(name: string): boolean { return this.locals.has(name) || this.member(name) !== undefined; }
   override lookup(name: string): Value | undefined { return this.locals.get(name) ?? this.member(name); }
   with(name: string, value: Value): Scope { return new Scope(this.js, this.inst, new Map(this.locals).set(name, value)); }
+  /** The same names, for code that is written at a point of the template. */
+  within(module: ParsedModule): Scope { return new Scope(this.js, this.inst, this.locals, module); }
   private member(name: string): Value | undefined {
     const value = this.js.instanceMember(this.inst, name);
     return value.t === "any" && value.from === this.inst ? undefined : value;
@@ -114,7 +116,7 @@ export class AngularRenderer {
           for (const a of el.attrs) {
             const name = /^\(([\w$]+)\)$/.exec(a.name)?.[1] ?? /^on-([\w$]+)$/.exec(a.name)?.[1];
             const emitter = name && this.outputOf(child, name);
-            const handler = emitter ? this.handler(a, scope) : undefined;
+            const handler = emitter ? this.handler(a, scope, component) : undefined;
             if (emitter && handler) this.context.listeners.set(emitter, [...(this.context.listeners.get(emitter) ?? []), handler]);
           }
         }
@@ -135,9 +137,16 @@ export class AngularRenderer {
     return undefined;
   }
 
-  private handler(a: Attribute, scope: Scope): FnValue | undefined {
+  /** The template seen as a file whose only code is one attribute, so that what it causes points there. */
+  private written(a: Attribute, component: Component): ParsedModule {
+    const { module } = component.cls.env;
+    const name = (component.cls.node.id?.name as string | undefined) ?? component.file;
+    return { ...module, path: component.file, locator: { at: () => a.loc } as unknown as ParsedModule["locator"], topLevel: [{ name, start: 0, end: Infinity }] };
+  }
+
+  private handler(a: Attribute, scope: Scope, component: Component): FnValue | undefined {
     const program = parseBinding(a.value);
-    return program && { t: "fn", node: { type: "ArrowFunctionExpression", params: [], body: { ...program, type: "BlockStatement" }, start: 0, end: 0 } as unknown as Node, env: scope };
+    return program && { t: "fn", node: { type: "ArrowFunctionExpression", params: [], body: { ...program, type: "BlockStatement" }, start: 0, end: 0 } as unknown as Node, env: scope.within(this.written(a, component)) };
   }
 
   private matches(el: Element): Component[] {
@@ -275,7 +284,7 @@ export class AngularRenderer {
       const written = /^\(([\w$.:-]+)\)$/.exec(a.name)?.[1] ?? /^on-([\w$.]+)$/.exec(a.name)?.[1];
       const event = written ? EVENTS[written.replace(/^(document|window|body):/, "").split(".")[0]!] : undefined;
       if (event && a.value.trim()) {
-        const handler = this.handler(a, scope);
+        const handler = this.handler(a, scope, component);
         const effects = handler ? this.walker.of(handler) : [];
         if (TYPING.has(event) && !effects.length) continue;
         if (effects.some((e) => e.kind === "nav" && e.relative === undefined)) this.pathUses++;
@@ -299,7 +308,7 @@ export class AngularRenderer {
     if (flatten(sym).some(([first]) => first && "text" in first && !first.text.startsWith("/"))) this.pathUses++;
     const locator = this.locator(el, scope, "navigate");
     if (el.tag === "a" && fixed?.startsWith("/") && redacted(fixed) === fixed && !locator.selector) locator.selector = `a[href="${this.routePrefix}${fixed.replace(/["\\]/g, "\\$&")}"]`;
-    const loc = { module: component.cls.env.module, loc: a.loc };
+    const loc = { module: this.written(a, component), loc: a.loc };
     this.inventory.action({ owner: component.id, event: "navigate", handler: a.value, locator, at: { file: component.file, loc: a.loc }, base: path, effects: [{ kind: "nav", target: sym, at: loc }] });
   }
 

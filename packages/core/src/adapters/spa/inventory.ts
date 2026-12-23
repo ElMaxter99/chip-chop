@@ -227,7 +227,10 @@ export class InventoryBuilder {
       }
       let parts = raw;
       const text = first?.text ?? "";
-      if (!/^[/#?]/.test(text)) parts = [{ text: relativePath(e.relative ?? base, text) }, ...raw.slice(1)];
+      if (!/^[/#?]/.test(text)) {
+        const path = relativePath(e.relative ?? base, text);
+        parts = [{ text: text.endsWith("/") && !path.endsWith("/") ? `${path}/` : path }, ...raw.slice(1)];
+      }
       else if (/^[?#]/.test(text)) parts = [{ text: e.relative ?? base }];
       const route = matchRoute(parts, pages);
       if (route) out.push({ kind: "route", routeId: route.id });
@@ -277,7 +280,7 @@ export class InventoryBuilder {
     for (const { route, to } of this.redirects) {
       const known = this.routes.get(route)!;
       // Another layout may have given the address a page of its own.
-      if (!known.componentIds.length && !known.abstract) known.redirectTo = normalizeRoutePattern(to);
+      if (!known.componentIds.length && !known.abstract && normalizeRoutePattern(to) !== known.path) known.redirectTo = normalizeRoutePattern(to);
     }
     this.collectCalls();
     this.addActions();

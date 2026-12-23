@@ -581,7 +581,7 @@ export class Interpreter {
             const value = this.evaluate(m.value as Node, owner.env);
             // `apiUrl = ''` that the constructor fills later.
             const later = this.assignedInConstructor(owner, key);
-            return later ?? value;
+            return later ?? (m.readonly || !this.changed(cls, key) ? value : value.t === "obj" ? { ...value, open: true } : value.t === "sym" || value.t === "const" ? any(key, inst) : value);
           } else declared = m;
         }
         const constructor = this.constructorOf(cls);
@@ -598,6 +598,28 @@ export class Interpreter {
     } finally {
       this.busyMembers.delete(token);
     }
+  }
+
+  private readonly changes = new WeakMap<Node, Set<string>>();
+  /** Some method of the class gives the property another value: the first one is only where it starts. */
+  private changed(cls: ClassValue, key: string): boolean {
+    let names = this.changes.get(cls.node);
+    if (!names) {
+      const found = new Set<string>();
+      const visit = (n: Node): void => {
+        if (n.type === "AssignmentExpression" || n.type === "UpdateExpression") {
+          let left = unwrap((n.left ?? n.argument) as Node);
+          while (left?.type === "MemberExpression") {
+            if (unwrap(left.object as Node)?.type === "ThisExpression") { const name = keyName(left); if (name) found.add(name); }
+            left = unwrap(left.object as Node);
+          }
+        }
+        children(n).forEach(visit);
+      };
+      for (const m of cls.node.body.body as Node[]) if (m.kind !== "constructor") visit(m);
+      this.changes.set(cls.node, (names = found));
+    }
+    return names.has(key);
   }
 
   private assignedInConstructor(inst: InstanceValue, key: string): Value | undefined {
