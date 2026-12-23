@@ -38,7 +38,7 @@ const reasons = gateReasons(report, "restyle"); // vacío = pasa
 |---|---|
 | `identical` / `visual-only` | Solo cambian (o no) los píxeles, y el resto de la evidencia existe en los dos lados |
 | `structural` | Cambia el árbol ARIA o el DOM |
-| `behavioral` | Cambian las peticiones o hay errores de consola nuevos |
+| `behavioral` | Cambian las peticiones o hay errores de consola nuevos. Las posiciones de la pila no cuentan: el mismo mensaje solo es nuevo si sale de más sitios que antes |
 | `incomparable` | Falta la captura, está en blanco o las condiciones no son equivalentes |
 | `removed` / `added` | El otro lado miró donde debía estar y no estaba |
 | `notObserved` / `blocked` | No se pudo comprobar, con el motivo |

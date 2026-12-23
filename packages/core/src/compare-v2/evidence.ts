@@ -55,3 +55,24 @@ export const loadConsoleErrors = (read: Reader, snapshot: RevisionSnapshot, path
     if (typeof text !== "string") throw new Error("mensaje de consola con formato desconocido");
     return (entry.type ?? entry.level) === "error" ? normalizeText(text) : undefined;
   }));
+
+/**
+ * An error without the places of its stack: any change in the code moves them, and a minifier also renames the
+ * functions, so the same error would look new in every version.
+ */
+const withoutPlaces = (error: string): string => error
+  .replace(/\n\s*at [^\n]*?(?::\d+:\d+\)?|\((?:<anonymous>|native)\))/g, "")
+  .replace(/(\.[cm]?js[^\s:%]*)(?::\d+:\d+|%3A\d+%3A\d+)/gi, "$1");
+
+/** Errors that only head has. If the same error comes from more places than before, the extra ones are new. */
+export function newErrors(before: readonly string[], after: readonly string[]): string[] {
+  const known = new Map<string, number>();
+  for (const error of before) known.set(withoutPlaces(error), (known.get(withoutPlaces(error)) ?? 0) + 1);
+  const exact = new Set(before);
+  // The literal ones first, so that the error reported is the one that was not there.
+  return [...after.filter((e) => exact.has(e)), ...after.filter((e) => !exact.has(e))].filter((error) => {
+    const left = known.get(withoutPlaces(error)) ?? 0;
+    known.set(withoutPlaces(error), left - 1);
+    return left <= 0;
+  });
+}

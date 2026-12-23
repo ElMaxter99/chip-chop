@@ -413,6 +413,38 @@ test("the URL prefix follows $locationProvider or the AngularJS version", async 
   assert.equal((await code('app.config(function ($locationProvider) { $locationProvider.hashPrefix(""); });', pkg("1.8.3"))).inventory.routePrefix, "#");
 });
 
+test("the URL prefix follows the AngularJS version that is installed, not the lowest one declared", async () => {
+  const prefix = async (range: string, files: Record<string, string> = {}, at = ""): Promise<string> =>
+    (await code("", { [`${at}package.json`]: JSON.stringify({ dependencies: { angular: range } }), ...files })).inventory.routePrefix;
+  const open = ["^1.5.0-rc.2", "^1.5.0", ">=1.4", "> 1.4.0", "1.x", "1", "~1", "*", "latest", ">=1.2 <2", "~1.4.0 || ^1.5.0", "npm:angular@^1.5.0"];
+  for (const range of open) assert.equal(await prefix(range), "#!", range);
+  const old = ["1.5.8", "=1.5.8", "~1.5", "1.5.x", ">=1.4 <1.6", ">=1.4 <1.6.0", ">=1.2.0 <=1.5.11", "1.2 - 1.5", "~1.4.0 || ~1.5.0", "git+https://github.com/angular/bower-angular.git#v1.5.8"];
+  for (const range of old) assert.equal(await prefix(range), "#", range);
+  assert.equal(await prefix(">=1.4 <1.6.5"), "#!");
+
+  const locks: [string, string][] = [
+    ["package-lock.json", JSON.stringify({ lockfileVersion: 3, packages: { "node_modules/angular": { version: "1.5.11" } } })],
+    ["npm-shrinkwrap.json", JSON.stringify({ lockfileVersion: 1, dependencies: { angular: { version: "1.5.11" } } })],
+    ["yarn.lock", 'angular-route@^1.5.0:\n  version "1.8.3"\n\nangular@^1.5.0:\n  version "1.5.11"\n\nangular@~1.7.0:\n  version "1.7.9"\n'],
+    ["yarn.lock", '"angular@npm:^1.5.0":\n  version: 1.5.11\n'],
+    ["pnpm-lock.yaml", "packages:\n\n  angular-route@1.8.3:\n    resolution: {}\n\n  angular@1.5.11:\n    resolution: {}\n"],
+  ];
+  for (const [name, text] of locks) assert.equal(await prefix("^1.5.0", { [name]: text }), "#", name);
+  assert.equal(await prefix("^1.5.0", { "package-lock.json": "{ broken" }), "#!");
+  const workspace = JSON.stringify({ packages: { "node_modules/angular": { version: "1.8.3" }, "client/node_modules/angular": { version: "1.5.11" } } });
+  assert.equal(await prefix("^1.5.0", { "package-lock.json": workspace }, "client/"), "#");
+});
+
+test("a link to a route with fixed text next to its parameter", async () => {
+  const o = await code(`app.config(function ($routeProvider) {
+    $routeProvider.when("/", { templateUrl: "home.html" }).when("/@:username", { template: "<p>user</p>" }).when("/:page", { template: "<p>page</p>" });
+  });`, { "home.html": '<a href="#!/@{{name}}">user</a><a href="#!/about">page</a>' });
+  const target = (path: string): unknown => o.inventory.routes.find((r) => r.path === path)?.id;
+  const opened = JSON.stringify(o.inventory.actions);
+  assert.ok(opened.includes(String(target("/@:username"))), opened);
+  assert.ok(opened.includes(String(target("/:page"))), opened);
+});
+
 // ---------- requests ----------
 
 test("$http, $resource, fetch and jQuery calls with constants, templates and local helpers", async () => {

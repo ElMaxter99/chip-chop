@@ -5,7 +5,7 @@ import type {
 } from "../contracts/index.js";
 import { diffPngs } from "../imagediff.js";
 import { expandAliases } from "./aliases.js";
-import { loadConsoleErrors, loadPng, loadRequests, loadText, type Loaded, type Reader } from "./evidence.js";
+import { loadConsoleErrors, loadPng, loadRequests, loadText, newErrors, type Loaded, type Reader } from "./evidence.js";
 import { absenceDoubt, actionWithdrawn, makeSide, twinTransitionId, wasObserved, type Side } from "./observation.js";
 import { checkScenario, type FixturePair, type ScenarioCheck } from "./scenario.js";
 
@@ -236,8 +236,7 @@ class ComparisonRun {
     const [ariaChanged, domChanged] = [differs(aria), differs(dom)];
     if (ariaChanged || domChanged) diff.structure = { ariaChanged: ariaChanged ?? false, ...(domChanged === undefined ? {} : { domChanged }) };
     if (consoleErrors[0].status === "ok" && consoleErrors[1].status === "ok") {
-      const before = consoleErrors[0].value;
-      const consoleErrorsAdded = consoleErrors[1].value.filter((e) => !before.includes(e));
+      const consoleErrorsAdded = newErrors(consoleErrors[0].value, consoleErrors[1].value);
       if (consoleErrorsAdded.length) diff.behavior = { consoleErrorsAdded };
     }
 
