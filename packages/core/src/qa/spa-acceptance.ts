@@ -22,8 +22,9 @@ function noRegistry(): string | false {
   }
 }
 
+/** On Windows the two installs of Angular alone take six minutes in the CI, hence the time given. */
 export function spaAcceptance(demo: SpaDemo): void {
-  test(`${demo}: captured, compared and opened with the real modules`, { skip: noRegistry(), timeout: 540_000 }, async () => {
+  test(`${demo}: captured, compared and opened with the real modules`, { skip: noRegistry(), timeout: 840_000 }, async () => {
     const repo = makeSpaRepo(demo);
     const started = Date.now();
     // Installing and building take minutes on some machines: if the time runs out, this says where it went.
