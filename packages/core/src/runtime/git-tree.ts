@@ -98,14 +98,17 @@ class BlobReader {
 /**
  * SourceTree of one commit, read from the git object database: no checkout, no writes, and
  * uncommitted changes of the user are not visible. Paths are relative to the repository root.
- * Symbolic links and submodules are not listed, because their content is not in the commit.
+ * Symbolic links and submodules are not listed, because their content is not in the commit; `submodules` names the latter.
  */
 export async function gitSourceTree(projectDir: string, commit: CommitSha, signal?: AbortSignal): Promise<SourceTree> {
   if (!isFullSha(commit)) throw new Error(`Se esperaba un SHA completo, no «${commit}».`);
   const files = new Map<RelPath, string>();
+  const submodules: { path: RelPath; commit: CommitSha }[] = [];
   for (const entry of (await git(projectDir, ["ls-tree", "-r", "-z", "--full-tree", commit], signal)).split("\0")) {
     const match = /^100\d{3} blob ([0-9a-f]+)\t([^]+)$/.exec(entry);
     if (match) files.set(match[2]!, match[1]!);
+    const link = /^160000 commit ([0-9a-f]+)\t([^]+)$/.exec(entry);
+    if (link) submodules.push({ path: link[2]!, commit: link[1]! });
   }
   const reader = new BlobReader((await git(projectDir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], signal)).trim());
   const hashes = new Map<RelPath, ContentHash>();
@@ -117,6 +120,7 @@ export async function gitSourceTree(projectDir: string, commit: CommitSha, signa
   return {
     commit,
     list: async () => [...sorted],
+    submodules: async () => submodules.map((s) => ({ ...s })),
     read: async (path) => (await bytes(path)).toString("utf8"),
     hash: async (path) => {
       let hash = hashes.get(path);

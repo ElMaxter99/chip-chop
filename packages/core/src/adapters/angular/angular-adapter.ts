@@ -13,7 +13,7 @@ import { AngularRenderer } from "./renderer.js";
 
 export const ANGULAR_ADAPTER_ID = "angular";
 /** Change it whenever the output for the same code changes: cached inventories depend on it. */
-export const ANGULAR_ADAPTER_VERSION = "1.0.0";
+export const ANGULAR_ADAPTER_VERSION = "1.1.0";
 
 /**
  * Static analysis of Angular apps (2 and later). It starts at the file that boots the app, reads its

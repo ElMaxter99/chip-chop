@@ -49,7 +49,7 @@ test("a missing fixture points at the call and at who reads the answer, and W6 a
 
 test("without a reference of its own the question stays distinct and is left to a person", async () => {
   const shared = await callSites(sampleInventory(), tree); // every call cites the same line
-  assert.deepEqual(shared, []);
+  assert.ok(shared.length > 1 && shared.every((s) => !s.fragments.length));
   const sites = await callSites(inventory(), tree);
   for (const unknown of [await missing(shared, "GET", "/api/contacts"), await missing(sites, "GET", "/api/other")]) {
     assert.deepEqual(unknown.fragments.map((f) => f.file), [".chipchop/fixtures/default.fixtures.json"]);

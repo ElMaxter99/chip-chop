@@ -25,8 +25,9 @@ export function reactKnowledge(js: () => Interpreter, context: ReactContext): Kn
     // `lazyWithRetry(() => import("./Page"))`: whatever it does to load it, it is that page.
     own: (_callee, args, node, env) => (args[0]?.t === "fn" && loads(args[0].node) ? { t: "res", callee: ext("react", "lazy"), args, node, env } : undefined),
     environment: (name) => context.environment(name),
-    call(callee, args, _node, env) {
+    call(callee, args, node, env) {
       const name = externalName(callee);
+      if (name?.name === "createClass" && name.pkg === "react" || callee.t === "ext" && callee.pkg === "create-react-class") return createdClass(node, env);
       if (name && isRouter(name.pkg)) {
         if (name.name === "useRouteMatch") return record({ path: { t: "sym", sym: { k: "str", v: context.path() } }, url: { t: "sym", sym: { k: "str", v: context.path() } } }, true);
         if (name.name === "createRoutesFromElements" || name.name === "createRoutesFromChildren") return args[0];
@@ -46,6 +47,24 @@ export function reactKnowledge(js: () => Interpreter, context: ReactContext): Kn
       return undefined;
     },
   };
+}
+
+const created = new WeakMap<Node, Node>();
+
+/** `React.createClass({ render() { ... } })`, of React 15 and older, read as the class it would be today. */
+function createdClass(call: Node, env: Env): Value | undefined {
+  const config = (call.arguments as Node[])[0];
+  if (config?.type !== "ObjectExpression") return undefined;
+  let node = created.get(config);
+  if (!node) {
+    const body = (config.properties as Node[]).filter((p) => p.type === "Property").map((p) => {
+      const method = /Function/.test((p.value as Node).type);
+      return { ...p, type: method ? "MethodDefinition" : "PropertyDefinition", static: false, ...(method ? { kind: "method" } : {}) } as Node;
+    });
+    node = { ...config, type: "ClassExpression", superClass: null, body: { ...config, type: "ClassBody", body } } as unknown as Node;
+    created.set(config, node);
+  }
+  return { t: "class", node, env };
 }
 
 /** `() => import("./Page")`, `() => import("./Page").then((m) => ({ default: m.Page }))` */

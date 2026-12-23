@@ -69,6 +69,8 @@ export interface StepReport {
   /** `pending`: there were requests without an answer. `restless`: the page never stops changing by itself. */
   settled: "yes" | "pending" | "restless";
   errors: string[];
+  /** Exceptions that nobody caught: part of the page may be missing. */
+  crashes: string[];
   dialogs: string[];
   popups: number;
 }
@@ -76,6 +78,15 @@ export interface StepReport {
 const RESOURCE_TYPES = new Set<string>(["document", "xhr", "fetch", "script", "stylesheet", "image", "font", "media", "websocket", "eventsource"]);
 /** The browser repeats in the console what `requests.json` already tells, with ports and at any moment. */
 const NETWORK_NOISE = /^Failed to load resource|^WebSocket connection to |net::ERR_/;
+
+/** The browser reports it as an error, and nothing stops working. */
+const HARMLESS = /^ResizeObserver loop/;
+/** Drawings of icon fonts, which count as text for the browser. */
+const ICONS = "\\ue000-\\uf8ff";
+
+/** Exact, but for the icons that `nameOf` leaves out. */
+const named = (name: string): RegExp =>
+  new RegExp(`^[\\s${ICONS}]*${name.split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join(`[\\s${ICONS}]+`)}[\\s${ICONS}]*$`);
 
 /** A clean browser context with the simulated backend in its initial state, and one page. */
 export class Scene {
@@ -91,6 +102,7 @@ export class Scene {
   private sent: InterceptedRequest[] = [];
   private failed: number | undefined;
   private errors: string[] = [];
+  private crashes: string[] = [];
   private dialogs: string[] = [];
   private popups = 0;
   private acceptDialogs = false;
@@ -151,7 +163,10 @@ export class Scene {
     page.on("console", (message) => {
       if (message.type() === "error" && !NETWORK_NOISE.test(message.text())) this.errors.push(message.text());
     });
-    page.on("pageerror", (error) => this.errors.push(error.message));
+    page.on("pageerror", (error) => {
+      this.errors.push(error.message);
+      if (!HARMLESS.test(error.message)) this.crashes.push(error.message);
+    });
     page.on("dialog", (dialog) => {
       this.dialogs.push(dialog.type());
       const accept = this.acceptDialogs || dialog.type() === "beforeunload" || dialog.type() === "alert";
@@ -165,6 +180,7 @@ export class Scene {
     this.sent = [];
     this.failed = undefined;
     this.errors = [];
+    this.crashes = [];
     this.dialogs = [];
     this.popups = 0;
     this.acceptDialogs = options.confirm ?? false;
@@ -179,7 +195,7 @@ export class Scene {
     const settled = await this.guard(this.settle());
     this.changed = this.content !== before;
     return {
-      events: this.input.mocks.events().slice(from), sent: this.sent, settled, errors: this.errors, dialogs: this.dialogs, popups: this.popups,
+      events: this.input.mocks.events().slice(from), sent: this.sent, settled, errors: this.errors, crashes: this.crashes, dialogs: this.dialogs, popups: this.popups,
       ...(this.failed === undefined ? {} : { failedStatus: this.failed }),
     };
   }
@@ -223,7 +239,7 @@ export class Scene {
     const { page } = this;
     const options: Locator[] = [];
     if (hint?.testId) options.push(page.getByTestId(hint.testId));
-    if (hint?.role) options.push(page.getByRole(hint.role as Parameters<Page["getByRole"]>[0], hint.name ? { name: hint.name, exact: true } : {}));
+    if (hint?.role) options.push(page.getByRole(hint.role as Parameters<Page["getByRole"]>[0], hint.name ? { name: named(hint.name) } : {}));
     if (hint?.selector) options.push(page.locator(hint.selector));
     if (hint?.text) options.push(page.getByText(hint.text, { exact: true }));
     if (!options.length) throw new Error("la acción no dice sobre qué elemento actúa");

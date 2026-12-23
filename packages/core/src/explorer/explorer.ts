@@ -57,7 +57,7 @@ export interface PlaywrightExplorerOptions {
  */
 export class PlaywrightExplorer implements Explorer {
   readonly id = "playwright-explorer";
-  readonly version = "1.1.0";
+  readonly version = "1.2.0";
 
   constructor(private readonly options: PlaywrightExplorerOptions = {}) {}
 
@@ -466,6 +466,8 @@ class Exploration {
     }
     for (const type of new Set(report.dialogs)) this.graph.note("info", "native-dialog", `${describe(action)} abre un diálogo del navegador (${type}), que no se puede capturar.`);
     if (report.popups) this.graph.note("info", "popup-closed", `${describe(action)} abre otra ventana, que no se explora.`);
+    // The page is captured as it is, and whoever looks at the result has to know that it may be half drawn.
+    for (const crash of new Set(report.crashes)) this.graph.note("warning", "page-error", `${path ?? seen.href}: error de JavaScript sin controlar, la pantalla puede estar incompleta (${firstLine(crash)}).`);
     if (report.settled === "restless") this.graph.note("info", "page-never-still", `La página ${path ?? seen.href} cambia sola sin parar.`);
 
     const blockedBy = await this.blockers(report, seen);

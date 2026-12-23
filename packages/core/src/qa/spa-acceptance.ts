@@ -12,7 +12,7 @@ const PAGES = ["/login Entrar", "/repairs Reparaciones", "/repairs/:repairId Bic
 const DIALOG = "/repairs/:repairId ¿Eliminar la reparación?";
 
 /** The build of the app installs its own packages. */
-function noRegistry(): string | false {
+export function noRegistry(): string | false {
   if (process.env.CI) return false;
   try {
     execFileSync("npm", ["ping", "--fetch-timeout=5000", "--fetch-retries=0"], { stdio: "ignore", shell: process.platform === "win32" });

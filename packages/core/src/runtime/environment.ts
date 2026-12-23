@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import type { BuildRecipe } from "../contracts/index.js";
 import { projectEnv } from "../runner.js";
+import { downloadNode } from "./node-download.js";
 
 const win = process.platform === "win32";
 
@@ -37,11 +38,21 @@ function capture(command: string, args: string[], env: NodeJS.ProcessEnv, signal
 }
 
 /** Finds the Node and package manager this revision needs, with the same rules as the legacy runner. */
-export async function resolveTools(recipe: BuildRecipe, pin: string | undefined, log: (line: string) => void, signal: AbortSignal): Promise<ProjectTools> {
+export async function resolveTools(recipe: BuildRecipe, pin: string | undefined, projectDir: string, log: (line: string) => void, signal: AbortSignal): Promise<ProjectTools> {
   const commands = recipeCommands(recipe);
   const uses = (tool: RegExp): boolean => commands.some((command) => tool.test(command));
-  const tool = uses(/(?:^|[;&|])\s*(?:npm|npx)\b/) ? "npm" : uses(/(?:^|[;&|])\s*node\b/) ? "node" : undefined;
-  const host = await projectEnv(recipe.nodeVersion ?? pin, tool, log, signal);
+  const tool = uses(/(?:^|[;&|(])\s*(?:npm|npx)\b/) ? "npm" : uses(/(?:^|[;&|(])\s*node\b/) ? "node" : undefined;
+  const wanted = recipe.nodeVersion ?? pin;
+  const host: NodeJS.ProcessEnv = await projectEnv(wanted, tool, log, signal).catch(async (error: unknown) => {
+    signal.throwIfAborted();
+    const bin = wanted ? await downloadNode(projectDir, wanted, log, signal).catch((failed: unknown) => {
+      signal.throwIfAborted();
+      log(`No se pudo descargar Node ${wanted}: ${failed instanceof Error ? failed.message : String(failed)}`);
+      return undefined;
+    }) : undefined;
+    if (!bin) throw error;
+    return { ...process.env, PATH: [bin, process.env.PATH ?? process.env.Path].filter(Boolean).join(delimiter) };
+  });
   const hostPath = host.PATH ?? host.Path ?? "";
   const env = { ...process.env, PATH: hostPath, COREPACK_ENABLE_NETWORK: "0" };
   // Asking node itself also sees through version-manager shims, which need the real HOME to work.
@@ -61,7 +72,7 @@ function npmCache(): string {
  * Environment of a project command: an allowlist plus an empty HOME, so ~/.npmrc, ~/.netrc or
  * cloud credentials are not found by default.
  */
-export function commandEnv(options: { phase: "install" | "build" | "serve"; tools: ProjectTools; home: string; denyByProxy: boolean; passEnv: readonly string[]; port?: number }): NodeJS.ProcessEnv {
+export function commandEnv(options: { phase: "install" | "build" | "serve"; tools: ProjectTools; home: string; denyByProxy: boolean; passEnv: readonly string[]; port?: number; oldWebpack?: string; createReactApp?: boolean }): NodeJS.ProcessEnv {
   const { phase, tools, home } = options;
   const env: NodeJS.ProcessEnv = {};
   const copy = (names: readonly string[]): void => {
@@ -74,8 +85,10 @@ export function commandEnv(options: { phase: "install" | "build" | "serve"; tool
     COREPACK_HOME: process.env.COREPACK_HOME ?? join(win ? process.env.LOCALAPPDATA ?? home : process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "node", "corepack"),
     // Yarn PnP keeps its packages inside the worktree, so a cached build stays complete.
     YARN_ENABLE_GLOBAL_CACHE: "false",
-    BROWSER: "none", NG_CLI_ANALYTICS: "false",
+    BROWSER: "none", NG_CLI_ANALYTICS: "false", NX_DAEMON: "false", NX_NO_CLOUD: "true",
   });
+  // Isolation makes us root of our own files, and npm 6 and older then run the scripts of the packages as a user who owns none.
+  if (Number(/\d+/.exec(tools.node ?? "")?.[0] ?? 99) < 16) env.npm_config_unsafe_perm = "true";
   if (phase === "install") {
     copy(network);
     copy(options.passEnv);
@@ -88,6 +101,9 @@ export function commandEnv(options: { phase: "install" | "build" | "serve"; tool
       env.NO_PROXY = env.no_proxy = "localhost,127.0.0.1,::1";
     }
   }
+  // `homepage` puts the app of the package.json below a folder; every revision is served from the root.
+  if (options.createReactApp) env.PUBLIC_URL = "/";
+  if (options.oldWebpack) env.NODE_OPTIONS = `--openssl-legacy-provider --require="${options.oldWebpack.replaceAll("\\", "/")}"`;
   if (options.port !== undefined) env.PORT = String(options.port);
   return env;
 }

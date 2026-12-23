@@ -417,3 +417,18 @@ it("an app without known routes is explored from its first page", async () => {
   assert.deepEqual(run.transitions.map((t) => t.outcome.kind), ["opened", "closed"]);
   assert.equal(run.status, "complete");
 });
+
+it("names are those the browser announces, a page that breaks is said, and the marks of a framework are not content", async () => {
+  const app = await serve({
+    "index.html": `<!doctype html><html lang="es"><head><style>.up{text-transform:uppercase} .icon::before{content:"\\e900"} .tag{display:block}</style></head><body data-reactroot="" ng-version="4.0.0"><h1 id=":r1:" ng-reflect-name="x">Portada</h1>
+      <button data-i="1"><img src="data:," alt="Foto de Ana"> ana</button><button class="up">guardar</button><button><i class="icon"></i>Buscar</button><button><span class="tag">Dos</span><span class="tag">cajas</span></button>
+      <p id="out"></p><script>document.querySelectorAll("button").forEach((b, i) => b.onclick = () => { document.getElementById("out").innerHTML = '<b role="status" id="s' + "abcd"[i] + '">' + i + "</b>"; }); throw new Error("se rompe");</script></body></html>`,
+  }, {});
+  const run = await explore(app, fixtures([]), { inventory: { ...app.inventory, routePrefix: "", routes: [], components: [], actions: [], services: [], relations: [] } });
+  assert.deepEqual(run.transitions.map((t) => t.action.locator?.name).sort(), ["Buscar", "Dos cajas", "Foto de Ana ana", "guardar"]);
+  assert.deepEqual(run.transitions.filter((t) => t.outcome.kind === "failed"), []);
+  assert.match(run.diagnostics.find((d) => d.code === "page-error")?.message ?? "", /se rompe/);
+  const dom = [...run.artifacts].filter(([path]) => /dom/.test(path)).map(([, data]) => data.toString()).join("\n");
+  assert.ok(dom.includes('<h1 id="react-id">'), dom);
+  assert.doesNotMatch(dom, /reactroot|ng-reflect|ng-version/);
+});

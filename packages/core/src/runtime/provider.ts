@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, realpath } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -53,7 +54,7 @@ class Failure extends Error {
 }
 
 const tailLines = 40;
-const lockfiles = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bower.json"];
+const lockfiles = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "bower.json"];
 const localUrl = /^http:\/\/(?:localhost|127\.0\.0\.1):\{port\}(?:\/[^?#]*)?$/;
 const networkError = /\b(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENOTCACHED|getaddrinfo)\b|(?:connect ECONNREFUSED|proxy).*127\.0\.0\.1:9\b/;
 
@@ -104,6 +105,8 @@ export class GitRuntimeSession implements RuntimeSession {
   private worktree: string | undefined;
   private home: string | undefined;
   private sandbox: Sandbox | undefined;
+  private oldWebpack: string | undefined;
+  private createReactApp = false;
   private job?: WindowsJob;
   private server: RunningCommand | undefined;
   private cancelReason = "Arranque cancelado.";
@@ -296,6 +299,7 @@ export class GitRuntimeSession implements RuntimeSession {
     });
     if (commands.length) await this.isolate(repo, worktree);
     await this.command("install", recipe.install, worktree);
+    await this.checkBundler(worktree);
     await this.command("build", recipe.build, worktree);
     if (produces) {
       try {
@@ -323,6 +327,7 @@ export class GitRuntimeSession implements RuntimeSession {
     this.lifecycle = "building";
     await this.phase("build", () => copyTree(cached, worktree, this.signal), { reused: true });
     await this.isolate(repo, worktree);
+    await this.checkBundler(worktree);
     if (!isolated) this.isolationLevel = "unisolated";
     return worktree;
   }
@@ -337,7 +342,7 @@ export class GitRuntimeSession implements RuntimeSession {
     const pinFile = [...new Set([this.inCwd(".nvmrc"), ".nvmrc"])].find((file) => files.has(file));
     const pin = pinFile ? (await tree.read(pinFile)).split("#")[0]!.trim() || undefined : undefined;
     try {
-      this.tools = await resolveTools(recipe, pin, this.log, this.signal);
+      this.tools = await resolveTools(recipe, pin, this.request.projectDir, this.log, this.signal);
     } catch (error) {
       this.signal.throwIfAborted();
       const code = recipe.install ? "install-failed" : recipe.build ? "build-failed" : "boot-failed";
@@ -392,7 +397,27 @@ export class GitRuntimeSession implements RuntimeSession {
   }
 
   private environment(phase: "install" | "build" | "serve", port?: number): NodeJS.ProcessEnv {
-    return commandEnv({ phase, tools: this.tools, home: this.home!, denyByProxy: !this.sandbox, passEnv: this.options.passEnv ?? [], ...(port === undefined ? {} : { port }) });
+    return commandEnv({ phase, tools: this.tools, home: this.home!, denyByProxy: !this.sandbox, passEnv: this.options.passEnv ?? [], ...(this.oldWebpack && phase !== "install" ? { oldWebpack: this.oldWebpack } : {}), createReactApp: this.createReactApp && phase !== "install", ...(port === undefined ? {} : { port }) });
+  }
+
+  /**
+   * webpack 4 and the first 5 sign their files with MD4, which Node no longer allows from version 17 unless it is asked to.
+   * It is what builds Angular 6 to 12 and Create React App 2 to 5.
+   */
+  private async checkBundler(worktree: string): Promise<void> {
+    this.createReactApp = [this.inCwd("node_modules"), "node_modules"].some((folder) => existsSync(join(worktree, folder, "react-scripts", "package.json")));
+    if (Number(/^v?(\d+)/.exec(this.tools.node ?? "")?.[1] ?? 0) < 17) return;
+    for (const folder of new Set([this.inCwd("node_modules"), "node_modules"])) {
+      const manifest = await readFile(join(worktree, folder, "webpack", "package.json"), "utf8").catch(() => undefined);
+      const [, major, minor] = /"version"\s*:\s*"(\d+)\.(\d+)/.exec(manifest ?? "") ?? [];
+      if (!major) continue;
+      if (Number(major) > 5 || (Number(major) === 5 && Number(minor) >= 61)) return;
+      // Their source-map takes a Node with fetch, which it has since version 18, for a browser.
+      this.oldWebpack = join(this.home!, "old-webpack.cjs");
+      await writeFile(this.oldWebpack, "delete globalThis.fetch;\n");
+      this.log(`webpack ${major}.${minor} necesita el OpenSSL antiguo de Node: se activa solo para estos comandos.`);
+      return;
+    }
   }
 
   private async command(phase: "install" | "build", command: string | undefined, worktree: string): Promise<void> {
@@ -419,6 +444,8 @@ export class GitRuntimeSession implements RuntimeSession {
     if (phase === "build" && this.tail.some((line) => networkError.test(line))) {
       return "El build intentó usar la red, que solo se permite al instalar. Mueve esa descarga al comando de instalación.";
     }
+    const missing = /(?:^|[\s'"«:])(bun|yarn|pnpm)['"»]?(?::)? (?:command )?(?:not found|no se reconoce|is not recognized)/i.exec(this.tail.join("\n"))?.[1];
+    if (missing) return `Este proyecto se instala con ${missing}, que no está en este equipo. Instálalo y vuelve a intentarlo.`;
     if (/\bnpm\s+ci\b/.test(command)) return "npm ci necesita un package-lock.json al día. Si esta rama no lo tiene, cambia la instalación a npm install y autorízala.";
     return "Revisa las últimas líneas del registro y corrige el comando en la receta de esta rama.";
   }

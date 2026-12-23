@@ -14,6 +14,8 @@ export interface SourceTree {
   list(): Promise<RelPath[]>;
   read(path: RelPath): Promise<string>;
   hash(path: RelPath): Promise<ContentHash>;
+  /** Submodules of the commit. Their files are not listed: they are not in this repository. */
+  submodules?(): Promise<{ path: RelPath; commit: CommitSha }[]>;
 }
 
 export interface AdapterDetection {
