@@ -57,7 +57,6 @@ export class AngularRenderer {
   private readonly drawn = new Map<Node, Set<string> | undefined>();
   private readonly drawing: Node[] = [];
   private pathUses = 0;
-  private readonly dialogs = new Map<Node, Component>();
 
   constructor(private readonly js: Interpreter, private readonly walker: EffectWalker, private readonly injector: Injector, private readonly context: AngularContext, private readonly inventory: InventoryBuilder,
     private readonly graph: ModuleGraph, private readonly readTemplate: (path: string) => string | undefined) {}
@@ -156,17 +155,29 @@ export class AngularRenderer {
 
   idOf(value: Value): string | undefined {
     if (value.t !== "class") return undefined;
-    const found = this.components.get(value.node);
-    if (found) this.dialogs.set(value.node, found);
-    return found?.id;
+    return this.components.get(value.node)?.id;
   }
 
-  /** Dialogs are drawn at the end, when it is known which ones the app opens. */
+  /**
+   * Dialogs and other components that only the code creates: `dialog.open(Confirm)`, `outlet = Chart`.
+   * One that is only declared, imported or used as a type never appears, and is not drawn.
+   */
   drawDialogs(): void {
-    for (const node of [...this.components.keys()]) {
-      const component = this.components.get(node)!;
-      if (!this.drawn.has(node)) this.draw(component, "/");
+    const used = new Set<Node>();
+    for (const module of this.graph.modules.values()) {
+      const env = this.js.envOf(module);
+      const visit = (n: Node): void => {
+        if (n.type === "ImportDeclaration" || n.type === "Decorator" || n.type === "ExportSpecifier" || n.type.startsWith("TSType") || n.type === "TSInterfaceDeclaration") return;
+        if (n.type === "Identifier") {
+          const value = env.lookup(n.name as string);
+          if (value?.t === "class") used.add(value.node);
+          return;
+        }
+        for (const child of children(n)) if (child !== n.id && !(n.type === "MemberExpression" && !n.computed && child === n.property)) visit(child);
+      };
+      visit(module.parsed.program);
     }
+    for (const [node, component] of this.components) if (used.has(node) && !this.drawn.has(node)) this.draw(component, "/");
   }
 
   drawClass(value: Value, path: string): string | undefined {

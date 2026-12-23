@@ -91,6 +91,21 @@ test("angular: NgRx effects are reached through the action that is dispatched", 
   assert.deepEqual(actions.map((a) => [a.handler, ...a.targets]).sort(), [["nothing()"], ["run()", "POST /api/items"]]);
 });
 
+test("angular: a dialog is drawn when the code opens it, and a component that nothing shows is not", async () => {
+  const { actions } = summary(await analyzeFiles(adapter, app({
+    "src/main.ts": `
+      import { Component, NgModule, inject } from "@angular/core"; import { bootstrapApplication } from "@angular/platform-browser"; import { MatDialog } from "@angular/material/dialog"; import { Confirm, Forgotten } from "./parts";
+      @NgModule({ declarations: [Confirm, Forgotten] }) export class Parts {}
+      @Component({ selector: "app-root", template: '<button (click)="ask()">Ask</button>' }) export class App { private dialog = inject(MatDialog); last?: Forgotten; ask() { this.dialog.open(Confirm); } }
+      bootstrapApplication(App);`,
+    "src/parts.ts": `
+      import { Component } from "@angular/core";
+      @Component({ selector: "app-confirm", template: '<button (click)="yes()">Yes</button>' }) export class Confirm { yes() {} }
+      @Component({ selector: "app-forgotten", template: '<button (click)="no()">No</button>' }) export class Forgotten { no() {} }`,
+  })));
+  assert.deepEqual(actions.map((a) => [a.handler, ...a.targets]).sort(), [["ask()", "modal Confirm"], ["yes()"]]);
+});
+
 test("angular: what cannot be known is said, not guessed", async () => {
   const out = await analyzeFiles(adapter, app({
     "src/main.ts": `
