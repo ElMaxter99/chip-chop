@@ -427,7 +427,8 @@ test("the URL prefix follows the AngularJS version that is installed, not the lo
     ["npm-shrinkwrap.json", JSON.stringify({ lockfileVersion: 1, dependencies: { angular: { version: "1.5.11" } } })],
     ["yarn.lock", 'angular-route@^1.5.0:\n  version "1.8.3"\n\nangular@^1.5.0:\n  version "1.5.11"\n\nangular@~1.7.0:\n  version "1.7.9"\n'],
     ["yarn.lock", '"angular@npm:^1.5.0":\n  version: 1.5.11\n'],
-    ["pnpm-lock.yaml", "packages:\n\n  angular-route@1.8.3:\n    resolution: {}\n\n  angular@1.5.11:\n    resolution: {}\n"],
+    ["pnpm-lock.yaml", "lockfileVersion: 5.4\nspecifiers:\n  angular: ^1.5.0\ndependencies:\n  angular: 1.5.11\n"],
+    ["pnpm-lock.yaml", "importers:\n  .:\n    dependencies:\n      angular:\n        specifier: ^1.5.0\n        version: 1.5.11\n  admin:\n    dependencies:\n      angular:\n        specifier: ^1.5.0\n        version: 1.8.3\npackages:\n  angular@1.5.11: {}\n  angular@1.8.3: {}\n"],
   ];
   for (const [name, text] of locks) assert.equal(await prefix("^1.5.0", { [name]: text }), "#", name);
   assert.equal(await prefix("^1.5.0", { "package-lock.json": "{ broken" }), "#!");

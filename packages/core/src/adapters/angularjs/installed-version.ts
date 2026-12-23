@@ -1,3 +1,4 @@
+import { parse as parseYaml } from "yaml";
 import type { RelPath } from "../../contracts/index.js";
 
 /** Last minor of AngularJS. The project ended with 1.8.3, so an open range (`^1.5.0`) always installs it. */
@@ -52,9 +53,22 @@ export function versionOfLockfile(path: RelPath, text: string, name: string, ran
       return undefined;
     }
   }
-  const found = path.endsWith("yarn.lock")
-    ? [...text.matchAll(new RegExp(`^("?${name}@[^\\n]*):\\r?\\n\\s+version:? "?(1\\.\\d+\\.\\d+)`, "gm"))].map((m) => ({ asked: m[1]!.replace(/"/g, "").split(/,\s*/), version: m[2]! }))
-    : [...text.matchAll(new RegExp(`^\\s+'?/?${name}[@/](1\\.\\d+\\.\\d+)`, "gm"))].map((m) => ({ asked: [], version: m[1]! }));
+  if (path.endsWith(".yaml")) return pnpmVersion(text, name, folder, exact);
+  const found = [...text.matchAll(new RegExp(`^("?${name}@[^\\n]*):\\r?\\n\\s+version:? "?(1\\.\\d+\\.\\d+)`, "gm"))].map((m) => ({ asked: m[1]!.replace(/"/g, "").split(/,\s*/), version: m[2]! }));
   const mine = found.find((f) => f.asked.some((a: string) => a === `${name}@${range}` || a === `${name}@npm:${range}`));
   return mine?.version ?? (new Set(found.map((f) => f.version)).size === 1 ? found[0]!.version : undefined);
+}
+
+type PnpmDependencies = Partial<Record<"dependencies" | "devDependencies" | "optionalDependencies", Record<string, unknown>>>;
+
+/** pnpm keeps what each project of a workspace installs under `importers`; old files of a single project, at the top. */
+function pnpmVersion(text: string, name: string, folder: string, exact: (value: unknown) => string | undefined): string | undefined {
+  try {
+    const lock = parseYaml(text) as (PnpmDependencies & { importers?: Record<string, PnpmDependencies> }) | null;
+    const own = lock?.importers ? lock.importers[folder || "."] : lock;
+    const entry = own?.dependencies?.[name] ?? own?.devDependencies?.[name] ?? own?.optionalDependencies?.[name];
+    return exact(typeof entry === "object" ? (entry as { version?: unknown } | null)?.version : entry);
+  } catch {
+    return undefined;
+  }
 }
