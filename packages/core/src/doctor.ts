@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { chromium } from "playwright";
 import { loadAiConfig } from "./ai.js";
+import { chromiumInstalled, installBrowserCommand } from "./browser.js";
 import { resolveCommand, versionOf } from "./tools.js";
 
 export interface Check {
@@ -27,15 +28,8 @@ export async function systemChecks(): Promise<Check[]> {
 
 export async function doctor(appDir: string): Promise<Check[]> {
   const checks = await systemChecks();
-  let chromium = "";
-  try {
-    const { chromium: c } = await import("playwright");
-    const p = c.executablePath();
-    chromium = existsSync(p) ? p : "";
-  } catch {
-    /* playwright missing */
-  }
-  checks.push({ name: "chromium", ok: !!chromium, detail: chromium || "not installed. Run: npx playwright install chromium", required: true });
+  const installed = chromiumInstalled();
+  checks.push({ name: "chromium", ok: installed, detail: installed ? chromium.executablePath() : `no instalado. Se descarga solo al hacer la primera captura, o ahora con: ${installBrowserCommand()}`, required: true });
 
   const cfg = loadAiConfig(appDir);
   const seen = new Set<string>();

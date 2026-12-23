@@ -10,6 +10,7 @@ import {
   type Route,
 } from "playwright";
 import { angularJsStableInPage } from "./angularjs.js";
+import { ensureChromium } from "./browser.js";
 import { downloadCached, matchGlob, placeholderPng, placeholderSize } from "./assets.js";
 import type { Catalog } from "./catalog.js";
 import { captureCompatibility, fixturePath } from "./compatibility.js";
@@ -126,6 +127,7 @@ export async function capture(opts: CaptureOptions): Promise<RunInfo> {
 
   const { signal } = opts;
   signal?.throwIfAborted();
+  await ensureChromium(opts.log, signal);
   const browser: Browser = await chromium.launch({ headless: !opts.headed });
   const compatibility = captureCompatibility(catalog, viewports, browser.version(), !!opts.headed, assetsDir);
   let closing: Promise<void> | undefined;
