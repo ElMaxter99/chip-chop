@@ -17,10 +17,10 @@ export function chromiumInstalled(): boolean {
   }
 }
 
-function download(signal?: AbortSignal): Promise<void> {
+function download(): Promise<void> {
   return new Promise((resolve, reject) => {
     // ELECTRON_RUN_AS_NODE: in the desktop app execPath is the app itself. stdout stays free for `--json`.
-    const child = spawn(process.execPath, [playwrightCli(), "install", "chromium"], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal });
+    const child = spawn(process.execPath, [playwrightCli(), "install", "chromium"], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let output = "";
     const keep = (chunk: Buffer): void => { output = (output + chunk.toString()).slice(-2000); };
     child.stdout.on("data", keep);
@@ -30,6 +30,11 @@ function download(signal?: AbortSignal): Promise<void> {
   });
 }
 
+const aborted = (signal: AbortSignal): Promise<never> => new Promise((_, reject) => {
+  if (signal.aborted) reject(signal.reason);
+  else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+});
+
 let pending: Promise<void> | undefined;
 
 /** An update can bring a Playwright that needs a newer Chromium. Downloads it once, before the first page is opened. */
@@ -37,10 +42,11 @@ export async function ensureChromium(log: (line: string) => void = (line) => con
   if (deps.installed()) return;
   pending ??= (async () => {
     log("Falta el navegador de capturas (Chromium). Se descarga una sola vez…");
-    await deps.download(signal);
+    await deps.download();
   })().finally(() => { pending = undefined; });
   try {
-    await pending;
+    // Cancelling only stops this wait: the download goes on for the other captures and for the next one.
+    await (signal ? Promise.race([pending, aborted(signal)]) : pending);
   } catch (error) {
     signal?.throwIfAborted();
     throw new Error(`No se pudo descargar el navegador de capturas. Instálalo con: ${installBrowserCommand()}\n${error instanceof Error ? error.message : String(error)}`);

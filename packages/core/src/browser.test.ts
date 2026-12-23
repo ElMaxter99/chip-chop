@@ -22,3 +22,16 @@ test("a failed download gives the exact command of this install and can be tried
   await ensureChromium(() => {}, undefined, deps);
   assert.match(installBrowserCommand(), /playwright.cli\.js" install chromium$/);
 });
+
+test("cancelling one capture does not stop the download the others wait for", async () => {
+  let installed = false;
+  let finish = (): void => {};
+  const deps = { installed: () => installed, download: () => new Promise<void>((resolve) => { finish = () => { installed = true; resolve(); }; }) };
+  const cancel = new AbortController();
+  const first = ensureChromium(() => {}, cancel.signal, deps);
+  const second = ensureChromium(() => {}, undefined, deps);
+  cancel.abort();
+  await assert.rejects(first, { name: "AbortError" });
+  finish();
+  await second;
+});
