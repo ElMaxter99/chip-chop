@@ -32,6 +32,23 @@ test("routes: static segments win, optional and rest parameters match", () => {
   assert.equal(fillPath(route("/contacts/:id"), {}), undefined);
 });
 
+test("routes: fixed text next to a parameter is part of the address", () => {
+  const routes = ["/@:username", "/@:username/favorites", "/:page", "/trips/:from-:to", "/v1.0:x"].map((p) => route(p));
+  const at = (path: string) => { const m = matchRoute(routes, path); return m && [m.route.path, m.params]; };
+  assert.deepEqual(at("/@ana"), ["/@:username", { username: "ana" }]);
+  assert.deepEqual(at("/%40ana%20b/favorites"), ["/@:username/favorites", { username: "ana b" }]);
+  assert.deepEqual(at("/about"), ["/:page", { page: "about" }]);
+  assert.deepEqual(at("/@"), ["/:page", { page: "@" }]);
+  assert.deepEqual(at("/trips/vlc-mad"), ["/trips/:from-:to", { from: "vlc", to: "mad" }]);
+  assert.deepEqual(at("/v1x07"), ["/:page", { page: "v1x07" }], "the fixed text is literal");
+  assert.equal(fillPath(routes[0]!, { username: "a b" }), "/@a%20b");
+  assert.equal(fillPath(routes[0]!, {}), undefined);
+  assert.equal(fillPath(routes[3]!, { from: "vlc" }), undefined);
+  const set = { ...sampleFixtureSet(), collections: {} };
+  assert.deepEqual(candidatePaths(routes[0]!, routes, ["/@ana"], set), ["/@ana", "/@ejemplo"]);
+  assert.deepEqual(candidatePaths(routes[1]!, routes, ["/@ana"], set), ["/@ana/favorites", "/@ejemplo/favorites"]);
+});
+
 test("routes: values come from links, then from the simulated data, then from the inventory", () => {
   const routes = ["/contacts", "/contacts/:id", "/contacts/:id/edit"].map((p) => route(p));
   const set = { ...sampleFixtureSet(), collections: { contacts: [{ id: "c-9" }] } };

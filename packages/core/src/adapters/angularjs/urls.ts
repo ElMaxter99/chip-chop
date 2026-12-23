@@ -92,6 +92,10 @@ export function matchRoute(parts: Part[], routes: RouteCandidate[]): RouteCandid
     const ok = target.every((s, i) => {
       const p = pattern[i]!;
       if (p.startsWith(":")) return true;
+      if (/:\w/.test(p)) {
+        score += 0.5;
+        return s !== HOLE && partlyFixed(p).test(s);
+      }
       score++;
       return p === s;
     });
@@ -99,5 +103,9 @@ export function matchRoute(parts: Part[], routes: RouteCandidate[]): RouteCandid
   }
   return best?.route;
 }
+
+/** `/@:username`: the text around the parameters is fixed. */
+const partlyFixed = (segment: string): RegExp =>
+  new RegExp(`^${segment.split(/:\w+[?*]?/).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+")}$`);
 
 const segments = (path: string): string[] => path.split("/").filter(Boolean);

@@ -106,6 +106,22 @@ test("structure, requests and console errors are told apart", async () => {
   assert.deepEqual(diff(STATES.login)?.behavior, { consoleErrorsAdded: ["boom"] });
 });
 
+test("an error whose stack moved is not new; the same error from one more place is", async () => {
+  const error = (at: string, text = "TypeError: x is undefined") => ({ type: "error", text: `${text}\n    at ${at}\n    at Array.forEach (<anonymous>)\n    at /main.js:2:3 Possibly unhandled rejection: {}` });
+  const withErrors = (...list: object[]) => (s: Shot): void => { s.files[file(STATES.login, "console.json")] = JSON.stringify(list); };
+  const added = async (before: object[], after: object[]): Promise<string[] | undefined> => {
+    const { report } = await compare(shot(BASE_COMMIT, withErrors(...before)), shot(HEAD_COMMIT, withErrors(...after)));
+    return report.diffs.find((d) => d.baseId === STATES.login)?.behavior?.consoleErrorsAdded;
+  };
+  const [old, moved] = [error("a (/main.js:8:17585)"), error("t (/main.js:8:19020)")];
+  assert.equal(await added([old], [moved]), undefined);
+  assert.deepEqual(await added([old], [old, moved]), [moved.text]);
+  const other = error("a (/main.js:8:17585)", "TypeError: y is undefined");
+  assert.deepEqual(await added([old], [other]), [other.text]);
+  const link = (place: string) => ({ type: "error", text: `[$injector:modulerr] https://errors.angularjs.org/1.8.3/$injector/modulerr?p0=app&p1=at%20http%3A%2F%2Fx%2Fmain.js%3A${place}` });
+  assert.equal(await added([link("1%3A20")], [link("3%3A9")]), undefined);
+});
+
 test("the local port of each capture is not a change", async () => {
   const at = (port: number) => (s: Shot): void => {
     s.files[file(STATES.contacts, "dom.html")] = `<a href="http://127.0.0.1:${port}/x"></a>`;

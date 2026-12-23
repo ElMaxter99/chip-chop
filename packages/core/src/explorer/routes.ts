@@ -6,13 +6,24 @@ export interface RouteMatch {
 }
 
 const PARAM = /^:([A-Za-z0-9_]+)(\?|\*)?$/;
+/** Parameters with fixed text around them, as in `/@:username` or `/:from-:to`. */
+const INNER_PARAM = /:([A-Za-z0-9_]+)[?*]?/g;
+
+const paramNames = (segment: string): string[] => [...segment.matchAll(INNER_PARAM)].map((m) => m[1]!);
+
+/** Values of the parameters of a partly fixed segment, or undefined when the text around them is another. */
+function matchInner(segment: string, part: string): Record<string, string> | undefined {
+  const fixed = segment.split(/:[A-Za-z0-9_]+[?*]?/).map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const found = new RegExp(`^${fixed.join("(.+?)")}$`).exec(part);
+  return found ? Object.fromEntries(paramNames(segment).map((name, i) => [name, found[i + 1]!])) : undefined;
+}
 
 /** Routes with a page of their own: abstract layouts and pure redirects have none. */
 export const pageRoutes = (inventory: AppInventory): InventoryRoute[] => inventory.routes.filter((r) => !r.abstract && !r.redirectTo);
 
-/** Static segments win over parameters, so `/contacts/new` is not `/contacts/:id`. */
+/** Static text wins over parameters, so `/contacts/new` is not `/contacts/:id` and `/@ana` is not `/:page`. */
 const specificity = (route: InventoryRoute): string =>
-  route.path.split("/").map((s) => (s.includes("*") ? "2" : s.startsWith(":") ? "1" : "0")).join("");
+  route.path.split("/").map((s) => (s.includes("*") ? "3" : s.startsWith(":") ? "2" : paramNames(s).length ? "1" : "0")).join("");
 
 export function matchRoute(routes: readonly InventoryRoute[], path: string): RouteMatch | undefined {
   const parts = segments(path);
@@ -42,6 +53,11 @@ function matchPattern(pattern: string, parts: string[]): Record<string, string> 
       return undefined;
     }
     if (name) params[name] = decode(part);
+    else if (paramNames(segment).length) {
+      const inner = matchInner(segment, decode(part));
+      if (!inner) return undefined;
+      Object.assign(params, inner);
+    }
     else if (segment !== "*" && segment !== decode(part)) return undefined;
     i++;
   }
@@ -57,7 +73,11 @@ export function fillPath(route: InventoryRoute, values: Record<string, string | 
   const parts: string[] = [];
   for (const segment of route.path.split("/").filter(Boolean)) {
     const [, name, mark] = PARAM.exec(segment) ?? [];
-    if (!name) { parts.push(segment); continue; }
+    if (!name) {
+      if (paramNames(segment).some((n) => !values[n])) return undefined;
+      parts.push(segment.replace(INNER_PARAM, (_, n: string) => encodeURIComponent(values[n]!)));
+      continue;
+    }
     const value = values[name];
     if (value) parts.push(mark === "*" ? value.split("/").map(encodeURIComponent).join("/") : encodeURIComponent(value));
     else if (!mark) return undefined;
@@ -73,7 +93,7 @@ export function candidatePaths(route: InventoryRoute, routes: readonly Inventory
   if (!route.path.includes(":")) return [route.path];
   const exact: Record<string, string>[] = [];
   const related: Record<string, string>[] = [];
-  const names = route.path.split("/").flatMap((s) => PARAM.exec(s)?.[1] ?? []);
+  const names = route.path.split("/").flatMap(paramNames);
   for (const path of seenPaths) {
     const match = matchRoute(routes, path);
     if (!match) continue;
@@ -93,8 +113,8 @@ function dataValues(pattern: string, fixtures: FixtureSet): Record<string, strin
   const values: Record<string, string> = {};
   const parts = pattern.split("/").filter(Boolean);
   for (const [i, segment] of parts.entries()) {
-    const name = PARAM.exec(segment)?.[1];
-    if (!name) continue;
+    const [name, second] = paramNames(segment);
+    if (!name || second) continue;
     const collection = parts[i - 1];
     const row = collection ? fixtures.collections?.[collection]?.[0] : undefined;
     const crud = fixtures.handlers.flatMap((h) => (h.behavior.kind === "crud" && h.behavior.collection === collection ? [h.behavior.idField ?? "id"] : []))[0];

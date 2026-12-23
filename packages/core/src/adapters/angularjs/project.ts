@@ -3,6 +3,7 @@ import {
 } from "../../contracts/index.js";
 import type { HtmlFacts } from "./facts.js";
 import { extractHtml } from "./html.js";
+import { LOCKFILE_NAMES, versionOfLockfile, versionOfRange } from "./installed-version.js";
 import { serveCommand } from "./serve-command.js";
 import { classify, Reader, type FileList } from "./sources.js";
 
@@ -34,10 +35,13 @@ export async function readManifests(reader: Reader, files: FileList): Promise<Ma
 
 const angularScript = (src: string): boolean => /(^|[/@])angular(js)?([@/.-][\w.-]*)*\/?angular(\.min)?\.js|(^|\/)angular([.-]\d[\w.-]*)?(\.min)?\.js/i.test(src);
 
-/** AngularJS version from the manifests or the script tags (`angular@1.5.8`, `angularjs/1.5.8/`). */
-export function angularVersion(manifests: Manifest[], pages: Iterable<HtmlFacts>): string | undefined {
+/** AngularJS version that the app runs: the lockfile, the range of the manifest or the script tags (`angular@1.5.8`, `angularjs/1.5.8/`). */
+export async function angularVersion(reader: Reader, files: FileList, manifests: Manifest[], pages: Iterable<HtmlFacts>): Promise<string | undefined> {
   for (const m of manifests) {
-    const version = /\b(1\.\d+(?:\.\d+)?)/.exec(m.dependencies["angular"] ?? m.dependencies["angularjs"] ?? "")?.[1];
+    const name = ["angular", "angularjs"].find((n) => Object.hasOwn(m.dependencies, n));
+    if (!name) continue;
+    const range = m.dependencies[name]!;
+    const version = (await lockedVersion(reader, files, m, name, range)) ?? versionOfRange(range);
     if (version) return version;
   }
   for (const page of pages) {
@@ -45,6 +49,21 @@ export function angularVersion(manifests: Manifest[], pages: Iterable<HtmlFacts>
       const version = angularScript(src) ? /\b(1\.\d+(?:\.\d+)?)/.exec(src)?.[1] : undefined;
       if (version) return version;
     }
+  }
+  return undefined;
+}
+
+/** The closest lockfile wins: in a workspace it is at the root. */
+async function lockedVersion(reader: Reader, files: FileList, manifest: Manifest, name: string, range: string): Promise<string | undefined> {
+  if (!manifest.path.endsWith("package.json")) return undefined;
+  const folders = manifest.path.split("/").slice(0, -1);
+  for (let depth = folders.length; depth >= 0; depth--) {
+    const at = folders.slice(0, depth);
+    const path = LOCKFILE_NAMES.map((lock) => [...at, lock].join("/")).find((p) => files.config.includes(p));
+    if (!path) continue;
+    // Read without the size limit of the sources: a lockfile is easily larger and only one entry is used.
+    const text = (await reader.hash(path)) ? await reader.tree.read(path).catch(() => undefined) : undefined;
+    return text === undefined ? undefined : versionOfLockfile(path, text, name, range, folders.slice(depth).join("/"));
   }
   return undefined;
 }
@@ -105,7 +124,7 @@ export async function detectAngularJs(tree: SourceTree): Promise<AdapterDetectio
     if (!evidence.length) return null;
   }
   if (modern) confidence = inPages ? "medium" : "low";
-  const version = angularVersion(manifests, pages.values());
+  const version = await angularVersion(reader, files, manifests, pages.values());
   const name = ["AngularJS", version, router.size ? `+ ${[...router].sort().join(" + ")}` : undefined, modern ? "(with Angular in the same repository)" : undefined].filter(Boolean).join(" ");
   return { framework: "angularjs", name, confidence, evidence: [...new Map(evidence.map((e) => [e.id, e])).values()] };
 }
