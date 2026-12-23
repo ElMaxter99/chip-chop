@@ -59,13 +59,13 @@ async function nodeOfSass(reader: Reader, manifest: Manifest, lockPath: RelPath 
 }
 
 /** The newest Node before 17 that a range such as `^12.0.0`, `>=8 <15` or `10.x || 12.x` allows; newer ones are what a computer has. */
-export function oldNodeOf(range: string): string | undefined {
+export function oldNodeOf(range: string, limit = Infinity): string | undefined {
   let newest = 0;
   for (const part of range.split("||")) {
     const upper = /<(=?)\s*v?(\d+)(?:\.(\d+))?/.exec(part);
     const fixed = /^\s*[\^~=]?\s*v?(\d+)(?:\.[\dx*]+){0,2}\s*$/i.exec(part)?.[1];
     if (upper) newest = Math.max(newest, Number(upper[2]) - (upper[1] || Number(upper[3] ?? 0) > 0 ? 0 : 1));
-    else if (fixed) newest = Math.max(newest, Number(fixed));
+    else if (fixed) newest = Math.max(newest, Number(fixed) <= limit ? Number(fixed) : 0);
     else return undefined;
   }
   return newest > 0 && newest < 17 ? String(newest) : undefined;
@@ -124,8 +124,9 @@ export async function installRecipe(reader: Reader, paths: RelPath[], manifest: 
   if (!nodeVersion && manifest.engines && /^v?\d+(\.(\d+|x)){0,2}$/.test(manifest.engines.trim())) nodeVersion = manifest.engines.trim().replace(/^v/, "").replace(/\.x.*$/, "");
   const lockPath = lock ? under(cwd, lock[0]) : shared ? under(sharedAt, shared[0]) : undefined;
   if (!nodeVersion) {
-    const ranged = manifest.engines ? oldNodeOf(manifest.engines) : undefined;
     const sass = await nodeOfSass(reader, manifest, lockPath);
+    // `10.x || 16.x` with a node-sass that stops at 14 is a 10.
+    const ranged = manifest.engines ? (sass && oldNodeOf(manifest.engines, Number(sass))) || oldNodeOf(manifest.engines) : undefined;
     nodeVersion = ranged && sass ? String(Math.min(Number(ranged), Number(sass))) : ranged ?? sass;
   }
   const lockfileHash = lockPath ? await reader.hash(lockPath) : undefined;
