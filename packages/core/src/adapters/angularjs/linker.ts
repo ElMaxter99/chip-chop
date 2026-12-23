@@ -4,7 +4,7 @@ import {
   type HttpMethod, type InventoryAction, type InventoryComponent, type InventoryRelation, type InventoryRoute, type InventoryService,
   type RelationKind, type RouteParam, type ServiceCall, type SourceRange, type Unknown, type UnknownCategory, type UnknownSeverity,
 } from "../../contracts/index.js";
-import type { ComponentConfig, ExportFact, ExprCall, FileFacts, HtmlEvent, HtmlFacts, JsFacts, Loc, Op, RegistrationFact, RouteFact, Sym, UnitFact, UnitRef, ViewFact } from "./facts.js";
+import type { ComponentConfig, ExportFact, ExprCall, FileFacts, HtmlEvent, HtmlFacts, JsFacts, Loc, Op, RegistrationFact, RouteFact, StateRef, Sym, UnitFact, UnitRef, ViewFact } from "./facts.js";
 import { fixed, flatten, hasParameters, mapSym, member, runtime, substitute, text, urlPatterns } from "./symbols.js";
 import { joinPath, matchRoute, parseRouteUrl } from "./urls.js";
 
@@ -308,6 +308,40 @@ class Linker {
     return undefined;
   }
 
+  /** States that an import stands for, following re-exports. The facts belong to the file that defines them. `unread` is called when a list has more than what could be read. */
+  private exportedStates(from: string, ref: StateRef, unread: () => void = () => {}, depth = 0): { file: string; fact: RouteFact }[] {
+    const file = this.resolvePath(from, ref.from);
+    const facts = file ? this.input.files.get(file) : undefined;
+    if (!file || facts?.type !== "js" || depth > MAX_CALL_DEPTH) return [];
+    const read = (key: string): { file: string; fact: RouteFact }[] => (Object.hasOwn(facts.stateExports, key) ? facts.stateExports[key]! : []).flatMap((s) => {
+      if (!("unread" in s) && !("ref" in s)) return [{ file, fact: s }];
+      const states = "ref" in s ? this.exportedStates(file, s.ref, unread, depth + 1) : [];
+      if (!states.length) unread();
+      return states;
+    });
+    if (ref.name === "*") return Object.keys(facts.stateExports).flatMap(read);
+    const key = [ref.name, ...ref.path].join(".");
+    for (const candidate of [key, `default.${key}`, ...(ref.name === "default" && ref.path.length ? [ref.path.join(".")] : [])]) {
+      const found = read(candidate);
+      if (found.length) return found;
+    }
+    // `forEach` over an object of states: `{ home: {...}, login: {...} }`.
+    const inside = Object.keys(facts.stateExports).filter((k) => k.startsWith(`${key}.`)).flatMap(read);
+    if (inside.length) return inside;
+    const again = Object.hasOwn(facts.exports, ref.name) ? facts.exports[ref.name] : undefined;
+    if (again?.k === "imp") {
+      const [head, ...rest] = ref.path;
+      return again.name === "*" && head === undefined ? this.exportedStates(file, { from: again.from, name: "*", path: [] }, unread, depth + 1)
+        : this.exportedStates(file, { from: again.from, ...(again.name === "*" ? { name: head!, path: rest } : { name: again.name, path: ref.path }) }, unread, depth + 1);
+    }
+    for (const [name, fact] of Object.entries(facts.exports)) {
+      if (!name.startsWith("*") || fact.k !== "imp") continue;
+      const found = this.exportedStates(file, { ...ref, from: fact.from }, unread, depth + 1);
+      if (found.length) return found;
+    }
+    return [];
+  }
+
   /** Replaces injected constants and imports with their values. */
   private value(sym: Sym, file: string): Sym {
     if (this.symbolDepth.value > 12) return sym;
@@ -590,6 +624,19 @@ class Linker {
 
   private buildRoutes(prefix: string): void {
     const states = new Map<string, { file: string; fact: RouteFact }>();
+    const add = (file: string, given: RouteFact): void => {
+      const parent = given.parentRef ? this.exportedStates(file, given.parentRef)[0]?.fact.name : given.parent;
+      if (given.parentRef && !parent) {
+        this.raise("dynamic-route", "parent-state-not-found", `State ${given.name} hangs from an object that could not be read: its URL is unknown`, file, given.loc);
+        return;
+      }
+      const fact = given.parentRef ? { ...given, parent: parent! } : given;
+      const known = states.get(fact.name!);
+      // The state that is loaded later completes the one that announced it, in any order.
+      if (known && known.fact.future !== fact.future) states.set(fact.name!, known.fact.future ? { file, fact: { ...fact, lazy: true } } : { ...known, fact: { ...known.fact, lazy: true } });
+      else if (known) this.diagnose("warning", "duplicate-state", `State ${fact.name} is defined more than once; the first one is used`, file, fact.loc);
+      else states.set(fact.name!, { file, fact });
+    };
     for (const [file, facts] of this.scripts) {
       for (const fact of facts.routes) {
         if (fact.router === "ngRoute") {
@@ -598,11 +645,15 @@ class Linker {
           else this.raise("dynamic-route", "dynamic-route-path", "The path of an ngRoute route is built at runtime", file, fact.loc);
           continue;
         }
-        const known = states.get(fact.name!);
-        // The state that is loaded later completes the one that announced it, in any order.
-        if (known && known.fact.future !== fact.future) states.set(fact.name!, known.fact.future ? { file, fact: { ...fact, lazy: true } } : { ...known, fact: { ...known.fact, lazy: true } });
-        else if (known) this.diagnose("warning", "duplicate-state", `State ${fact.name} is defined more than once; the first one is used`, file, fact.loc);
-        else states.set(fact.name!, { file, fact });
+        add(file, fact);
+      }
+      for (const { ref, name, loc } of facts.stateImports) {
+        let complete = true;
+        const found = this.exportedStates(file, ref, () => (complete = false)).filter((s) => name || s.fact.name);
+        if (!found.length || !complete) this.raise("dynamic-route", "dynamic-state", `A ui-router state${name ? ` (${name})` : ""} comes from ${ref.from} and could not be read there`, file, loc);
+        const future = name?.endsWith(".**");
+        // The name given is of the state itself, not of its children.
+        for (const s of name ? found.slice(0, 1) : found) add(s.file, name ? { ...s.fact, name: future ? name.slice(0, -3) : name, ...(future ? { future, lazy: true } : {}) } : s.fact);
       }
     }
     // Parents before children, whatever the order in the files.
@@ -700,7 +751,7 @@ class Linker {
     }
     for (const [file, facts] of this.scripts) {
       for (const r of facts.redirects) {
-        const to = r.to ? fixed(this.value(r.to, file)) : undefined;
+        const to = r.toState ? this.stateRoutes.get(fixed(this.value(r.toState, file)) ?? "")?.path : r.to ? fixed(this.value(r.to, file)) : undefined;
         if (r.view) this.viewOwner(r.view, file, "not-found route", []);
         if (r.from) {
           const from = fixed(this.value(r.from, file));

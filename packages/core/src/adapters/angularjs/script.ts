@@ -1,5 +1,5 @@
 import type {
-  Callee, ComponentConfig, ExportFact, HtmlFacts, JsFacts, Loc, MethodFact, Op, RouteFact, Sym, UnitFact, UnitRef, UnknownFact, ViewFact,
+  Callee, ComponentConfig, ExportFact, HtmlFacts, JsFacts, Loc, MethodFact, Op, RouteFact, StateEntry, StateRef, Sym, UnitFact, UnitRef, UnknownFact, ViewFact,
 } from "./facts.js";
 import { extractHtml, isEmptyValue, parseControllerName } from "./html.js";
 import { children, isClass, isFunction, keyName, literalString, Locator, parseScript, unwrap, type Node } from "./parse.js";
@@ -11,7 +11,11 @@ const RESOURCE_METHODS: Record<string, string> = { get: "GET", query: "GET", sav
 const MODAL_OPENERS: Record<string, string[]> = {
   $uibModal: ["open"], $modal: ["open"], $mdDialog: ["show"], ngDialog: ["open", "openConfirm"], $mdBottomSheet: ["show"], $ionicModal: ["fromTemplateUrl"],
 };
-const ROUTE_PROVIDERS = new Set(["$routeProvider", "$stateProvider", "$urlRouterProvider", "stateHelperProvider", "$stateRegistryProvider", "$stateRegistry", "$urlServiceProvider", "routerHelper", "routerHelperProvider"]);
+const ROUTE_PROVIDERS = new Set(["$routeProvider", "$stateProvider", "$urlRouterProvider", "stateHelperProvider", "$stateRegistryProvider", "$stateRegistry", "$urlServiceProvider", "$urlService", "$uiRouterProvider", "$uiRouter", "routerHelper", "routerHelperProvider"]);
+/** Services reached through the router object: `$uiRouter.stateRegistry`, `transition.router.stateService`. */
+const ROUTER_MEMBERS: Record<string, string> = { stateRegistry: "$stateRegistry", stateProvider: "$stateProvider", stateService: "$state", urlService: "$urlService", urlRouterProvider: "$urlRouterProvider" };
+/** What only the object of a state has, apart from its name. */
+const STATE_KEYS = ["url", "component", "views", "template", "templateUrl", "templateProvider", "parent", "abstract", "redirectTo", "lazyLoad", "loadChildren"];
 const GUARD_EVENTS = /^\$(routeChangeStart|stateChangeStart|locationChangeStart)$/;
 const REGISTRATIONS = new Set(["controller", "component", "directive", "factory", "service", "provider", "constant", "value", "run", "config"]);
 /** Credentials written in the code are not needed to know the app and must not reach the cache on disk. */
@@ -59,7 +63,7 @@ class ScriptExtractor {
     this.facts = {
       type: "js", parse: parsed.quality,
       ...(parsed.error ? { syntaxError: { message: parsed.error.message, loc: this.at.at(parsed.error.offset, Math.min(source.length, parsed.error.offset + 1)) } } : {}),
-      usesAngular: false, registrations: [], units: {}, constants: [], routes: [], redirects: [], templates: [], exports: {}, models: [], location: [], unknowns: [], notes: [],
+      usesAngular: false, registrations: [], units: {}, constants: [], routes: [], stateImports: [], stateExports: {}, redirects: [], templates: [], exports: {}, models: [], location: [], unknowns: [], notes: [],
     };
   }
 
@@ -172,6 +176,73 @@ class ScriptExtractor {
       }
     }
     if (fact) this.facts.exports[name] = fact;
+    this.exportStates(name, node, scope);
+  }
+
+  /** States are often defined in one file and registered in another: they are read here, where their values are. */
+  private exportStates(name: string, node: Node, scope: Scope): void {
+    const own = this.statesIn(node, scope);
+    if (own.length) {
+      this.facts.stateExports[name] = own;
+      return;
+    }
+    const object = this.resolveNode(node, scope);
+    if (object?.node.type !== "ObjectExpression") return;
+    for (const p of object.node.properties as Node[]) {
+      const key = p.type === "Property" ? keyName(p) : undefined;
+      const states = key ? this.statesIn(p.value as Node, object.scope) : [];
+      if (states.length) this.facts.stateExports[`${name}.${key}`] = states;
+    }
+  }
+
+  /** The state, the list of states or the import of any of them that an expression stands for. */
+  private statesIn(node: Node, scope: Scope, depth = 0): StateEntry[] {
+    const ref = this.importRef(node, scope);
+    if (ref) return depth ? [{ ref }] : [];
+    const found = this.resolveNode(node, scope);
+    if (found?.node.type === "ArrayExpression" && depth < 3) {
+      const entries = (found.node.elements as (Node | null)[]).flatMap((e): StateEntry[] => {
+        const states = e ? this.statesIn(e.type === "SpreadElement" ? (e.argument as Node) : e, found.scope, depth + 1) : [];
+        return !e || states.length ? states : [{ unread: true }];
+      });
+      return entries.some((e) => !("unread" in e)) ? entries : [];
+    }
+    if (found?.node.type !== "ObjectExpression") return [];
+    const nameNode = this.property(found.node, "name");
+    const has = (key: string): boolean => !!this.property(found.node, key);
+    // Without a name it is the second argument of `.state("name", config)`: then only a URL tells it from a component.
+    if (nameNode ? !fixed(this.evaluate(nameNode, found.scope)) || !STATE_KEYS.some(has) : !has("url") || !STATE_KEYS.some((k) => k !== "url" && has(k))) return [];
+    const outer = this.facts.routes;
+    this.facts.routes = [];
+    try {
+      this.state(found, nameNode ? undefined : "", undefined, found.node);
+      return this.facts.routes;
+    } finally {
+      this.facts.routes = outer;
+    }
+  }
+
+  /** `homeState`, `states.home` or `require("./states").home` when they come from another file. */
+  private importRef(start: Node | undefined, scope: Scope, depth = 0): StateRef | undefined {
+    const node = unwrap(start);
+    if (!node || depth > MAX_DEPTH) return undefined;
+    if (node.type === "Identifier") {
+      const binding = scope.lookup(node.name as string);
+      if (binding?.imported) return { ...binding.imported, path: [] };
+      const value = binding?.element ?? (binding && !binding.param && !binding.opaque && binding.values.length === 1 ? binding.values[0] : undefined);
+      return value ? this.importRef(value.node, value.scope, depth + 1) : undefined;
+    }
+    if (node.type === "MemberExpression") {
+      const base = this.importRef(node.object as Node, scope, depth + 1);
+      const key = keyName(node);
+      if (!base || key === undefined) return undefined;
+      return base.name === "*" ? { ...base, name: key } : { ...base, path: [...base.path, key] };
+    }
+    if (node.type === "CallExpression" && node.callee.name === "require" && !scope.lookup("require")) {
+      const from = literalString((node.arguments as Node[])[0]);
+      return from ? { from, name: "default", path: [] } : undefined;
+    }
+    return undefined;
   }
 
   /** true: chained from `angular.module(...)`; undefined: cannot tell; false: something else. */
@@ -291,6 +362,11 @@ class ScriptExtractor {
     if (node.type === "MemberExpression" && this.isSelf(node.object as Node, scope)) {
       const values = this.unit?.props.get(keyName(node) ?? "");
       return values?.length === 1 ? this.tokenOf(values[0]!.node, values[0]!.scope, depth + 1) : undefined;
+    }
+    if (node.type === "MemberExpression") {
+      const key = keyName(node) ?? "";
+      const base = unwrap(node.object as Node)!;
+      if (Object.hasOwn(ROUTER_MEMBERS, key) && (/^\$uiRouter(Provider)?$/.test(this.tokenOf(base, scope, depth + 1) ?? "") || (base.type === "MemberExpression" && keyName(base) === "router"))) return ROUTER_MEMBERS[key];
     }
     if (node.type === "CallExpression" && node.callee.type === "MemberExpression" && keyName(node.callee as Node) === "get" && this.tokenOf(node.callee.object as Node, scope, depth + 1) === "$injector") {
       return literalString((node.arguments as Node[])[0]);
@@ -1037,7 +1113,17 @@ class ScriptExtractor {
     const [listNode, fnNode] = args.length > 1 && isFunction(unwrap(args[1])) ? [args[0]!, args[1]!] : [object, args[0]];
     const list = this.resolveNode(listNode, scope);
     const fn = unwrap(fnNode);
-    if (!fnNode || !isFunction(fn) || !list) return false;
+    if (!fnNode || !isFunction(fn)) return false;
+    if (!list) {
+      // A list of another file: the body runs once and its element stands for all of them.
+      const element = this.importRef(listNode, scope) ? [...this.tree.of.get(fn)!.bindings.values()].find((b) => b.param?.index === 0) : undefined;
+      if (!element) return false;
+      element.element = { node: listNode, scope };
+      this.walkCallback(fn, method);
+      delete element.element;
+      done.add(fnNode);
+      return true;
+    }
     const entries: { value: Node; key?: Node }[] = list.node.type === "ArrayExpression"
       ? (list.node.elements as Node[]).filter(Boolean).map((value) => ({ value }))
       : list.node.type === "ObjectExpression" ? (list.node.properties as Node[]).filter((p) => p.type === "Property").map((p) => ({ value: p.value as Node, key: { type: "Literal", value: keyName(p), start: p.key.start as number, end: p.key.end as number } })) : [];
@@ -1094,9 +1180,14 @@ class ScriptExtractor {
     }
     if (name === "state" || name === "register" || name === "setNestedState") {
       const named = args.length > 1;
-      const config = this.resolveNode(args[named ? 1 : 0], scope);
-      const stateName = named ? fixed(this.evaluate(args[0], scope)) : undefined;
-      if (config?.node.type !== "ObjectExpression" || (named && !stateName)) this.unknown("dynamic-route", "dynamic-state", `A ui-router state${stateName ? ` (${stateName})` : ""} is built at runtime`, node);
+      const ref = this.importRef(args[named ? 1 : 0], scope);
+      const config = ref ? undefined : this.resolveNode(args[named ? 1 : 0], scope);
+      const first = unwrap(args[0]);
+      // `.state(s.name, s)` says the same as `.state(s)`.
+      const sameName = named && first?.type === "MemberExpression" && keyName(first) === "name" && JSON.stringify(this.importRef(first.object as Node, scope)) === JSON.stringify(ref);
+      const stateName = named && !sameName ? fixed(this.evaluate(args[0], scope)) : undefined;
+      if (ref && (!named || sameName || stateName)) this.facts.stateImports.push({ ref, ...(stateName ? { name: stateName } : {}), loc: this.loc(node) });
+      else if (config?.node.type !== "ObjectExpression" || (named && !stateName)) this.unknown("dynamic-route", "dynamic-state", `A ui-router state${stateName ? ` (${stateName})` : ""} is built at runtime`, node);
       else this.state(config, stateName, undefined, args[0]!);
       return true;
     }
@@ -1122,8 +1213,9 @@ class ScriptExtractor {
     const loc = this.loc(node);
     if (config?.node.type === "ObjectExpression") {
       const redirect = this.property(config.node, "redirectTo");
+      const state = this.property(config.node, "state");
       const hasView = ["template", "templateUrl", "controller"].some((k) => this.property(config.node, k));
-      this.facts.redirects.push({ ...(redirect ? { to: this.evaluate(redirect, config.scope) } : {}), ...(hasView ? { view: this.view(config, node) } : {}), loc });
+      this.facts.redirects.push({ ...(redirect ? { to: this.evaluate(redirect, config.scope) } : {}), ...(state ? { toState: this.evaluate(state, config.scope) } : {}), ...(hasView ? { view: this.view(config, node) } : {}), loc });
       return;
     }
     const value = this.evaluate(target, scope);
@@ -1142,10 +1234,14 @@ class ScriptExtractor {
   private state(config: ScopedNode, given: string | undefined, parent: string | undefined, at: Node, loose = false): void {
     const { node, scope } = config;
     const own = given ?? fixed(this.evaluate(this.property(node, "name"), scope));
-    if (!own) return this.unknown("dynamic-route", "dynamic-state", "A ui-router state has no name that can be read", node);
+    if (own === undefined || (!own && given === undefined)) return this.unknown("dynamic-route", "dynamic-state", "A ui-router state has no name that can be read", node);
     const parentNode = this.property(node, "parent");
     const parentValue = parentNode ? this.resolveNode(parentNode, scope) : undefined;
     const declared = parentValue?.node.type === "ObjectExpression" ? fixed(this.evaluate(this.property(parentValue.node, "name"), parentValue.scope)) : parentNode ? fixed(this.evaluate(parentNode, scope)) : undefined;
+    // `parent: appState.name` says the same as `parent: appState`.
+    const parentObject = parentNode?.type === "MemberExpression" && keyName(parentNode) === "name" ? (parentNode.object as Node) : parentNode;
+    const parentRef = parentObject && !declared ? this.importRef(parentObject, scope) : undefined;
+    if (parentNode && !declared && !parentRef && !isEmptyValue(parentNode)) return this.unknown("dynamic-route", "dynamic-state", `The parent of the ui-router state ${own} is decided at runtime`, node);
     const name = parent && !own.startsWith(`${parent}.`) ? `${parent}.${own}` : own;
     const urlNode = this.property(node, "url");
     const urlObject = urlNode ? this.resolveNode(urlNode, scope) : undefined;
@@ -1156,7 +1252,7 @@ class ScriptExtractor {
     const fact: RouteFact = {
       router: "ui-router", name: future ? name.slice(0, -3) : name,
       ...(url && !isEmptyValue(urlNode) ? { url } : {}),
-      ...(parentName ? { parent: parentName } : {}),
+      ...(parentName ? { parent: parentName } : {}), ...(parentRef ? { parentRef } : {}),
       abstract: (abstract?.type === "Literal" && abstract.value === true) || (abstract?.type === "UnaryExpression" && abstract.operator === "!" && abstract.argument.value === 0),
       views: [], resolves: [], optionalParams: [], loc: this.loc(at.type === "ObjectExpression" ? (this.property(node, "name") ?? this.property(at, "state") ?? at) : at),
       lazy: future, ...(future ? { future } : {}), ...(loose ? { loose } : {}),

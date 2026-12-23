@@ -686,3 +686,111 @@ test("RequireJS callback bindings resolve an anonymous AngularJS controller expo
   assert.ok(!codes(output).includes("unresolved-registration"));
   assert.equal(action(output, "addTodo()").candidateTargets.some(t => t.kind === "unknown"), false);
 });
+
+// ---------- ui-router states defined in one file and registered in another ----------
+
+const STATES = `
+  export const appState = { name: "app", abstract: true, template: "<main></main>" };
+  export const homeState = { parent: "app", name: "home", url: "/home", component: "home" };
+  export const neverState = { name: "never", url: "/never", component: "home" };
+`;
+const register = (body: string, more: Record<string, string>): Promise<AnalyzeOutput> => analyze(memoryTree(BASE_COMMIT, {
+  "app.js": `import angular from "angular";\n${body}\nangular.module("app", ["ui.router"]).component("home", { template: "<h1>Home</h1>" });`, ...more,
+}));
+
+test("ui-router: imported states registered on $uiRouter.stateRegistry; those nobody registers are not routes", async () => {
+  const output = await register(`
+    import { appState, homeState } from "./states";
+    import * as people from "./people.states";
+    angular.module("app").config(["$uiRouterProvider", ($uiRouter) => {
+      const $stateRegistry = $uiRouter.stateRegistry;
+      $stateRegistry.register(appState);
+      $stateRegistry.register(homeState);
+      $stateRegistry.register(people.listState);
+      $uiRouter.stateRegistry.register(people.oneState);
+      $uiRouter.urlService.rules.otherwise({ state: "home" });
+    }]);`, {
+    "states.js": STATES,
+    "people.states.js": `
+      import { appState } from "./states";
+      export const listState = { name: "people", parent: appState, url: "/people", component: "home" };
+      export const oneState = { name: "people.one", url: "/:id", component: "home" };`,
+  });
+  assert.deepEqual(paths(output), ["/home", "/people", "/people/:id"]);
+  assert.deepEqual(related(output, "route-renders", "/home"), ["home", "state app"]);
+  assert.ok(output.diagnostics.some((d) => d.code === "default-route" && d.message.endsWith("#!/home")), JSON.stringify(output.diagnostics));
+  assert.deepEqual(output.unknowns, []);
+  const home = output.inventory.routes[0]!;
+  assert.ok(output.inventory.evidence.some((e) => home.evidence.includes(e.id) && e.file === "states.js"), "the evidence is where the state is defined");
+  assertClosed(output);
+});
+
+test("ui-router: imported lists, objects of states, re-exports, CommonJS and configurations without a name", async () => {
+  const config = (body: string): string => `angular.module("app").config(["$stateProvider", function ($stateProvider) { ${body} }]);`;
+  const parents = "import { root } from './root'; export const a = { name: 'a', parent: root.name, url: '/a', component: 'home' }; export const b = { name: 'b', parent: root, url: '/b', component: 'home' };";
+  const list = "export default [{ name: 'a', url: '/a', component: 'home' }, { name: 'b', url: '/b', component: 'home' }];";
+  const object = "export const states = { a: { name: 'a', url: '/a', component: 'home' }, b: { name: 'b', url: '/b', component: 'home' } };";
+  for (const [title, body, files] of [
+    ["list", `import states from "./s"; ${config("states.forEach((s) => $stateProvider.state(s));")}`, { "s.js": list }],
+    ["list, by name", `import states from "./s"; ${config("states.forEach((s) => $stateProvider.state(s.name, s));")}`, { "s.js": list }],
+    ["list, angular.forEach", `import states from "./s"; ${config("angular.forEach(states, function (s) { $stateProvider.state(s); });")}`, { "s.js": list }],
+    ["object", `import { states } from "./s"; ${config("$stateProvider.state(states.a).state(states.b);")}`, { "s.js": object }],
+    ["re-export", `import { states } from "./index.states"; ${config("$stateProvider.state(states.a).state(states.b);")}`, { "index.states.js": 'export * from "./s";', "s.js": object }],
+    ["CommonJS", `const s = require("./s"); ${config("$stateProvider.state(s.a).state(s.b);")}`, { "s.js": "exports.a = { name: 'a', url: '/a', component: 'home' }; exports.b = { name: 'b', url: '/b', component: 'home' };" }],
+    ["no name", `import { a, b } from "./s"; ${config("$stateProvider.state('a', a).state('b', b);")}`, { "s.js": "export const a = { url: '/a', component: 'home' }; export const b = { url: '/b', template: '<p></p>' };" }],
+    ["parent by name", `import { a, b } from "./s"; ${config("$stateProvider.state({ name: 'root', url: '', template: '<ui-view></ui-view>' }).state(a).state(b);")}`, { "s.js": parents, "root.js": "export const root = { name: 'root', url: '', template: '<ui-view></ui-view>' };" }],
+    ["list of imports", `import { all } from "./all"; ${config("all.forEach((s) => $stateProvider.state(s));")}`, { "all.js": 'import { states } from "./s"; export const all = [states.a, states.b];', "s.js": object }],
+  ] as [string, string, Record<string, string>][]) {
+    const output = await register(body, files);
+    assert.deepEqual(paths(output), ["/a", "/b"], title);
+    assert.deepEqual(output.unknowns, [], title);
+  }
+});
+
+test("ui-router: an imported state completes the future one that announced it", async () => {
+  const output = await register(`
+    import { future } from "./main.states";
+    angular.module("app").config(["$stateRegistryProvider", (registry) => { registry.register(future); }]);`, {
+    "main.states.js": "export const future = { name: 'people.**', url: '/people', lazyLoad: () => import('./people.module') };",
+    "people.module.js": `import { people, one } from "./people.states";
+      angular.module("people", ["ui.router"]).config(["$stateRegistryProvider", (registry) => { registry.register(people); registry.register(one); }]);`,
+    "people.states.js": "export const people = { name: 'people', url: '/people', component: 'home' }; export const one = { name: 'people.one', url: '/:id', component: 'home' };",
+  });
+  assert.deepEqual(paths(output), ["/people", "/people/:id"]);
+  assert.ok(!codes(output).includes("duplicate-state"));
+  assert.deepEqual(output.unknowns, []);
+});
+
+test("ui-router: a registered import that cannot be read is an Unknown", async () => {
+  for (const files of [{}, { "s.js": "export const missing = build();" }] as Record<string, string>[]) {
+    const output = await register(`import { missing } from "./s"; angular.module("app").config(["$stateProvider", ($stateProvider) => { $stateProvider.state(missing); }]);`, files);
+    assert.deepEqual(paths(output), []);
+    assert.deepEqual(output.unknowns.map((u) => u.category), ["dynamic-route"]);
+    assert.ok(codes(output).includes("dynamic-state"));
+  }
+});
+
+test("ui-router: a change in the file of the states reaches the file that registers them", async () => {
+  const app = `import angular from "angular"; import { appState, homeState } from "./states";
+    angular.module("app", ["ui.router"]).component("home", { template: "<h1></h1>" }).config(["$stateProvider", ($s) => { $s.state(appState).state(homeState); }]);`;
+  const adapter = new AngularJsAdapter();
+  const before = await analyze(memoryTree(BASE_COMMIT, { "app.js": app, "states.js": STATES }), adapter);
+  const changed = memoryTree(HEAD_COMMIT, { "app.js": app, "states.js": STATES.replace("/home", "/start") });
+  const after = await analyze(changed, adapter, before);
+  assert.deepEqual([paths(before), paths(after)], [["/home"], ["/start"]]);
+  assert.equal(after.stats.filesParsed, 1);
+  assert.equal(canonicalJson({ ...after, stats: null }), canonicalJson({ ...await analyze(changed), stats: null }));
+});
+
+test("ui-router: what is missing from an imported list is announced, and exporting a local state changes nothing", async () => {
+  const output = await register(`import { all } from "./s"; angular.module("app").config(["$stateProvider", ($s) => { all.forEach((s) => $s.state(s)); }]);`, {
+    "s.js": 'import { gone } from "./gone"; export const all = [{ name: "a", url: "/a", component: "home" }, build("b"), gone];',
+  });
+  assert.deepEqual(paths(output), ["/a"]);
+  assert.deepEqual(output.unknowns.map((u) => u.category), ["dynamic-route"]);
+  const local = (keyword: string): Promise<AnalyzeOutput> => register(`${keyword} const s = { name: "a", url: "/a", template: "<button ng-click='go()'>Go</button>", controller: ["$scope", "$http", function ($scope, $http) { $scope.go = () => $http.post("/api/" + x()); }] };
+    angular.module("app").config(["$stateProvider", ($s) => { $s.state(s); }]);`, {});
+  const [plain, exported] = [await local("      "), await local("export")];
+  assert.deepEqual(exported.inventory, plain.inventory);
+  assert.deepEqual([exported.unknowns, exported.diagnostics], [plain.unknowns, plain.diagnostics]);
+});

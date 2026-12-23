@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
@@ -30,10 +30,16 @@ let browser: Browser;
 before(async () => { if (!skip) browser = await chromium.launch(); });
 after(() => browser?.close());
 
-/** The demo as it is served, and its inventory, made from the source files only. */
-async function openApp(commit: string, ...layers: string[]) {
+/** The demo as it is served, and its inventory, made from the source files only. A layer is a folder of the demo or files written here. */
+async function openApp(commit: string, ...layers: (string | Record<string, string>)[]) {
   const dir = mkdtempSync(join(tmpdir(), "chipchop-w1-e2e-"));
-  for (const layer of layers) cpSync(join(demo, layer), dir, { recursive: true });
+  for (const layer of layers) {
+    if (typeof layer === "string") cpSync(join(demo, layer), dir, { recursive: true });
+    else for (const [path, text] of Object.entries(layer)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), text);
+    }
+  }
   const files = Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => {
     const path = join(e.parentPath, e.name);
     return [relative(dir, path).split(sep).join("/"), readFileSync(path, "utf8")];
@@ -41,6 +47,7 @@ async function openApp(commit: string, ...layers: string[]) {
   const output = await new AngularJsAdapter().analyze({ revision: sampleRevision(commit), tree: memoryTree(commit, files) });
   mkdirSync(join(dir, "vendor"));
   for (const name of ["angular", "angular-route"]) cpSync(join(angularJsDemoModules, name, `${name}.min.js`), join(dir, "vendor", `${name}.min.js`));
+  cpSync(join(angularJsDemoModules, "@uirouter", "angularjs", "release", "angular-ui-router.min.js"), join(dir, "vendor", "angular-ui-router.min.js"));
   const port = await freePort();
   const stop = await serveStatic(dir, ".", port);
   const page = await browser.newPage();
@@ -153,3 +160,63 @@ for (const [name, commit, layers, dialogs] of [["base", BASE_COMMIT, ["base"], 1
     }
   });
 }
+
+/** States in their own files, as in the sample app of ui-router. The browser loads the modules as they are. */
+const UI_ROUTER: Record<string, string> = {
+  "index.html": `<!doctype html><html><head><title>Mail</title></head><body>
+    <nav><a ui-sref="home">Home</a> <a ui-sref="mail">Mail</a></nav><ui-view></ui-view>
+    <script src="vendor/angular.min.js"></script><script src="vendor/angular-ui-router.min.js"></script>
+    <script type="module" src="app/main.js"></script></body></html>`,
+  "app/main.js": `
+    import { appState, homeState } from "./main.states.js";
+    import * as mail from "./mail/index.js";
+    angular.module("app", ["ui.router"])
+      .component("shell", { template: "<ui-view></ui-view>" })
+      .component("home", { template: "<h1>Home</h1>" })
+      .component("mail", { template: "<h1>Mail</h1><ui-view></ui-view>" })
+      .component("folder", { template: '<h2>Folder</h2><button ui-sref="mail">Close</button>' })
+      .config(["$uiRouterProvider", ($uiRouter) => {
+        const $stateRegistry = $uiRouter.stateRegistry;
+        $stateRegistry.register(appState);
+        $stateRegistry.register(homeState);
+        mail.states.forEach((state) => $stateRegistry.register(state));
+        $uiRouter.urlService.rules.otherwise({ state: "home" });
+      }]);
+    angular.element(document).ready(() => angular.bootstrap(document.documentElement, ["app"]));`,
+  "app/main.states.js": `
+    export const appState = { name: "app", redirectTo: "home", component: "shell" };
+    export const homeState = { parent: "app", name: "home", url: "/home", component: "home" };
+    export const unusedState = { parent: "app", name: "unused", url: "/unused", component: "home" };`,
+  "app/mail/index.js": 'export * from "./mail.states.js";',
+  "app/mail/mail.states.js": `
+    import { appState } from "../main.states.js";
+    const mailState = { parent: appState, name: "mail", url: "/mail", component: "mail" };
+    const folderState = { name: "mail.folder", url: "/:folderId", component: "folder", params: { folderId: "inbox" } };
+    export const states = [mailState, folderState];`,
+};
+
+test("ui-router states defined in one file and registered in another are the routes the app has in Chromium", { skip, timeout: 120_000 }, async () => {
+  const app = await openApp(BASE_COMMIT, UI_ROUTER);
+  try {
+    const { inventory, unknowns, diagnostics } = app.output;
+    assert.deepEqual(unknowns, []);
+    await app.page.goto(app.base);
+    await settled(app.page);
+    const registered = await app.page.evaluate(`angular.element(document.documentElement).injector().get("$state").get().map((s) => s.$$state()).filter((s) => s.navigable).map((s) => s.path.filter((p) => p.name).map((p) => p.self.url ?? "").join("")).sort()`);
+    assert.deepEqual(inventory.routes.map((r) => r.path), registered);
+    assert.deepEqual(registered, ["/home", "/mail", "/mail/:folderId"]);
+    const fallback = diagnostics.find((d) => d.code === "default-route");
+    assert.ok(fallback?.message.endsWith(new URL(app.page.url()).hash), `${fallback?.message}: ${app.page.url()}`);
+    // The visible title of each route comes from the component its state names.
+    for (const [path, title] of [["/home", "Home"], ["/mail", "Mail"], ["/mail/inbox", "Folder"]] as const) {
+      await app.page.goto(`${app.base}${inventory.routePrefix}${path}`);
+      await app.page.getByRole("heading", { name: title }).waitFor();
+    }
+    await perform(app.page, inventory.actions.find((a) => a.locator?.name === "Close")!);
+    await settled(app.page);
+    assert.equal(new URL(app.page.url()).hash, `${inventory.routePrefix}/mail`);
+    assert.deepEqual(app.errors, []);
+  } finally {
+    await app.close();
+  }
+});
