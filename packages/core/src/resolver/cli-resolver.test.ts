@@ -63,7 +63,8 @@ else {
     command = join(dir, "fake.cmd");
     writeFileSync(command, `@"${process.execPath}" "${script}" %*\r\n`);
   }
-  const calls = (): Call[] => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Call) : []);
+  // Only whole lines: a test may look while the CLI is still writing one.
+  const calls = (): Call[] => (existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(0, -1).map((l) => JSON.parse(l) as Call) : []);
   return { calls, create: (extra: { model?: string; maxAiCredits?: number } = {}) => CliResolver.create({ config: { type, command }, ...extra }) };
 }
 const valid = JSON.stringify(handler);
