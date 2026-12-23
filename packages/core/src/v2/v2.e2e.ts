@@ -119,8 +119,20 @@ test("local app: demo, answers, views, flows and comparison, asking for each per
     await button("Guardar").click();
     await proposal.getByText("No es un JSON válido").waitFor();
     await proposal.getByRole("textbox").fill(JSON.stringify(HANDLER));
+    // A look at the demo that started before saving and arrives after it must not bring the old status back.
+    let letGo = (): void => {};
+    const saved = new Promise<void>((resolve) => { letGo = resolve; });
+    let delivered: Promise<void> | undefined;
+    const isDemo = (url: URL): boolean => url.pathname === "/api/v2/demo";
+    await page.route(isDemo, async (route) => {
+      const response = await route.fetch();
+      delivered = saved.then(() => route.fulfill({ response }));
+    }, { times: 1 });
+    while (!delivered) await page.waitForTimeout(50);
     await button("Guardar").click();
     await page.getByText("Respuesta guardada.").waitFor();
+    letGo();
+    await delivered;
     await button("Volver a los datos iniciales").click();
     await missing.getByText("Resuelta con IA").waitFor();
     await page.locator('[data-v="mocked"]').filter({ hasText: /[1-9]/ }).waitFor();

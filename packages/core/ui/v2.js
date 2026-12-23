@@ -19,7 +19,7 @@
   const SAVED = "chipchop-v2-plan";
 
   window.ChipV2 = function (panel, { api, watch, dialog, notify, escape: esc, badge }) {
-    let plan, data, demo, tab = "demo", busy = false, poll, mounted = false;
+    let plan, data, demo, tab = "demo", busy = false, poll, drawn = 0, mounted = false;
     /** What the person allowed in this window, by plan. Never stored. */
     const granted = {};
     const $ = (name) => panel.querySelector(`[data-v="${name}"]`);
@@ -165,6 +165,7 @@
       $("blocked").textContent = demo.requests.blocked;
     }
     function setDemo(next) {
+      drawn++;
       const changed = !!demo !== !!next || demo?.plan !== next?.plan;
       demo = next || undefined;
       clearTimeout(poll);
@@ -182,7 +183,15 @@
     /** The person can close the window of the demo, or use something that has no simulated answer. */
     async function watchDemo() {
       if (document.hidden) { poll = setTimeout(watchDemo, 1500); return; }
-      try { setDemo((await api("/api/v2/demo")).demo); } catch { poll = setTimeout(watchDemo, 5000); }
+      const before = drawn;
+      let wait = 1500;
+      try {
+        const { demo: next } = await api("/api/v2/demo");
+        if (before === drawn) return setDemo(next);
+        // Something newer was drawn meanwhile, such as a saved answer or a reset: this response is already old.
+      } catch { wait = 5000; }
+      clearTimeout(poll);
+      poll = demo && setTimeout(watchDemo, wait);
     }
 
     // ---------- views and flows ----------
@@ -267,6 +276,7 @@
 
     // ---------- what is missing ----------
     function drawUnknowns(unknowns) {
+      drawn++;
       const order = Object.keys(SEVERITY);
       const list = [...unknowns].sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
       data.unknowns = list;
