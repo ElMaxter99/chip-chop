@@ -22,8 +22,11 @@ export class PageHungError extends Error {
   constructor() { super("la página dejó de responder"); }
 }
 
-/** With LCD text, a partial repaint may leave coloured pixels of the previous view and two equal captures differ. */
-const BROWSER_ARGS = [...ISOLATED_BROWSER_ARGS, "--disable-lcd-text"];
+/**
+ * Two equal views must give equal bytes. After a click, Chromium may repaint only the part that changed, and the edges it keeps from
+ * the previous view can differ by one level depending on the timing. With LCD text those pixels are also coloured.
+ */
+const BROWSER_ARGS = [...ISOLATED_BROWSER_ARGS, "--disable-lcd-text", "--disable-partial-raster"];
 
 /** One browser at a time. A page that hangs takes its browser with it and the next scene starts another one. */
 export class BrowserPool {

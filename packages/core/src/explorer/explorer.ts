@@ -57,7 +57,7 @@ export interface PlaywrightExplorerOptions {
  */
 export class PlaywrightExplorer implements Explorer {
   readonly id = "playwright-explorer";
-  readonly version = "1.0.0";
+  readonly version = "1.0.1";
 
   constructor(private readonly options: PlaywrightExplorerOptions = {}) {}
 

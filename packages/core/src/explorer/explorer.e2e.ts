@@ -17,6 +17,7 @@ import { angularJsDemoModules, angularJsInstalled } from "../demoRepo.js";
 import { StatefulMockEngine, demoNetworkPolicy, sealFixtureSet } from "../mocks/index.js";
 import { listFiles, qaFiles, qaFixtureSet, qaInstalled } from "../qa/fixture.js";
 import { PlaywrightExplorer, type PlaywrightExplorerOptions } from "./index.js";
+import { BrowserPool, DEFAULT_TIMEOUTS, Scene } from "./scene.js";
 
 const installed = angularJsInstalled() && qaInstalled();
 if (!installed && process.env.CI) throw new Error('AngularJS is missing: run "npm install --prefix examples/angularjs-demo"');
@@ -61,6 +62,8 @@ interface Run extends ExplorationResult {
 async function explore(app: App, fixtures: FixtureSet, options: {
   limits?: Partial<ExplorationLimits>; viewports?: ViewportSpec[]; flows?: RecordedFlow[]; signal?: AbortSignal; engine?: MockEngine; inventory?: AppInventory; explorer?: PlaywrightExplorerOptions;
   onEvent?: (event: PipelineEvent) => void;
+  /** Uses the input before the exploration starts. */
+  before?: (input: ExplorationInput) => Promise<void>;
 } = {}): Promise<Run> {
   const revision = sampleRevision();
   const session = await new FakeRuntimeProvider({ baseUrl: app.baseUrl, files: Object.keys(app.files).map((f) => `/${f}`) }).start({
@@ -87,6 +90,7 @@ async function explore(app: App, fixtures: FixtureSet, options: {
     ...(options.flows ? { seedFlows: options.flows } : {}), ...(options.signal ? { signal: options.signal } : {}),
   };
   try {
+    await options.before?.(input);
     const result = await new PlaywrightExplorer(options.explorer).explore(input);
     check(result, inventory);
     return { ...result, artifacts, events };
@@ -179,6 +183,30 @@ it("another run gives the same states, transitions and files, byte for byte", as
   assert.deepEqual(again.transitions, whole.transitions);
   assert.deepEqual([...again.artifacts.keys()], [...whole.artifacts.keys()]);
   for (const [path, data] of whole.artifacts) assert.ok(data.equals(again.artifacts.get(path)!), path);
+});
+
+it("a view reached with a click is painted like the same view painted whole", async () => {
+  const before = async (input: ExplorationInput): Promise<void> => {
+    const pool = new BrowserPool();
+    try {
+      for (const text of ["Notas", "Editar", "Notas", "Editar"]) {
+        const scene = await Scene.open(input, pool, DESKTOP, DEFAULT_TIMEOUTS);
+        const shot = () => scene.page.screenshot({ fullPage: true, animations: "disabled", caret: "hide" });
+        await scene.act({ kind: "goto", value: "/contacts/c-001" });
+        await scene.act({ kind: "click", locator: { text } });
+        const clicked = await shot();
+        // Another size and back: nothing of the previous view is kept.
+        await scene.page.setViewportSize({ width: 640, height: 480 });
+        await shot();
+        await scene.page.setViewportSize({ width: DESKTOP.width, height: DESKTOP.height });
+        assert.ok(clicked.equals(await shot()), text);
+        await scene.close();
+      }
+    } finally {
+      await pool.close();
+    }
+  };
+  await explore(agenda, qaFixtureSet("default"), { before, limits: { maxActions: 1 } });
 });
 
 it("destructive actions only run if they are authorized, and the prediction of the code stays apart", async () => {
