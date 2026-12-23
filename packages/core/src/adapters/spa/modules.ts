@@ -182,7 +182,15 @@ export class ModuleGraph {
     }
   }
 
+  /** Files that the build changes for others: `environment.ts` for `environment.prod.ts`. */
+  readonly replacements = new Map<RelPath, RelPath>();
+
   file(base: string | undefined): RelPath | undefined {
+    const found = this.find(base);
+    return found && (this.replacements.get(found) ?? found);
+  }
+
+  private find(base: string | undefined): RelPath | undefined {
     if (base === undefined) return undefined;
     const bare = base.replace(/\.[cm]?jsx?$/, "");
     const options = [base, ...EXTENSIONS.map((e) => `${base}${e}`), ...(bare !== base ? EXTENSIONS.map((e) => `${bare}${e}`) : []), ...EXTENSIONS.map((e) => `${base ? `${base}/` : ""}index${e}`)];

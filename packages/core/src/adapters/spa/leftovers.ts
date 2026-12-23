@@ -2,7 +2,7 @@ import { children, isClass, isFunction, keyName, type Node } from "../angularjs/
 import type { Effect, EffectWalker } from "./effects.js";
 import type { InventoryBuilder } from "./inventory.js";
 import { locOf, type ModuleGraph, type ParsedModule } from "./modules.js";
-import type { FnValue, Interpreter } from "./values.js";
+import type { ClassValue, Env, FnValue, InstanceValue, Interpreter } from "./values.js";
 
 /** Files that could not be read whole, and imports that lead nowhere: part of the app may be missing. */
 export function reportModules(graph: ModuleGraph, inventory: InventoryBuilder): void {
@@ -43,7 +43,7 @@ function closestToTheNetwork(graph: ModuleGraph): ParsedModule[] {
 }
 
 /** Requests of functions that no component or handler was seen calling: they are listed, without saying who uses them. */
-export function* unreachedFunctions(js: Interpreter, graph: ModuleGraph, walker: EffectWalker): Generator<Effect[]> {
+export function* unreachedFunctions(js: Interpreter, graph: ModuleGraph, walker: EffectWalker, instances: { instance(cls: ClassValue): InstanceValue } = js): Generator<Effect[]> {
   for (const module of closestToTheNetwork(graph)) {
     if (js.work > TOTAL) {
       js.exhausted = true;
@@ -51,17 +51,19 @@ export function* unreachedFunctions(js: Interpreter, graph: ModuleGraph, walker:
     }
     const env = js.envOf(module);
     // The outermost functions, wherever they are written: `createMachine({ services: { load: async () => ... } })`.
-    const outermost = (node: Node): FnValue[] => {
+    const outermost = (node: Node, env: Env): FnValue[] => {
       if (isClass(node)) {
-        const inst = js.instance({ t: "class", node, env });
+        const inst = instances.instance({ t: "class", node, env });
         return (node.body.body as Node[]).flatMap((m) => {
+          // `load$ = createEffect(() => ...)`
+          if (m.type !== "MethodDefinition" && m.value && !m.static && !isFunction(m.value as Node)) return outermost(m.value as Node, inst.env);
           const name = m.kind === "constructor" || m.static ? undefined : keyName(m);
           const member = name ? js.instanceMember(inst, name) : undefined;
           return member?.t === "fn" ? [member] : [];
         });
       }
-      return isFunction(node) ? [{ t: "fn", node, env }] : children(node).flatMap(outermost);
+      return isFunction(node) ? [{ t: "fn", node, env }] : children(node).flatMap((c) => outermost(c, env));
     };
-    for (const fn of outermost(module.parsed.program)) if (!walker.reached.has(fn.node)) yield js.within(20_000, () => walker.of(fn)) ?? [];
+    for (const fn of outermost(module.parsed.program, env)) if (!walker.reached.has(fn.node)) yield js.within(20_000, () => walker.of(fn)) ?? [];
   }
 }

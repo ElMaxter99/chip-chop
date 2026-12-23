@@ -1,0 +1,18 @@
+<section>
+  <h1>Reparaciones</h1>
+  <div class="tools">
+    <input type="search" aria-label="Buscar reparación" [(ngModel)]="text" />
+    <a class="button" routerLink="/repairs/new">Nueva reparación</a>
+  </div>
+  <ul class="list">
+    @for (repair of found(); track repair.id) {
+      <li>
+        <a [routerLink]="['/repairs', repair.id]">{{ repair.bike }}</a>
+        <span>{{ repair.customer }}</span>
+        <span class="tag" [class.done]="repair.status === 'done'">{{ repair.status === 'done' ? 'Terminada' : 'Pendiente' }}</span>
+      </li>
+    } @empty {
+      <li>No hay reparaciones</li>
+    }
+  </ul>
+</section>

@@ -122,7 +122,7 @@ export interface Knowledge {
   /** Value of a call to a function of the app, when following it would lose something. */
   own?(callee: FnValue, args: Value[], node: Node, env: Env): Value | undefined;
   /** Value of a parameter or property that only has a type. */
-  typed?(annotation: Node, env: Env): Value | undefined;
+  typed?(annotation: Node | undefined, env: Env, decorators: Node[]): Value | undefined;
   /** Fixed value of `import.meta.env.X` or `process.env.X`. */
   environment?(name: string): Value | undefined;
 }
@@ -276,9 +276,13 @@ export class Interpreter {
     }
   }
 
+  /** `constructor(@Inject(TOKEN) private url: string)`: they are written outside the name. */
+  private readonly decorators = new WeakMap<Node, Node[]>();
+
   private typedValue(pattern: Node, env: Env): Value | undefined {
     const annotation = pattern.typeAnnotation?.typeAnnotation as Node | undefined;
-    return annotation ? this.knowledge.typed?.(annotation, env) : undefined;
+    const decorators = this.decorators.get(pattern) ?? (pattern.decorators as Node[] | undefined) ?? [];
+    return annotation || decorators.length ? this.knowledge.typed?.(annotation, env, decorators) : undefined;
   }
 
   /** Scope of one call. Arguments that are not given are runtime values unless they have a default. */
@@ -290,6 +294,7 @@ export class Interpreter {
     const add = (name: string, get: () => Value): void => env.define(name, get);
     (fn.node.params as Node[] | undefined ?? []).forEach((p, i) => {
       const pattern = p.type === "TSParameterProperty" ? (p.parameter as Node) : p;
+      if (p.decorators && p !== pattern) this.decorators.set(pattern, p.decorators as Node[]);
       if (pattern.type === "RestElement") {
         const rest = given.slice(i).map((v) => v ?? any("value"));
         this.bind(pattern, () => ({ t: "arr", items: rest, open: !options.called }), env, add);
