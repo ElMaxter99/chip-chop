@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:chip-chop:contract:v1:revision",
+  "title": "ProjectRevision",
+  "description": "Immutable revision of a project: repo + commit + adapter + build recipe hash. TypeScript: contracts/revision.ts.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "repoId",
+    "commit",
+    "framework",
+    "adapter",
+    "buildRecipeHash",
+    "resolvedAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/schemaVersion"
+    },
+    "repoId": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/repoId"
+    },
+    "ref": {
+      "type": "string"
+    },
+    "commit": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/commit"
+    },
+    "framework": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/framework"
+    },
+    "adapter": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/adapterRef"
+    },
+    "buildRecipeHash": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+    },
+    "resolvedAt": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/isoTime"
+    }
+  },
+  "$defs": {
+    "buildRecipe": {
+      "type": "object",
+      "required": [
+        "packageManager",
+        "serve",
+        "origin",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "packageManager": {
+          "enum": [
+            "npm",
+            "yarn",
+            "pnpm",
+            "bower",
+            "none"
+          ]
+        },
+        "nodeVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cwd": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/relPath"
+        },
+        "install": {
+          "type": "string",
+          "minLength": 1
+        },
+        "build": {
+          "type": "string",
+          "minLength": 1
+        },
+        "serve": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "dir"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "static"
+                },
+                "dir": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "entry": {
+                  "$ref": "urn:chip-chop:contract:v1:common#/$defs/relPath"
+                },
+                "historyFallback": {
+                  "type": "boolean"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "command",
+                "url"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "command"
+                },
+                "command": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "url": {
+                  "type": "string",
+                  "pattern": "^https?://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:|/|$)"
+                },
+                "readyPath": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "lockfileHash": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/hash"
+        },
+        "origin": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/origin"
+        },
+        "evidence": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/evidenceIds"
+        }
+      }
+    }
+  }
+}

@@ -15,6 +15,11 @@ for (const f of readdirSync(schemasSrc)) {
   if (f.endsWith(".schema.json")) cpSync(join(schemasSrc, f), join(out, "schemas", f));
 }
 cpSync(join(schemasSrc, "examples"), join(out, "schemas", "examples"), { recursive: true });
+// Reorientation contracts (W0): versioned folders, e.g. contracts/v1/*.schema.json
+cpSync(join(schemasSrc, "contracts"), join(out, "schemas", "contracts"), {
+  recursive: true,
+  filter: (src) => !/\.(md|ya?ml)$/.test(src),
+});
 
 const skillsSrc = join(root, "packages", "skills");
 mkdirSync(join(out, "skills"), { recursive: true });

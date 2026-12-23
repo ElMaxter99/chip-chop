@@ -1,0 +1,10 @@
+{
+  "description": "Mismas rutas; al guardar un contacto se vuelve a la lista en vez de abrir su ficha.",
+  "replace": [
+    {
+      "file": "app/contacts/form.controller.js",
+      "from": "saved.then(function (contact) { $state.go(\"app.contacts.detail\", { id: contact.id }); });",
+      "to": "saved.then(function () { $state.go(\"app.contacts\"); });"
+    }
+  ]
+}

@@ -1,5 +1,12 @@
 # Architecture
 
+> **Reorientation in progress.** This page describes the current (legacy) pipeline. The target
+> architecture, its contracts and the work split are in
+> [ADR 0001](adr/0001-reorientation-contracts.md) and [reorientation/WORKSTREAMS.md](reorientation/WORKSTREAMS.md).
+> The new flow is opt-in (`engine: v2`) until it passes the MVP gates. Its commands and its tab in the local app are in
+> `packages/core/src/v2/`: `service.ts` holds the actions and the three permissions, and `cli.ts` and `routes.ts` only
+> translate to it, so the terminal and the app behave the same. The engine is a port (`engine.ts`) that `create.ts` connects.
+
 ## Principle: deterministic engine, AI-authored inputs
 
 The engine contains no AI. It executes and compares. Understanding the app is

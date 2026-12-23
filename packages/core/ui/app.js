@@ -738,6 +738,14 @@
   });
   window.addEventListener("focus", function () { if (!$("espacios").hidden) workspacePanel.refresh(); });
 
+  var explorer = window.ChipV2($("explorar"), { api: api, watch: watchJob, dialog: dialog, notify: notify, escape: esc, badge: badge });
+  function openExplorer() {
+    if (project.engine !== "v2") return;
+    document.querySelector('[data-tab="explorar"]').hidden = false;
+    explorer.mount(project);
+    if (!$("espacios").hidden) show("explorar");
+  }
+
   // ---------- start ----------
   function load() {
     return api("/api/project").then(function (p) {
@@ -751,7 +759,7 @@
   ["espacios", "proyecto", "comparar"].forEach(function (id) {
     $(id).innerHTML = '<div class="card">' + loading("Abriendo el proyecto…", "Leemos las ramas y la configuración guardada.") + "</div>";
   });
-  load().then(function () { (project.jobs || []).forEach(function (task) { restoreTask(task); }); if (!$("espacios").hidden) workspacePanel.refresh(); return checkUpdate(); }).catch(function (e) { ["espacios", "proyecto", "comparar"].forEach(function (id) {
+  load().then(function () { openExplorer(); (project.jobs || []).forEach(function (task) { restoreTask(task); }); if (!$("espacios").hidden) workspacePanel.refresh(); return checkUpdate(); }).catch(function (e) { ["espacios", "proyecto", "comparar"].forEach(function (id) {
       $(id).innerHTML = '<div class="banner er" role="alert"><strong>No se pudo abrir el proyecto.</strong><span class="grow">' + esc(e.message) + "</span></div>";
     }); });
 })();

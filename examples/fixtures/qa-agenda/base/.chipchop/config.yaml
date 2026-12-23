@@ -1,0 +1,13 @@
+app: Agenda QA
+framework: angularjs
+engine: v2
+
+build:
+  command: node build.mjs
+
+serve:
+  staticDir: dist
+  url: http://localhost:{port}
+
+viewports:
+  - { name: desktop, width: 1000, height: 700 }

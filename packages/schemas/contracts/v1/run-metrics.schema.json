@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:chip-chop:contract:v1:run-metrics",
+  "title": "RunMetrics",
+  "description": "Times, AI usage and coverage of one run. Every number is a Measurement: unmeasured values say so. TypeScript: contracts/metrics.ts.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "runId",
+    "engine",
+    "command",
+    "commits",
+    "startedAt",
+    "finishedAt",
+    "outcome",
+    "phases",
+    "ai",
+    "environment"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/schemaVersion"
+    },
+    "runId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "engine": {
+      "enum": [
+        "legacy",
+        "v2"
+      ]
+    },
+    "command": {
+      "type": "string",
+      "minLength": 1
+    },
+    "repoId": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/repoId"
+    },
+    "commits": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:chip-chop:contract:v1:common#/$defs/commit"
+      }
+    },
+    "startedAt": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/isoTime"
+    },
+    "finishedAt": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/isoTime"
+    },
+    "outcome": {
+      "enum": [
+        "ok",
+        "failed",
+        "cancelled",
+        "partial"
+      ]
+    },
+    "phases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "phase",
+          "startedAt",
+          "durationMs",
+          "outcome"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "phase": {
+            "enum": [
+              "resolve-ref",
+              "checkout",
+              "install",
+              "build",
+              "boot",
+              "analyze",
+              "mocks",
+              "explore",
+              "capture",
+              "snapshot",
+              "compare",
+              "report",
+              "ai-resolve",
+              "legacy-ai"
+            ]
+          },
+          "startedAt": {
+            "$ref": "urn:chip-chop:contract:v1:common#/$defs/isoTime"
+          },
+          "durationMs": {
+            "$ref": "urn:chip-chop:contract:v1:common#/$defs/measurement"
+          },
+          "outcome": {
+            "enum": [
+              "ok",
+              "failed",
+              "cancelled",
+              "skipped"
+            ]
+          },
+          "reused": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "ai": {
+      "type": "object",
+      "required": [
+        "invocations",
+        "usage"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "invocations": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/measurement"
+        },
+        "usage": {
+          "$ref": "urn:chip-chop:contract:v1:common#/$defs/usageReport"
+        }
+      }
+    },
+    "coverage": {
+      "$ref": "urn:chip-chop:contract:v1:common#/$defs/coverage"
+    },
+    "environment": {
+      "type": "object",
+      "required": [
+        "os",
+        "node",
+        "chipchop"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "os": {
+          "type": "string",
+          "minLength": 1
+        },
+        "node": {
+          "type": "string",
+          "minLength": 1
+        },
+        "chipchop": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Solo CSS: la lista de contactos cambia de color y de separación.",
+  "replace": [
+    {
+      "file": "css/contacts.css",
+      "from": "padding: 12px; border-bottom: 1px solid #d5dde6; background: #fff;",
+      "to": "padding: 20px; border-bottom: 3px solid #2f7d4f; background: #eefaf2;"
+    }
+  ]
+}

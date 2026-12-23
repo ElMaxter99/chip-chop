@@ -1,0 +1,35 @@
+{
+  "base": {
+    "build": "ok",
+    "abstractStates": ["app"],
+    "routes": [
+      { "path": "/login", "name": "login", "file": "app/app.routes.js" },
+      { "path": "/contacts", "name": "app.contacts", "file": "app/app.routes.js" },
+      { "path": "/contacts/new", "name": "app.contacts.new", "file": "app/app.routes.js" },
+      { "path": "/contacts/:id", "name": "app.contacts.detail", "file": "app/app.routes.js" },
+      { "path": "/contacts/:id/edit", "name": "app.contacts.detail.edit", "file": "app/app.routes.js" },
+      { "path": "/reports", "name": "app.reports", "file": "app/app.routes.js" },
+      { "path": "/stats", "name": "app.stats", "file": "app/stats/stats.module.js" }
+    ],
+    "serviceCalls": [
+      { "method": "POST", "url": "/api/login", "file": "app/session/session.service.js" },
+      { "method": "GET", "url": "/api/contacts", "file": "app/contacts/contacts.service.js" },
+      { "method": "GET", "url": "/api/contacts/:id", "file": "app/contacts/contacts.service.js" },
+      { "method": "GET", "url": "/api/contacts/:id/notes", "file": "app/contacts/contacts.service.js" },
+      { "method": "POST", "url": "/api/contacts", "file": "app/contacts/contacts.service.js" },
+      { "method": "PUT", "url": "/api/contacts/:id", "file": "app/contacts/contacts.service.js" },
+      { "method": "DELETE", "url": "/api/contacts/:id", "file": "app/contacts/contacts.service.js" },
+      { "method": "GET", "url": "/api/stats", "file": "app/stats/stats.module.js" }
+    ],
+    "dynamicCalls": [{ "method": "GET", "file": "app/reports/reports.controller.js" }]
+  },
+  "css": {},
+  "route-added": {
+    "addRoutes": [{ "path": "/settings", "name": "app.settings", "file": "app/app.routes.js" }],
+    "addServiceCalls": [{ "method": "GET", "url": "/api/settings", "file": "app/settings/settings.controller.js" }]
+  },
+  "route-removed": { "removeRoutes": ["/reports"], "dynamicCalls": [] },
+  "nav-changed": {},
+  "broken-build": { "build": "fails" },
+  "hanging-build": { "build": "hangs" }
+}

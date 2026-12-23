@@ -9,6 +9,11 @@
   "properties": {
     "$schema": { "type": "string" },
     "executionMode": { "enum": ["auto", "manual"] },
+    "engine": {
+      "enum": ["legacy", "v2"],
+      "default": "legacy",
+      "description": "Pipeline to use. `legacy` (default) is the 0.4.x flow. `v2` opts in to the reorientation flow (contracts v1, docs/adr/0001-reorientation-contracts.md) while it is being built; the CHIPCHOP_ENGINE environment variable overrides it. Removing the field is the rollback."
+    },
     "app": {
       "type": "string",
       "minLength": 1,

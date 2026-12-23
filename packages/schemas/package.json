@@ -1,11 +1,12 @@
 {
   "name": "chip-chop-schemas",
   "version": "0.0.0",
-  "description": "JSON Schemas for chip-chop: config, states, flows, mocks and reports.",
+  "description": "JSON Schemas for chip-chop: config, states, flows, mocks and reports, plus the versioned reorientation contracts (contracts/v1).",
   "license": "MIT",
   "files": [
     "*.schema.json",
-    "examples"
+    "examples",
+    "contracts"
   ],
   "exports": {
     "./config.schema.json": "./config.schema.json",
@@ -13,7 +14,8 @@
     "./flow.schema.json": "./flow.schema.json",
     "./mock.schema.json": "./mock.schema.json",
     "./report.schema.json": "./report.schema.json",
-    "./ai.schema.json": "./ai.schema.json"
+    "./ai.schema.json": "./ai.schema.json",
+    "./contracts/v1/*": "./contracts/v1/*"
   },
   "private": true
 }

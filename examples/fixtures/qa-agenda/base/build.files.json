@@ -1,0 +1,22 @@
+[
+  "index.html",
+  "css/app.css",
+  "css/contacts.css",
+  "app/app.module.js",
+  "app/app.routes.js",
+  "app/layout/layout.controller.js",
+  "app/session/session.service.js",
+  "app/session/login.controller.js",
+  "app/session/login.html",
+  "app/contacts/contacts.service.js",
+  "app/contacts/list.controller.js",
+  "app/contacts/list.html",
+  "app/contacts/detail.controller.js",
+  "app/contacts/detail.html",
+  "app/contacts/form.controller.js",
+  "app/contacts/form.html",
+  "app/contacts/delete-dialog.component.js",
+  "app/reports/reports.controller.js",
+  "app/reports/reports.html",
+  "app/stats/stats.module.js"
+]
