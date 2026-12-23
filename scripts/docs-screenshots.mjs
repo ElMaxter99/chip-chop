@@ -16,7 +16,9 @@ import { ROOT } from "./lib/release-utils.mjs";
 const core = join(ROOT, "packages", "core");
 const out = join(ROOT, "docs", "screenshots");
 const dist = (f) => import(pathToFileURL(join(core, "dist", f)).href);
-const { chromium } = createRequire(join(core, "package.json"))("playwright");
+const requireCore = createRequire(join(core, "package.json"));
+const { chromium } = requireCore("playwright");
+const { version } = requireCore("./package.json");
 if (!existsSync(join(core, "ui", "fonts")) || !readdirSync(join(core, "ui", "fonts")).length) {
   console.warn("aviso: no hay fuentes en packages/core/ui/fonts; las capturas saldrán con tipografías del sistema (ejecuta `npm run build` con las dependencias instaladas)");
 }
@@ -70,6 +72,7 @@ try {
       await page.locator("#refreshAi:enabled").waitFor();
     }
     if (tab === "informes") await page.locator("#reportList a").first().waitFor();
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(500);
     await shot(page, name);
   }
@@ -80,6 +83,11 @@ try {
   await report.goto(new URL(`/reports/${encodeURIComponent(reportDir.split(/[\\/]/).pop())}/report.html`, ui.url).href);
   await report.waitForTimeout(800);
   await shot(report, "report", { clip: { x: 0, y: 0, width: 1100, height: 900 } });
+  // Las imágenes del informe son `loading="lazy"`: sin esto, las que quedan lejos salen en blanco en la página completa.
+  await report.evaluate(() => Promise.all([...document.querySelectorAll("img.evidence")].map((img) => {
+    img.loading = "eager";
+    return img.decode();
+  })));
   await shot(report, "report-full", { fullPage: true });
 
   // 4) Una de las imágenes de diferencia que produce el motor (si existe).
@@ -97,7 +105,7 @@ try {
   const homeOrigin = "http://127.0.0.1:39197";
   const homeAsset = (path) => homeOrigin + "/" + path;
   const home = (over) => ({
-    version: "0.4.3", os: "linux", platform: "linux x64", channel: "stable", updateMode: "auto",
+    version, os: "linux", platform: "linux x64", channel: "stable", updateMode: "auto",
     cssHref: homeAsset("packages/core/ui/style.css"), aiEditorHref: homeAsset("packages/core/ui/ai-editor.js"), updateModalHref: homeAsset("packages/core/ui/update-modal.js"), logoHref: homeAsset("packages/core/ui/favicon.svg"),
     chromium: { installed: true }, smoke: true, setupDone: true,
     checks: [{ name: "node", ok: true, detail: "v22.12.0", required: true }, { name: "git", ok: true, detail: "git version 2.45", required: true }, { name: "ai: claude (claude)", ok: true, detail: "1.0.0", required: false }, { name: "ai: copilot (copilot)", ok: false, detail: "not found on PATH (only needed if a stage uses it)", required: false }],
