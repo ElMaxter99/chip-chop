@@ -17,7 +17,8 @@ test("node: a version, a part of it or a name gives its newest release", () => {
 });
 
 const unix = process.platform === "linux" || process.platform === "darwin";
-const name = `node-v14.21.3-${process.platform}-${process.arch}`;
+const arch = process.arch === "arm" ? "armv7l" : process.arch;
+const name = `node-v14.21.3-${process.platform}-${arch}`;
 
 /** nodejs.org with one release, whose `node` only says its name. */
 function mirror(t: TestContext, sum?: string): { dir: string; asked: string[] } {
@@ -33,7 +34,7 @@ function mirror(t: TestContext, sum?: string): { dir: string; asked: string[] } 
   execFileSync("git", ["init", "-q", app]);
   const asked: string[] = [];
   const known: Record<string, string | Buffer> = {
-    "/dist/index.json": JSON.stringify([{ version: "v14.21.3", lts: "Fermium", files: [`linux-${process.arch}`, `osx-${process.arch}-tar`] }]),
+    "/dist/index.json": JSON.stringify([{ version: "v14.21.3", lts: "Fermium", files: [`linux-${arch}`, `osx-${arch}-tar`] }]),
     [`/dist/v14.21.3/${name}.tar.gz`]: archive,
     "/dist/v14.21.3/SHASUMS256.txt": `${sum ?? createHash("sha256").update(archive).digest("hex")}  ${name}.tar.gz\n`,
   };
