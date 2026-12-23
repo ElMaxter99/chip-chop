@@ -88,7 +88,7 @@ test("angular: NgRx effects are reached through the action that is dispatched", 
       export class App { private store = inject(Store); list = httpResource(() => "/api/items"); run() { this.store.dispatch(save({ name: "x" })); } nothing() { this.store.dispatch(other()); } }
       bootstrapApplication(App, { providers: [provideHttpClient(), provideEffects(ItemEffects)] });`,
   })));
-  assert.deepEqual(actions.map((a) => [a.handler, ...a.targets]), [["run()", "POST /api/items"], ["nothing()"]]);
+  assert.deepEqual(actions.map((a) => [a.handler, ...a.targets]).sort(), [["nothing()"], ["run()", "POST /api/items"]]);
 });
 
 test("angular: what cannot be known is said, not guessed", async () => {

@@ -154,8 +154,10 @@ Todos los tickets siguientes son unidades de trabajo; no son pasos a ejecutar po
 
 ### W9 — P2 · Angular, React y extensiones
 **Depende:** aprobación W8, no iniciar ampliación del scope hasta MVP AngularJS.
-- [ ] Angular (Router/templates/HttpClient/guards), React (Router/JSX/client API), generic runtime; cada adaptador respeta los mismos contratos.
-- [ ] Añadir fixture y prueba real por framework antes de declarar soporte. Evaluar CI/PR comments y más escenarios tras evidencia.
+- [x] Angular (Router/templates/HttpClient/guards) y React (Router/JSX/client API); cada adaptador respeta los mismos contratos. Detalle: [W9-FRAMEWORKS](reorientation/W9-FRAMEWORKS.md).
+- [ ] Generic runtime.
+- [x] Añadir fixture y prueba real por framework antes de declarar soporte.
+- [ ] Evaluar CI/PR comments y más escenarios tras evidencia.
 **DoD:** contratos sin bifurcar el motor, demo y comparación probadas con cada framework habilitado.
 
 ## 6. Orden de ejecución y aislamiento de agentes

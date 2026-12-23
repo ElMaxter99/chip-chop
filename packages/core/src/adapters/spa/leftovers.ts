@@ -2,7 +2,7 @@ import { children, isClass, isFunction, keyName, type Node } from "../angularjs/
 import type { Effect, EffectWalker } from "./effects.js";
 import type { InventoryBuilder } from "./inventory.js";
 import { locOf, type ModuleGraph, type ParsedModule } from "./modules.js";
-import type { ClassValue, Env, FnValue, InstanceValue, Interpreter } from "./values.js";
+import { Env, type ClassValue, type FnValue, type InstanceValue, type Interpreter } from "./values.js";
 
 /** Files that could not be read whole, and imports that lead nowhere: part of the app may be missing. */
 export function reportModules(graph: ModuleGraph, inventory: InventoryBuilder): void {
@@ -42,7 +42,7 @@ function closestToTheNetwork(graph: ModuleGraph): ParsedModule[] {
   return [...out];
 }
 
-/** Requests of functions that no component or handler was seen calling: they are listed, without saying who uses them. */
+/** Requests of the files themselves, and of functions that no component or handler was seen calling: they are listed, without saying who uses them. */
 export function* unreachedFunctions(js: Interpreter, graph: ModuleGraph, walker: EffectWalker, instances: { instance(cls: ClassValue): InstanceValue } = js): Generator<Effect[]> {
   for (const module of closestToTheNetwork(graph)) {
     if (js.work > TOTAL) {
@@ -50,6 +50,8 @@ export function* unreachedFunctions(js: Interpreter, graph: ModuleGraph, walker:
       return;
     }
     const env = js.envOf(module);
+    // `fetch("/config.json").then((config) => bootstrap(config))`: what the file does by itself when it loads.
+    for (const statement of module.parsed.program.body as Node[]) yield js.within(20_000, () => walker.expression(statement, new Env(module, env))) ?? [];
     // The outermost functions, wherever they are written: `createMachine({ services: { load: async () => ... } })`.
     const outermost = (node: Node, env: Env): FnValue[] => {
       if (isClass(node)) {

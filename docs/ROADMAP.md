@@ -10,7 +10,6 @@
 
 ## Next
 - Run on real AngularJS, then Angular and React apps and fix what that shows (v0.2).
-- Demo apps per framework in `examples/`.
 - Electron shell around the local app; npm publication.
 - Reusable GitHub workflow that comments on PRs.
 

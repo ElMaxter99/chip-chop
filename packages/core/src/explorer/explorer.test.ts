@@ -8,7 +8,7 @@ import { FakeRuntimeProvider } from "../contracts/testing/fakes.js";
 import { classify, slug, type Baseline, type SceneMemory } from "./classify.js";
 import { ObservedGraph, openQuestion } from "./graph.js";
 import type { ElementSeen, FieldSeen, Seen } from "./page.js";
-import { isDestructive, isExcludedRoute, makePlans, syntheticValue, useField, type Policy } from "./plan.js";
+import { inventoryHints, isDestructive, isExcludedRoute, makePlans, syntheticValue, useField, type Policy } from "./plan.js";
 import { candidatePaths, fillPath, matchRoute, routePathOf, urlFor } from "./routes.js";
 
 const route = (path: string, extra: Partial<InventoryRoute> = {}): InventoryRoute => ({
@@ -155,6 +155,21 @@ test("plans: one row stands for the list, but each destination of a menu counts"
   const menu = (path: string) => element({ tag: "a", role: "link", name: path, repeated: true, shell: true, selector: 'a[ui-state="link.state"]', href: `http://127.0.0.1:4000/#!${path}` });
   const { plans } = makePlans([row("1"), row("2"), menu("/reports"), menu("/contacts")], policy(), "/contacts");
   assert.deepEqual(plans.map((p) => p.action.locator), [{ selector: 'a[ui-sref="detail"]' }, { selector: 'a[href="#!/reports"]' }], "the link to the current page is not tried");
+});
+
+test("plans: without a trace of the code in the page, the rows of a list are still one", () => {
+  const link = (path: string, name: string) => element({ tag: "a", role: "link", name, codeSelector: false, selector: `li:nth-of-type(${name}) > a`, href: `http://127.0.0.1:4000/#!${path}` });
+  const { plans } = makePlans([link("/contacts/1", "1"), link("/contacts/2", "2"), link("/reports", "3")], policy(), "/contacts");
+  assert.deepEqual(plans.map((p) => p.action.locator), [{ role: "link", name: "1" }, { role: "link", name: "3" }]);
+});
+
+test("hints: an action without a selector is found by role and name, with care when several share them", () => {
+  const named = (id: string, name: string, extra: Partial<InventoryAction> = {}) => inventoryAction(id, { locator: { role: "button", name }, ...extra });
+  const hints = inventoryHints({ ...sampleInventory(), actions: [
+    inventoryAction("ac_1", { locator: { selector: "#a", role: "button", name: "A" } }), named("ac_2", "Guardar"), named("ac_3", "Abrir"), named("ac_4", "Abrir"),
+    named("ac_5", "Eliminar"), named("ac_6", "Eliminar", { destructive: true }), inventoryAction("ac_7"),
+  ] });
+  assert.deepEqual(hints, [{ id: "ac_1", submit: false, selector: "#a" }, { id: "ac_2", submit: false, role: "button", name: "Guardar" }, { id: "ac_6", submit: false, role: "button", name: "Eliminar" }]);
 });
 
 test("plans: the inventory decides what is destructive; for the rest, the words do", () => {

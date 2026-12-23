@@ -18,7 +18,7 @@ Ayudantes: `executionConsentFor(prepared, grantedBy)` crea el permiso con exacta
 
 ## Receta
 
-Argumento `recipe` > `config.yaml` (`build`, `serve` y `branchOverrides` del ref; un `build` parcial de rama conserva el resto del compartido, como el runner legacy) > detección del adaptador. Sin ninguna, `PipelineV2Error` `no-recipe`.
+Argumento `recipe` > `config.yaml` (`build`, `serve` y `branchOverrides` del ref; un `build` parcial de rama conserva el resto del compartido, como el runner legacy) > detección del adaptador. Sin ninguna, `PipelineV2Error` `no-recipe`. En Angular y React, una receta estática que no diga nada de `historyFallback` responde con la página a todas las direcciones.
 
 ## Permisos y fallos
 
