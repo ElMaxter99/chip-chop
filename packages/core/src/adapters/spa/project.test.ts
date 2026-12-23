@@ -46,6 +46,7 @@ test("node: an old version is asked for only when the app says it or cannot do w
   assert.equal(await node({ devDependencies: { "@angular/cli": "^12.0.0" } }), undefined);
   assert.equal(await node({ dependencies: { "node-sass": "^4.7.0" } }), "14");
   assert.equal(await node({ dependencies: { "node-sass": "4.12.0" } }), "12");
+  assert.equal(await node({ engines: { node: ">=10 <17" }, dependencies: { "node-sass": "^4.7.0" } }), "14", "both limits count");
   assert.equal(await node({ dependencies: { "node-sass": "^4.7.0" } }, { "package-lock.json": '{ "lockfileVersion": 1, "dependencies": {\n "node-sass": {\n "version": "4.9.3" } } }' }), "10");
   assert.equal(await node({ dependencies: { "node-sass": "^6.0.0" } }, { "yarn.lock": 'node-sass@^6.0.0:\n  version "6.0.1"\n' }), "16");
 });
