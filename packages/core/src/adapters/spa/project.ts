@@ -123,7 +123,11 @@ export async function installRecipe(reader: Reader, paths: RelPath[], manifest: 
   }
   if (!nodeVersion && manifest.engines && /^v?\d+(\.(\d+|x)){0,2}$/.test(manifest.engines.trim())) nodeVersion = manifest.engines.trim().replace(/^v/, "").replace(/\.x.*$/, "");
   const lockPath = lock ? under(cwd, lock[0]) : shared ? under(sharedAt, shared[0]) : undefined;
-  nodeVersion ??= (manifest.engines ? oldNodeOf(manifest.engines) : undefined) ?? await nodeOfSass(reader, manifest, lockPath);
+  if (!nodeVersion) {
+    const ranged = manifest.engines ? oldNodeOf(manifest.engines) : undefined;
+    const sass = await nodeOfSass(reader, manifest, lockPath);
+    nodeVersion = ranged && sass ? String(Math.min(Number(ranged), Number(sass))) : ranged ?? sass;
+  }
   const lockfileHash = lockPath ? await reader.hash(lockPath) : undefined;
   let install = (lock ?? shared)?.[2] ?? "npm install";
   if (install === "npm ci" && lockPath && await writtenByOldNpm(reader.tree, lockPath)) install += " --legacy-peer-deps";

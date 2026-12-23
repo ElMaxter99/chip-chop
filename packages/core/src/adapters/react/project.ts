@@ -187,10 +187,13 @@ async function bundlerRecipe(reader: Reader, all: Set<RelPath>, root: string, ma
 function outputFolder(text: string, at: string, root: string): string | undefined | null {
   const [, value] = /\boutput\s*:\s*\{(?:[^{}]|\{[^{}]*\})*?\bpath\s*:\s*((?:[^,(){}]|\([^()]*\))+)/.exec(text) ?? [];
   if (value === undefined) return undefined;
+  // `path.resolve(__dirname, "/srv/out")` leaves the project; `join` and `+` only see one more folder.
+  const resolves = /^\s*(?:path\.)?resolve\s*\(/.test(value);
   const parts = /^\s*(?:path\.)?(?:resolve|join)\s*\((.*)\)\s*$/s.exec(value)?.[1]?.split(",") ?? value.split("+");
   let folder = at;
   for (const part of parts.map((p) => p.trim()).filter(Boolean)) {
     const literal = /^["'`]([^"'`$]*)["'`]$/.exec(part)?.[1];
+    if (literal !== undefined && /^([\\/]|[a-z]:)/i.test(literal) && (resolves || parts.length === 1)) return null;
     if (literal !== undefined) folder = posix.join(folder || ".", literal.replace(/^\/+/, ""));
     else if (/^process\.cwd\(\)$/.test(part)) folder = root;
     else if (part !== "__dirname" && part !== "import.meta.dirname") return null;

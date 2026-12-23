@@ -189,6 +189,7 @@ test("react: webpack, Rspack, Rsbuild and Parcel say where they leave the page",
   assert.deepEqual(await recipe(webpack, "npm run clean && webpack --config config/prod.js", { "config/prod.js": 'module.exports = merge(require("./common.js"), { mode: "production" });', "config/common.js": config('path: path.resolve(__dirname, "../out"), publicPath: "/"') }), ["npm run build", "out/index.html"]);
   assert.deepEqual(await recipe({ webpack: "1" }, "webpack", { "webpack.config.js": config('path: __dirname + "/public/js"', false), "public/index.html": "" }), ["npm run build", "public/index.html"], "the page is written by hand");
   assert.equal(await recipe(webpack, "webpack", { "webpack.config.js": config("path: process.env.OUT") }), null, "the folder is only known at runtime");
+  assert.equal(await recipe(webpack, "webpack", { "webpack.config.js": config('path: path.resolve(__dirname, "/srv/out"), publicPath: "/"') }), null, "the folder is outside the project");
   assert.equal(await recipe(webpack, "node build.js", { "webpack.config.js": config('path: "/x"') }), null, "nobody knows what the script does");
   assert.deepEqual(await recipe({ "@rspack/core": "1" }, "rspack build", { "rspack.config.js": 'module.exports = { output: { publicPath: "/" }, plugins: [new rspack.HtmlRspackPlugin()] };' }), ["npm run build", "dist/index.html"]);
   assert.deepEqual(await recipe({ "@rsbuild/core": "1" }, "rsbuild build", {}), ["npm run build", "dist/index.html"]);

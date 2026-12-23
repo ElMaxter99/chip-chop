@@ -36,7 +36,7 @@ export function pickRelease(releases: readonly Release[], wanted: string): Relea
 
 /** Official binary for this computer. An Apple silicon runs the Intel one of the versions that came before it. */
 function binaryOf(release: Release): string | undefined {
-  const archs = process.platform === "darwin" && process.arch === "arm64" ? ["arm64", "x64"] : [process.arch];
+  const archs = process.platform === "darwin" && process.arch === "arm64" ? ["arm64", "x64"] : [process.arch === "arm" ? "armv7l" : process.arch];
   for (const arch of archs) {
     if (win && release.files.includes(`win-${arch}-zip`)) return `node-${release.version}-win-${arch}`;
     if (process.platform === "darwin" && release.files.includes(`osx-${arch}-tar`)) return `node-${release.version}-darwin-${arch}`;
