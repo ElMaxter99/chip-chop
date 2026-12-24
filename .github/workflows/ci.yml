@@ -78,7 +78,7 @@ jobs:
   # macOS: informativo (continue-on-error). No hay Mac real detrás; esto solo cazaría roturas obvias.
   macos:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.base_ref == 'main')
-    runs-on: macos-latest
+    runs-on: macos-15
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
@@ -102,7 +102,7 @@ jobs:
         include:
           - os: ubuntu-24.04
           - os: windows-latest
-          - os: macos-latest
+          - os: macos-15
             experimental: true # sin validar en un Mac real
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.experimental == true }}
