@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## [v0.5.0](https://github.com/ElMaxter99/chip-chop/releases/tag/v0.5.0) - 2026-12-24
+### Added
+- **Motor v2, en pruebas y desactivado por defecto:** lee el código de una rama sin IA, abre la aplicación real con un backend simulado y compara dos ramas a partir de lo que ha visto. Se activa por proyecto con `engine: v2` en `.chipchop/config.yaml` y añade la pestaña **Explorar** (Demo, Vistas, Flujos y Comparación) y los comandos `analyze`, `demo`, `discover`, `snapshot`, `compare` y `ai resolve`. Pide permiso por separado para ejecutar los comandos del proyecto, para ejecutarlos sin aislar y para preguntar a la IA. Si no lo activas, todo sigue como antes.
+- **Motor v2: todas las versiones de Angular (2 a 22) y de React (0.14 a 19):** ChipChop las instala, compila y recorre sin que nadie escriba una receta. Reconoce Angular CLI 1, Angular con servidor, React Router 1 a 3, `React.createClass`, webpack, Rspack, Rsbuild, Parcel, Bun y los submódulos de Git. Si el proyecto necesita un Node antiguo que no está en el equipo, lo descarga de nodejs.org solo para ese proyecto, dentro de `.chipchop/cache`.
+- **Angular y React en el motor v2:** lee las rutas, acciones y peticiones de apps Angular (2 o posterior) y React (con React Router), sin IA, y las abre, captura y compara igual que las de AngularJS. Next.js y otros frameworks que dibujan en un servidor quedan fuera. El motor actual no cambia.
+
+### Fixed
+- **Actualizar desde Git Bash en Windows:** `chip-chop update` ya no falla con «tar exited with 128».
+- El análisis AngularJS reconoce llamadas HTTP a través de dependencias de clase, configuraciones importadas y módulos RequireJS sencillos. Los archivos estáticos versionados dejan de aparecer como fixtures de API por defecto.
+- **Detección de la versión de Node fijada por el proyecto.** Chip Chop busca la versión requerida en las instalaciones locales de nvm, fnm y Volta, y usa el npm de esa instalación aunque la terminal tenga otro Node activo.
+- **Actualizar desde la app de escritorio:** en Windows, la versión nueva se instala y se abre sola; antes la app se cerraba y el instalador se quedaba esperando un clic. En Windows y con AppImage ya se puede pasar a una candidata: el botón fallaba con «Cannot find channel "rc.yml"».
+- **Comparar después de actualizar:** si la versión nueva necesita otro Chromium, Chip Chop lo descarga solo antes de la primera captura. Antes, tras `chip-chop update`, la comparación fallaba con un mensaje en inglés. Si la descarga falla, se muestra el comando exacto para instalarlo.
+- La comparación v2 detecta cambios de destino al guardar formularios cubiertos por mocks CRUD y muestra qué transiciones quedaron sin comprobar.
+- **Motor v2:** arranca apps cuya página está en una subcarpeta y carga librerías de fuera de ella; reconoce rutas con parámetros de varios segmentos, como `/files/:rest*`; y al comparar aplica los umbrales de `compare` de `.chipchop/config.yaml`.
+- El análisis AngularJS encuentra las rutas de ui-router cuando los estados se definen en un archivo y se registran en otro, como en la app de ejemplo oficial de ui-router.
+- **Motor v2:** al guardar una respuesta con la demo abierta, la pregunta ya no puede volver a aparecer como pendiente por una consulta anterior que llega tarde.
+- **Apps AngularJS reales:** el motor v2 abre las direcciones con el prefijo (`#!/` o `#/`) de la versión de AngularJS que se instala, no de la mínima declarada; reconoce rutas con texto fijo junto al parámetro, como `/@:username`; y al comparar ya no da por nuevo un error de consola cuya posición en el código solo ha cambiado.
+- **Motor v2, Node antiguo:** si `engines` admite versiones separadas (`10.x || 16.x`), se elige una que `node-sass` también admita.
+- **Motor v2 con apps reales de Angular y React:** se pulsan los enlaces y botones que juntan imagen o icono y texto, cambiar de versión de React o Angular ya no aparece como cambio en todas las páginas, se avisa cuando una página se captura con un error de JavaScript, y se señala la respuesta simulada que falta aunque dos peticiones se escriban en la misma línea.
+- **Motor v2, recetas de Angular y React:** una app de webpack que compila fuera de su carpeta ya no recibe una receta equivocada, `node-sass` limita también la versión de Node que permite `engines`, y el Node antiguo se descarga también en Linux ARMv7.
+- **Compilaciones guardadas del motor v2:** de una app estática solo se guarda la carpeta que se sirve, no sus dependencias instaladas. Ocupa mucho menos.
+
 ## [v0.4.19](https://github.com/ElMaxter99/chip-chop/releases/tag/v0.4.19) - 2026-12-09
 ### Added
 - **Preparar y validar:** selecciona las dos ramas y autoriza una vez. Chip Chop prepara el catálogo, detecta los scripts de cada rama y comprueba su página de entrada. Si hay varias candidatas, puede consultar al proveedor de IA configurado.
