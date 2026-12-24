@@ -327,7 +327,8 @@ async function installUpdate(log) {
   if (!found?.updateInfo) throw new Error("el actualizador no encontró la versión");
   await autoUpdater.downloadUpdate();
   log("descargada; la app se reinicia para instalar");
-  setTimeout(() => autoUpdater.quitAndInstall(false, true), 800);
+  // En silencio: el instalador de Windows es un asistente y se quedaría esperando un clic con la app ya cerrada.
+  setTimeout(() => autoUpdater.quitAndInstall(true, true), 800);
   return { ...info, restart: true };
 }
 
