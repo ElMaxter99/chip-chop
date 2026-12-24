@@ -1,0 +1,56 @@
+name: Release, añadir macOS arm64
+
+# Los instaladores de macOS son informativos: si GitHub cancela el de arm64 por falta de máquinas, la release sale sin él.
+# Este workflow lo construye desde la etiqueta y lo añade a la release ya publicada. No sustituye ningún instalador.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Versión ya publicada, sin la v (por ejemplo 0.5.0)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  arm64:
+    runs-on: macos-latest
+    env:
+      TAG: v${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Comprobar que la release existe y le falta arm64
+        run: |
+          test "$(node -p 'require("./packages/core/package.json").version')" = "${TAG#v}"
+          gh release view "$TAG" --json assets --jq '.assets[].name' > assets.txt
+          if grep -q 'mac-arm64\.dmg$' assets.txt; then echo "::error::$TAG ya tiene el instalador de arm64"; exit 1; fi
+      - run: npm install
+      - run: npm run build
+      - run: node desktop/prepare-core.mjs
+      - run: npm install --no-audit --no-fund
+        working-directory: desktop
+      - run: npx electron-builder --projectDir desktop --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - run: node desktop/verify-pack.mjs
+      - run: node desktop/smoke.mjs
+      - name: Añadir a la release (el feed se une al de Intel si ya está)
+        run: |
+          mkdir -p stage intel
+          ls release/*mac-arm64.dmg release/*mac-arm64.zip
+          cp release/*mac-arm64.* stage/
+          if grep -qx latest-mac.yml assets.txt; then
+            gh release download "$TAG" --pattern latest-mac.yml --dir intel
+            node scripts/merge-mac-feed.mjs release/latest-mac.yml intel/latest-mac.yml --out stage/latest-mac.yml
+          else
+            cp release/latest-mac.yml stage/
+          fi
+          cat stage/latest-mac.yml
+          gh release upload "$TAG" stage/*mac-arm64.*
+          gh release upload "$TAG" stage/latest-mac.yml --clobber
