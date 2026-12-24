@@ -1,4 +1,4 @@
-// Une los `latest-mac.yml` de los dos empaquetados de macOS (arm64 en macos-latest e Intel en macos-15-intel).
+// Une los `latest-mac.yml` de los dos empaquetados de macOS (arm64 en macos-15 e Intel en macos-15-intel).
 // Cada job sube el suyo a la release y el último pisaba al otro: el archivo final solo listaba un procesador.
 // Uso: node scripts/merge-mac-feed.mjs <latest-mac-a.yml> <latest-mac-b.yml> [--out latest-mac.yml]
 // El formato es el fijo que escribe electron-builder (version, files[url, sha512, size], path, sha512, releaseDate).

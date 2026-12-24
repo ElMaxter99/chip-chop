@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   arm64:
-    runs-on: macos-latest
+    runs-on: macos-15
     env:
       TAG: v${{ inputs.version }}
       GH_TOKEN: ${{ github.token }}
