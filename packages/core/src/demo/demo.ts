@@ -1,4 +1,5 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { ensureChromium } from "../browser.js";
 import type { FixtureSet, NetworkPolicy, RuntimeSessionInfo, Unknown, ViewportSpec } from "../contracts/index.js";
 import { ISOLATED_BROWSER_ARGS, StatefulMockEngine, demoNetworkPolicy, type MissingContext, type StatefulMockSession } from "../mocks/index.js";
 
@@ -39,6 +40,7 @@ export class DemoSession {
     if (lifecycle !== "ready" || !baseUrl) throw new Error(`the runtime session is not ready (${lifecycle})`);
     if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseUrl).hostname)) throw new Error("the demo only opens apps served on this computer");
     // Ctrl+C is how a person ends a demo: the caller handles it and closes us, Playwright must not exit first.
+    await ensureChromium();
     const browser = await chromium.launch({ headless: !options.headed, handleSIGINT: false, handleSIGTERM: false, args: ISOLATED_BROWSER_ARGS });
     try {
       return new DemoSession(browser, options, await openScene(browser, options, options.fixtures, options.startPath, 1));

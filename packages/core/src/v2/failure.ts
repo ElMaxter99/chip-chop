@@ -1,3 +1,4 @@
+import { installBrowserCommand } from "../browser.js";
 import type { RuntimeFailure } from "../contracts/index.js";
 import { RuntimeFailureError } from "../runtime/index.js";
 
@@ -47,7 +48,7 @@ export function toFailure(error: unknown, permission?: PermissionRequest): V2Fai
   if (known) return { code: "error", ...known };
   const message = error instanceof Error ? error.message : String(error);
   // Playwright answers with a banner in English for the most common problem of a new installation.
-  if (message.includes("Executable doesn't exist")) return { code: "error", message: "Falta el navegador que usa Chip Chop.", hint: "Instálalo con: npx playwright install chromium" };
+  if (message.includes("Executable doesn't exist")) return { code: "error", message: "Falta el navegador que usa Chip Chop.", hint: `Instálalo con: ${installBrowserCommand()}` };
   if (/Missing X server|\$DISPLAY/.test(message)) return { code: "error", message: "Este equipo no tiene pantalla donde abrir la ventana de la demo.", hint: "En la terminal, usa --no-open y abre la dirección en tu navegador." };
   return { code: "error", message };
 }

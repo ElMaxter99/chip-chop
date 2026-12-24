@@ -4,6 +4,7 @@
 // No permission callbacks: every step that runs project code takes the consent as an argument, so the CLI and the
 // server ask the same way (W7). Every port can be replaced, which is how the tests run without a browser.
 import { chromium } from "playwright";
+import { ensureChromium } from "./browser.js";
 import { randomUUID } from "node:crypto";
 import { arch, platform, release } from "node:os";
 import { posix } from "node:path";
@@ -398,10 +399,14 @@ export interface CaptureResult {
 }
 
 let launchedVersion: Promise<string> | undefined;
-const chromiumVersion = (): Promise<string> => (launchedVersion ??= (async () => {
+const chromiumVersion = (log?: (line: string) => void, signal?: AbortSignal): Promise<string> => (launchedVersion ??= (async () => {
+  await ensureChromium(log, signal);
   const browser = await chromium.launch();
   try { return browser.version(); } finally { await browser.close(); }
-})());
+})().catch((error: unknown) => {
+  launchedVersion = undefined; // a failed download can be tried again without restarting the app
+  throw error;
+}));
 
 /** Limits of a capture. Destructive actions stay denied unless the caller names them: the inventory is no authorization. */
 export function captureLimits(limits: Partial<ExplorationLimits> = {}): ExplorationLimits {
@@ -513,7 +518,7 @@ export async function captureRevision(options: CaptureOptions): Promise<CaptureR
   // Of the automatic forms only the policy goes in, not their ids: those belong to each commit and would make two refs non-comparable.
   const engines = { contracts: CONTRACTS_VERSION, adapter: prepared.inventory.adapter, mocks: { id: mockEngine.id, version: mockEngine.version }, explorer: { id: explorer.id, version: explorer.version } };
   const environment: CaptureEnvironment = {
-    browser: { name: "chromium", version: await (ports.browserVersion ?? chromiumVersion)() },
+    browser: { name: "chromium", version: await (ports.browserVersion?.() ?? chromiumVersion(options.log, options.signal)) },
     os: { platform: platform(), release: `${release()} ${arch()}` }, viewports,
     locale: fixtures.locale, timezone: fixtures.clock.timezone, fixedTime: fixtures.clock.fixedTime, seed: fixtures.seed,
     configHash: contentHash({ limits: requestedLimits, mockedForms, seedFlows: options.seedFlows ?? [], passthrough: prepared.passthrough, engines }), buildRecipeHash: revision.buildRecipeHash,

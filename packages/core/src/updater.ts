@@ -179,8 +179,9 @@ export async function installUpdate(opts: { channel?: Channel; log?: (l: string)
   try {
     const file = join(dir, asset.name);
     writeFileSync(file, Buffer.from(await res.arrayBuffer()));
-    // bsdtar on Windows 10+ extracts zip files too.
-    await run("tar", [asset.name.endsWith(".zip") ? "-xf" : "-xzf", file, "-C", dir], dir, log);
+    // bsdtar on Windows 10+ extracts zip files too. By full path: in Git Bash, `tar` is GNU tar, which takes `C:` for a remote host.
+    const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+    await run(tar, [asset.name.endsWith(".zip") ? "-xf" : "-xzf", file, "-C", dir], dir, log);
     const folder = readdirSync(dir).find((d) => d.startsWith("chip-chop-") && existsSync(join(dir, d, process.platform === "win32" ? "install.ps1" : "install.sh")));
     if (!folder) throw new Error("the downloaded bundle has no installer");
     const env = { ...process.env, CHIPCHOP_SKIP_BROWSER: "1" };
