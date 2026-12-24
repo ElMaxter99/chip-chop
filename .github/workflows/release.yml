@@ -162,7 +162,7 @@ jobs:
 
   publish:
     needs: [build, smoke-windows, smoke-macos, installers]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.smoke-windows.result == 'success' && needs.installers.result == 'success' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.smoke-windows.result == 'success' && needs.installers.result != 'skipped' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -173,6 +173,9 @@ jobs:
         with:
           pattern: installers-*
           path: installers
+      # `installers` también sale mal si GitHub cancela un job de macOS (informativo); solo Windows y Linux son obligatorios.
+      - name: Comprobar que están los instaladores de Windows y Linux
+        run: ls installers/installers-windows/*.exe installers/installers-windows/latest.yml installers/installers-linux/*.{AppImage,deb,rpm} installers/installers-linux/latest-linux.yml
       - name: Unir los feeds de macOS (arm64 + Intel) y reunir los instaladores
         run: |
           mkdir -p assets

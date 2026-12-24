@@ -14,13 +14,12 @@ export function updateMode({ platform, appImage = false, packageKind = null }) {
 }
 
 /**
- * Versión elegida → feed «generic» de esa release y nombre del canal de electron-updater. Desde una «-rc.N» el
- * canal «latest» nunca vería la final, así que se fija la etiqueta elegida y el archivo de canal que le corresponde
- * (`rc.yml` para una candidata, `latest.yml` para una final).
+ * Versión elegida → feed «generic» de esa release. Desde una «-rc.N» la app no vería la final si buscara por canal, así que
+ * se fija la etiqueta elegida. electron-builder publica siempre `latest*.yml`, también en las candidatas.
  */
 export function feedForVersion(version) {
   const m = /^v?(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(String(version ?? "").trim());
   if (!m) return null;
   const clean = m[1] + (m[2] ? `-${m[2]}` : "");
-  return { url: `${RELEASES_URL}/download/v${clean}/`, channel: m[2] ? m[2].split(".")[0] : "latest" };
+  return { url: `${RELEASES_URL}/download/v${clean}/`, channel: "latest" };
 }
