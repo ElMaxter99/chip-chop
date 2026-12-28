@@ -222,7 +222,8 @@ test("the install uses the untracked .npmrc of the project, and only the install
     writeFileSync(file, `const fs=require("fs");fs.writeFileSync(${JSON.stringify(join(out, name))},fs.existsSync(".npmrc")?fs.readFileSync(".npmrc","utf8"):"none");if(${exit}){console.error("npm ERR! code E401");process.exit(${exit})}`);
     return `node "${file}"`;
   };
-  const seen = (name: string) => readFileSync(join(out, name), "utf8");
+  // Git for Windows may check the file of the branch out with CRLF.
+  const seen = (name: string) => readFileSync(join(out, name), "utf8").replaceAll("\r\n", "\n");
   const file = join(app, ".chipchop", "config.yaml");
   const configure = (install: string) => {
     const config = parse(readFileSync(file, "utf8")) as Config;
