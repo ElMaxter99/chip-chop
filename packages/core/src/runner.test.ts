@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parse, stringify } from "yaml";
 import { makeRepo } from "./demoRepo.js";
-import { prepareTarget } from "./runner.js";
+import { prepareTarget, registryAuthHint } from "./runner.js";
 import { inspectStaticEntries, resolveLegacyRoot } from "./static-server.js";
 import type { Config } from "./types.js";
 
@@ -211,4 +211,55 @@ test("uses a pinned Node with its own npm from fnm when a newer Node is on PATH"
     rmSync(app, { recursive: true, force: true });
     rmSync(managers, { recursive: true, force: true });
   }
+});
+
+test("the install uses the untracked .npmrc of the project, and only the install", async () => {
+  const app = makeRepo();
+  const out = mkdtempSync(join(tmpdir(), "chipchop-npmrc-"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: app, stdio: "ignore" });
+  const probe = (name: string, exit = 0) => {
+    const file = join(out, name + ".cjs");
+    writeFileSync(file, `const fs=require("fs");fs.writeFileSync(${JSON.stringify(join(out, name))},fs.existsSync(".npmrc")?fs.readFileSync(".npmrc","utf8"):"none");if(${exit}){console.error("npm ERR! code E401");process.exit(${exit})}`);
+    return `node "${file}"`;
+  };
+  const seen = (name: string) => readFileSync(join(out, name), "utf8");
+  const file = join(app, ".chipchop", "config.yaml");
+  const configure = (install: string) => {
+    const config = parse(readFileSync(file, "utf8")) as Config;
+    config.build = { install, command: probe("build") };
+    config.serve = { staticDir: ".", url: "http://localhost:{port}" };
+    writeFileSync(file, stringify(config));
+  };
+  const logs: string[] = [];
+  const prepare = (ref: string) => prepareTarget({ hostAppDir: app, target: { ref, label: ref }, catalog: "cwd", install: true, keepWorktree: false, log: (line) => logs.push(line) });
+  try {
+    // One branch has its own .npmrc, which wins over the one in the folder.
+    git("checkout", "restyle");
+    writeFileSync(join(app, ".npmrc"), "from=branch\n");
+    git("add", ".npmrc");
+    git("commit", "-m", "npmrc");
+    git("checkout", "develop");
+    writeFileSync(join(app, ".npmrc"), "//registry.example/:_authToken=s3cret\n");
+    configure(probe("install"));
+    await (await prepare("develop")).cleanup();
+    assert.equal(seen("install"), "//registry.example/:_authToken=s3cret\n");
+    assert.equal(seen("build"), "none");
+    await (await prepare("restyle")).cleanup();
+    assert.equal(seen("install"), "from=branch\n");
+    assert.equal(seen("build"), "from=branch\n");
+    configure(probe("failed", 1));
+    await assert.rejects(prepare("develop"), /command failed \(1\).*pide autenticación/);
+    assert.equal(logs.filter((line) => line.includes(".npmrc de tu carpeta")).length, 2);
+    assert.ok(!logs.join("\n").includes("s3cret"));
+    assert.ok(existsSync(join(app, ".npmrc")));
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+    rmSync(app, { recursive: true, force: true });
+  }
+});
+
+test("only a registry that refuses the credentials is explained as such", () => {
+  assert.match(registryAuthHint('npm ERR! code\n E401\nnpm ERR! Unable to authenticate, need: Basic realm="https://npm.fontawesome.com/",service="npm.fontawesome.com"') ?? "", /npm\.fontawesome\.com pide autenticación/);
+  assert.match(registryAuthHint("npm error 401 Unauthorized - GET https://npm.example.com/pkg") ?? "", /npm\.example\.com pide/);
+  assert.equal(registryAuthHint("npm ERR! code ERESOLVE\nnpm WARN deprecated angular@1.8.0"), undefined);
 });
