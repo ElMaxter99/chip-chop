@@ -305,7 +305,7 @@ test("a registry that refuses access falls back to the installed node_modules, a
       assert.equal(readFileSync(join(app, "node_modules", "pro", "ok"), "utf8"), "original");
     }
     rmSync(join(app, "node_modules", "pro", "ok"));
-    await assert.rejects(prepare(), /pide autenticación/);
+    await assert.rejects(prepare(), /pide autenticación.*En tu node_modules, respecto a la rama: falta pro/);
     assert.equal(runs().length, 2);
 
     // What is installed is what the branch asks for: nothing to install.
@@ -318,7 +318,14 @@ test("a registry that refuses access falls back to the installed node_modules, a
     // The project's own install scripts still run, on the copy.
     branch({ dependencies: { pro: "^1.0.0" }, scripts: { postinstall: "bower install" } });
     await (await prepare()).cleanup();
-    assert.deepEqual(runs(), ["$ npm install"]);
+    assert.deepEqual(runs(), ["$ npm run postinstall"]);
+    // Compiled packages are built again when the installation is from another Node: npm 7 and later leave this file.
+    writeFileSync(join(app, "node_modules", ".package-lock.json"), "{}");
+    writeFileSync(join(app, "node_modules", "pro", "binding.gyp"), "");
+    writeFileSync(join(app, ".nvmrc"), process.versions.node);
+    await (await prepare()).cleanup();
+    assert.deepEqual(runs(), ["$ npm rebuild pro", "$ npm run postinstall"]);
+    rmSync(join(app, ".nvmrc"));
     assert.equal(readFileSync(join(app, "node_modules", "pro", "ok"), "utf8"), "original");
     // Another version of the dependency is installed as usual.
     branch({ dependencies: { pro: "^2.0.0" } });
@@ -328,6 +335,27 @@ test("a registry that refuses access falls back to the installed node_modules, a
   } finally {
     process.env.PATH = originalPath;
     rmSync(bin, { recursive: true, force: true });
+    rmSync(app, { recursive: true, force: true });
+  }
+});
+
+test("a missing Node says that .nvmrc asks for it, and the version saved for the local branch", async () => {
+  const app = makeRepo();
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: app, stdio: "ignore" });
+  try {
+    writeFileSync(join(app, ".nvmrc"), "8.15.1");
+    git("add", ".nvmrc");
+    git("commit", "-m", "Node");
+    git("update-ref", "refs/remotes/origin/develop", "HEAD");
+    const file = join(app, ".chipchop", "config.yaml");
+    const config = parse(readFileSync(file, "utf8")) as Config;
+    config.build = { command: "npm run build" };
+    config.serve = { staticDir: ".", url: "http://localhost:{port}" };
+    config.branchOverrides = { develop: { build: { nodeVersion: "12" } } };
+    writeFileSync(file, stringify(config));
+    const prepare = (ref: string) => prepareTarget({ hostAppDir: app, target: { ref, label: ref }, catalog: "cwd", install: false, keepWorktree: false, log: () => {} });
+    await assert.rejects(prepare("origin/develop"), /Node 8\.15\.1.*\.nvmrc de la rama.*como el Node 12 que ya tiene develop/);
+  } finally {
     rmSync(app, { recursive: true, force: true });
   }
 });

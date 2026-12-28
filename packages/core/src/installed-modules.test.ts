@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { hasInstallScripts, modulesMismatch } from "./installed-modules.js";
+import { installScripts, markForOldNpm, modulesMismatches, nativePackages } from "./installed-modules.js";
 
 const root = mkdtempSync(join(tmpdir(), "chipchop-modules-"));
 test.after(() => rmSync(root, { recursive: true, force: true }));
+const modulesMismatch = (dir: string, branchDir: string): string | undefined => modulesMismatches(dir, branchDir).join("; ") || undefined;
 let count = 0;
 function folder(files: Record<string, unknown>): string {
   const dir = join(root, String(count++));
@@ -64,7 +65,27 @@ test("node_modules of another operating system does not fit", () => {
   assert.match(modulesMismatch(installed({ [`node_modules/.bin/${other}`]: "" }), branch({})) ?? "", /otro sistema/);
 });
 
-test("install scripts of the project are detected", () => {
-  assert.equal(hasInstallScripts(branch({ scripts: { postinstall: "bower install" } })), true);
-  assert.equal(hasInstallScripts(branch({ scripts: { build: "x" } })), false);
+test("every difference is reported, not only the first one", () => {
+  assert.deepEqual(modulesMismatches(installed(), branch({ dependencies: { a: "2", "@pro/icons": "6.0.0", gone: "1" } })),
+    ["a es 1.4.0 y se necesita 2", "@pro/icons es 5.0.0 y se necesita 6.0.0", "falta gone"]);
+});
+
+test("install scripts of the project are listed as npm run needs them", () => {
+  assert.deepEqual(installScripts(branch({ scripts: { postinstall: "bower install", prepare: "x", build: "x" } })), ["postinstall", "prepare"]);
+  assert.deepEqual(installScripts(branch({ scripts: { preinstall: "x", install: "x", postinstall: "x" } })), ["install"]);
+  assert.deepEqual(installScripts(branch({ scripts: { build: "x" } })), []);
+});
+
+test("packages with compiled code are found, also nested and scoped", () => {
+  const dir = folder({ "node_modules/a/node_modules/sass/binding.gyp": "", "node_modules/@x/y/binding.gyp": "", "node_modules/$(id)/binding.gyp": "", "node_modules/b/package.json": {} });
+  assert.deepEqual(nativePackages(dir).sort(), ["@x/y", "sass"]);
+});
+
+test("what npm 7 installed is marked so that npm 6 recognizes it", () => {
+  const dir = installed({ "node_modules/.package-lock.json": { packages: { "node_modules/a": { integrity: "sha512-x" }, "node_modules/gone": { integrity: "sha512-y" }, "node_modules/../package": { integrity: "z" } } } });
+  markForOldNpm(dir);
+  const a = JSON.parse(readFileSync(join(dir, "node_modules/a/package.json"), "utf8"));
+  assert.equal(a._integrity, "sha512-x");
+  assert.equal(a.version, "1.4.0");
+  assert.equal(JSON.parse(readFileSync(join(dir, "package.json"), "utf8"))._integrity, undefined);
 });
