@@ -10,7 +10,7 @@ import { readStructured } from "./fsutil.js";
 import { findFirst } from "./catalog.js";
 import { chipDir } from "./paths.js";
 import { setTimeout as delay } from "node:timers/promises";
-import { hasInstallScripts, modulesMismatch } from "./installed-modules.js";
+import { installedByModernNpm, installScripts, markForOldNpm, modulesMismatches, nativePackages } from "./installed-modules.js";
 import { stopChildTree } from "./process-tree.js";
 import { inspectStaticEntries, legacyStaticDir, resolveLegacyRoot, serveStatic, StaticEntryError } from "./static-server.js";
 import { installedNodeVersion, matchesNodeVersion, resolveCommand, versionOf } from "./tools.js";
@@ -218,6 +218,7 @@ async function lendModules(from: string, to: string, log: (l: string) => void): 
   try {
     rmSync(copy, { recursive: true, force: true });
     await cp(realpathSync(join(from, "node_modules")), copy, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
+    markForOldNpm(to);
     return true;
   } catch (e) {
     rmSync(copy, { recursive: true, force: true });
@@ -226,11 +227,13 @@ async function lendModules(from: string, to: string, log: (l: string) => void): 
   }
 }
 
-/** Installed packages may contain binaries for one Node major only. */
-const sameNode = (a: string | undefined, b: string | undefined): boolean => {
-  const major = (pin: string | undefined): string | undefined => /^v?(\d+)/.exec(pin ?? "")?.[1] ?? pin;
-  return major(a) === major(b);
-};
+const nodeMajor = (pin: string | undefined): string | undefined => /^v?(\d+)/.exec(pin ?? "")?.[1] ?? pin;
+
+/** Private packages are nearly always scoped: they go first, because they are the ones a registry can refuse. */
+function listed(reasons: string[], limit = 5): string {
+  const sorted = [...reasons.filter((reason) => reason.includes("@")), ...reasons.filter((reason) => !reason.includes("@"))];
+  return sorted.slice(0, limit).join("; ") + (reasons.length > limit ? `; y ${reasons.length - limit} más` : "");
+}
 
 /** Explains an install that a registry refused for lack of valid credentials; undefined for any other failure. */
 export function registryAuthHint(output: string): string | undefined {
@@ -341,17 +344,26 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
       : commands.some((command) => /(?:^|[;&|])\s*node\b/.test(command)) ? "node" : undefined;
     phase = "preparar Node.js";
     const pin = commands.length ? config.build?.nodeVersion || nodePin(buildCwd) || (buildCwd !== appDir ? nodePin(appDir) : undefined) : undefined;
-    const env = await projectEnv(pin, nodeTool, log, signal);
+    const ownPin = nodePin(buildCwd) ?? nodePin(appDir);
+    if (config.build?.nodeVersion && ownPin && nodeMajor(ownPin) !== nodeMajor(pin)) log(`La configuración de ${ref} usa Node ${pin}, aunque el .nvmrc de la rama pide ${ownPin}.`);
+    const env = await projectEnv(pin, nodeTool, log, signal).catch((e: unknown) => {
+      signal?.throwIfAborted();
+      if (!pin || config.build?.nodeVersion) throw e;
+      // The saved configuration is per ref: the one of the local branch does not reach its remote.
+      const local = ref.replace(/^origin\//, "");
+      const saved = local !== ref ? (workspaceOverrides ?? shared.branchOverrides)?.[local]?.build?.nodeVersion : undefined;
+      throw new Error(`${e instanceof Error ? e.message : String(e)} Esa versión la pide el .nvmrc de la rama. Puedes elegir otra para ${ref} en «Configuración de ejecución»${saved ? `, como el Node ${saved} que ya tiene ${local}` : ""}.`, { cause: e });
+    });
     let reused = false;
     if (opts.install && config.build?.install) {
       phase = "instalar las dependencias";
       const inst = config.build.install;
       const hostBuildCwd = join(hostAppDir, config.build.cwd ?? ".");
       const ownModules = existsSync(join(buildCwd, "node_modules"));
-      if (!ownModules && existsSync(join(hostBuildCwd, "node_modules")) && /^\s*npm\s+(?:ci|install|i)(?:\s+--?[\w-]+(?:=\S+)?)*\s*$/.test(inst)) {
-        const hostPin = nodePin(hostBuildCwd) ?? nodePin(hostAppDir) ?? shared.build?.nodeVersion;
-        const mismatch = sameNode(pin, hostPin) ? modulesMismatch(hostBuildCwd, buildCwd) : `la rama usa Node ${pin ?? "sin fijar"} y tu carpeta ${hostPin ?? "sin fijar"}`;
-        if (mismatch) log(`No se reutiliza el node_modules de tu carpeta: ${mismatch}.`);
+      const hasModules = existsSync(join(hostBuildCwd, "node_modules"));
+      const mismatches = !ownModules && hasModules ? modulesMismatches(hostBuildCwd, buildCwd) : [];
+      if (!ownModules && hasModules && /^\s*npm\s+(?:ci|install|i)(?:\s+--?[\w-]+(?:=\S+)?)*\s*$/.test(inst)) {
+        if (mismatches.length) log(`No se reutiliza el node_modules de tu carpeta: ${listed(mismatches)}.`);
         else {
           log("Las dependencias de la rama ya están instaladas en tu carpeta: se copia su node_modules en vez de descargarlas.");
           reused = await lendModules(hostBuildCwd, buildCwd, log);
@@ -372,9 +384,21 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
       };
       const refused = (e: unknown): boolean => e instanceof ShellError && !!registryAuthHint(output);
       try {
+        if (reused) {
+          const hostPin = nodePin(hostBuildCwd) ?? nodePin(hostAppDir) ?? shared.build?.nodeVersion;
+          const otherNode = nodeMajor(pin) !== nodeMajor(hostPin) || (installedByModernNpm(buildCwd) && Number(nodeMajor(pin)) < 15);
+          const native = otherNode ? nativePackages(buildCwd) : [];
+          if (native.length) {
+            log(`Se instalaron con otra versión de Node: se recompila ${native.join(", ")}.`);
+            await runShell(`npm rebuild ${native.join(" ")}`, buildCwd, log, signal, env).catch((e: unknown) => {
+              signal?.throwIfAborted();
+              log(`No se pudo recompilar: ${e instanceof Error ? e.message : String(e)}. Se intenta compilar igualmente.`);
+            });
+          }
+          for (const script of installScripts(buildCwd)) await runShell(`npm run ${script}`, buildCwd, log, signal, env);
+        }
         try {
           if (!reused) await install(inst);
-          else if (hasInstallScripts(buildCwd)) await install(npmInstall);
         } catch (e) {
           signal?.throwIfAborted();
           if (!(e instanceof ShellError) || e.code === 127 || e.code === 126 || npmInstall === inst || refused(e)) throw e;
@@ -387,7 +411,7 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
         const explain = (error: unknown): unknown => refused(error) ? new Error(`${(error as Error).message}. ${registryAuthHint(output)}`, { cause: error }) : error;
         let lent = false;
         if (!reused && !ownModules && /\bnpm\s+(?:install|i)\b/.test(npmInstall)) {
-          if (existsSync(join(hostBuildCwd, "node_modules"))) {
+          if (hasModules) {
             log("El registro ha rechazado el acceso. Se copia el node_modules de tu carpeta y se repite la instalación; tu carpeta no cambia.");
             lent = await lendModules(hostBuildCwd, buildCwd, log);
           } else log("El registro ha rechazado el acceso y tu carpeta no tiene node_modules que reutilizar.");
@@ -398,7 +422,8 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
           await install(npmInstall);
         } catch (again) {
           signal?.throwIfAborted();
-          throw explain(again);
+          const error = explain(again);
+          throw refused(again) && mismatches.length ? new Error(`${(error as Error).message} En tu node_modules, respecto a la rama: ${listed(mismatches)}.`, { cause: again }) : error;
         }
       } finally {
         npmrc.remove();
