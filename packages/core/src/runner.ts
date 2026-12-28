@@ -1,5 +1,6 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { cp } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
@@ -9,6 +10,7 @@ import { readStructured } from "./fsutil.js";
 import { findFirst } from "./catalog.js";
 import { chipDir } from "./paths.js";
 import { setTimeout as delay } from "node:timers/promises";
+import { hasInstallScripts, modulesMismatch } from "./installed-modules.js";
 import { stopChildTree } from "./process-tree.js";
 import { inspectStaticEntries, legacyStaticDir, resolveLegacyRoot, serveStatic, StaticEntryError } from "./static-server.js";
 import { installedNodeVersion, matchesNodeVersion, resolveCommand, versionOf } from "./tools.js";
@@ -210,6 +212,26 @@ function lendNpmrc(folders: { from: string; to: string }[]): { paths: string[]; 
   return { paths, remove };
 }
 
+/** Copies the dependencies already installed in the project. A copy, because builds write inside node_modules. */
+async function lendModules(from: string, to: string, log: (l: string) => void): Promise<boolean> {
+  const copy = join(to, "node_modules");
+  try {
+    rmSync(copy, { recursive: true, force: true });
+    await cp(realpathSync(join(from, "node_modules")), copy, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
+    return true;
+  } catch (e) {
+    rmSync(copy, { recursive: true, force: true });
+    log(`No se pudo copiar node_modules: ${e instanceof Error ? e.message : String(e)}`);
+    return false;
+  }
+}
+
+/** Installed packages may contain binaries for one Node major only. */
+const sameNode = (a: string | undefined, b: string | undefined): boolean => {
+  const major = (pin: string | undefined): string | undefined => /^v?(\d+)/.exec(pin ?? "")?.[1] ?? pin;
+  return major(a) === major(b);
+};
+
 /** Explains an install that a registry refused for lack of valid credentials; undefined for any other failure. */
 export function registryAuthHint(output: string): string | undefined {
   if (!/\bE401\b|\bENEEDAUTH\b|_FETCH_401\b|\b401 Unauthorized\b|Unable to authenticate/i.test(output)) return undefined;
@@ -320,32 +342,64 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
     phase = "preparar Node.js";
     const pin = commands.length ? config.build?.nodeVersion || nodePin(buildCwd) || (buildCwd !== appDir ? nodePin(appDir) : undefined) : undefined;
     const env = await projectEnv(pin, nodeTool, log, signal);
+    let reused = false;
     if (opts.install && config.build?.install) {
       phase = "instalar las dependencias";
       const inst = config.build.install;
       const hostBuildCwd = join(hostAppDir, config.build.cwd ?? ".");
+      const ownModules = existsSync(join(buildCwd, "node_modules"));
+      if (!ownModules && existsSync(join(hostBuildCwd, "node_modules")) && /^\s*npm\s+(?:ci|install|i)(?:\s+--?[\w-]+(?:=\S+)?)*\s*$/.test(inst)) {
+        const hostPin = nodePin(hostBuildCwd) ?? nodePin(hostAppDir) ?? shared.build?.nodeVersion;
+        const mismatch = sameNode(pin, hostPin) ? modulesMismatch(hostBuildCwd, buildCwd) : `la rama usa Node ${pin ?? "sin fijar"} y tu carpeta ${hostPin ?? "sin fijar"}`;
+        if (mismatch) log(`No se reutiliza el node_modules de tu carpeta: ${mismatch}.`);
+        else {
+          log("Las dependencias de la rama ya están instaladas en tu carpeta: se copia su node_modules en vez de descargarlas.");
+          reused = await lendModules(hostBuildCwd, buildCwd, log);
+          signal?.throwIfAborted();
+        }
+      }
       const npmrc = lendNpmrc([{ from: hostBuildCwd, to: buildCwd }, { from: hostAppDir, to: appDir }, { from: gitRoot, to: worktree }]);
       if (npmrc.paths.length) log("Se usa el .npmrc de tu carpeta, que no está en la rama, solo para instalar las dependencias.");
+      // `npm ci` borra node_modules y exige un package-lock.json al día con package.json; `npm install`, no.
+      const npmInstall = inst.replace(/\bnpm\s+ci\b/, "npm install");
       let output = "";
-      const installLog = (line: string): void => {
-        output = (output + line + "\n").slice(-20_000);
-        log(line);
+      const install = (command: string): Promise<void> => {
+        output = "";
+        return runShell(command, buildCwd, (line) => {
+          output = (output + line + "\n").slice(-20_000);
+          log(line);
+        }, signal, env);
       };
+      const refused = (e: unknown): boolean => e instanceof ShellError && !!registryAuthHint(output);
       try {
         try {
-          await runShell(inst, buildCwd, installLog, signal, env);
+          if (!reused) await install(inst);
+          else if (hasInstallScripts(buildCwd)) await install(npmInstall);
         } catch (e) {
           signal?.throwIfAborted();
-          // `npm ci` exige un package-lock.json al día con package.json; si la rama no lo cumple, `npm install` sí funciona.
-          if (!(e instanceof ShellError) || e.code === 127 || e.code === 126 || !/\bnpm\s+ci\b/.test(inst) || registryAuthHint(output)) throw e;
+          if (!(e instanceof ShellError) || e.code === 127 || e.code === 126 || npmInstall === inst || refused(e)) throw e;
           log("npm ci ha fallado (suele ser un package-lock.json ausente o desincronizado en esta rama); reintento con npm install");
-          output = "";
-          await runShell(inst.replace(/\bnpm\s+ci\b/, "npm install"), buildCwd, installLog, signal, env);
+          await install(npmInstall);
         }
       } catch (e) {
         signal?.throwIfAborted();
-        const hint = e instanceof ShellError ? registryAuthHint(output) : undefined;
-        throw hint ? new Error(`${(e as Error).message}. ${hint}`, { cause: e }) : e;
+        if (!refused(e)) throw e;
+        const explain = (error: unknown): unknown => refused(error) ? new Error(`${(error as Error).message}. ${registryAuthHint(output)}`, { cause: error }) : error;
+        let lent = false;
+        if (!reused && !ownModules && /\bnpm\s+(?:install|i)\b/.test(npmInstall)) {
+          if (existsSync(join(hostBuildCwd, "node_modules"))) {
+            log("El registro ha rechazado el acceso. Se copia el node_modules de tu carpeta y se repite la instalación; tu carpeta no cambia.");
+            lent = await lendModules(hostBuildCwd, buildCwd, log);
+          } else log("El registro ha rechazado el acceso y tu carpeta no tiene node_modules que reutilizar.");
+        }
+        signal?.throwIfAborted();
+        if (!lent) throw explain(e);
+        try {
+          await install(npmInstall);
+        } catch (again) {
+          signal?.throwIfAborted();
+          throw explain(again);
+        }
       } finally {
         npmrc.remove();
       }
@@ -354,7 +408,13 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
     const beforeBuild = findStaticRoot && config.build?.command ? await inspectStaticEntries(appDir, signal) : undefined;
     if (config.build?.command) {
       phase = "compilar";
-      await runShell(config.build.command, buildCwd, log, signal, env);
+      try {
+        await runShell(config.build.command, buildCwd, log, signal, env);
+      } catch (e) {
+        signal?.throwIfAborted();
+        if (!reused || !(e instanceof ShellError)) throw e;
+        throw new Error(`${e.message}. Se ha usado una copia del node_modules de tu carpeta. Si ahí tampoco compila, reinstala las dependencias; si borras node_modules, Chip Chop las instala desde cero.`, { cause: e });
+      }
     }
 
     phase = "arrancar el servidor";

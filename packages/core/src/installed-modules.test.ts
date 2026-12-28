@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { hasInstallScripts, modulesMismatch } from "./installed-modules.js";
+
+const root = mkdtempSync(join(tmpdir(), "chipchop-modules-"));
+test.after(() => rmSync(root, { recursive: true, force: true }));
+let count = 0;
+function folder(files: Record<string, unknown>): string {
+  const dir = join(root, String(count++));
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), typeof content === "string" ? content : JSON.stringify(content));
+  }
+  return dir;
+}
+const pkg = (version: string, dependencies: Record<string, string> = {}, more = {}) => ({ version, dependencies, ...more });
+const installed = (more: Record<string, unknown> = {}) => folder({
+  "package.json": { dependencies: { a: "^1.0.0", "@pro/icons": "5.0.0", git: "me/git#1" } },
+  "node_modules/a/package.json": pkg("1.4.0", { b: "~2.0.0", native: "^1.0.0" }, { optionalDependencies: { native: "^1.0.0" } }),
+  "node_modules/a/node_modules/b/package.json": pkg("2.0.3"),
+  "node_modules/b/package.json": pkg("3.0.0", { a: "*" }),
+  "node_modules/@pro/icons/package.json": pkg("5.0.0"),
+  "node_modules/git/package.json": pkg("0.0.1"),
+  ...more,
+});
+const branch = (manifest: object, lock?: object) => folder({ "package.json": manifest, ...(lock ? { "package-lock.json": lock } : {}) });
+
+test("node_modules fits a branch when every range is satisfied, also the nested ones", () => {
+  const dir = installed();
+  const check = (manifest: object, lock?: object) => modulesMismatch(dir, branch(manifest, lock));
+  assert.equal(check({ dependencies: { a: "^1.2.0", "@pro/icons": "5.0.0" }, devDependencies: { b: "3.x" } }), undefined);
+  assert.equal(check({ dependencies: { alias: "1" }, optionalDependencies: { alias: "1" } }), undefined);
+  assert.match(check({ dependencies: { a: "^2.0.0" } }) ?? "", /a es 1\.4\.0 y se necesita \^2\.0\.0/);
+  assert.match(check({ dependencies: { "@pro/new": "1" } }) ?? "", /falta @pro\/new/);
+  assert.match(check({ dependencies: { a: "1" }, workspaces: ["x"] }) ?? "", /workspaces/);
+  // The version of a git dependency says nothing: its text must be the one of the project.
+  assert.equal(check({ dependencies: { git: "me/git#1" } }), undefined);
+  assert.match(check({ dependencies: { git: "me/git#2" } }) ?? "", /git viene de/);
+  const broken = installed({ "node_modules/a/node_modules/b/package.json": pkg("2.1.0") });
+  assert.match(modulesMismatch(broken, branch({ dependencies: { a: "1" } })) ?? "", /b es 2\.1\.0/);
+  assert.match(modulesMismatch(folder({ "package.json": {} }), branch({})) ?? "", /no tiene node_modules/);
+});
+
+test("a lockfile asks for the exact versions", () => {
+  const dir = installed();
+  const manifest = { dependencies: { a: "^1.0.0" } };
+  const v1 = (b: string) => branch(manifest, { lockfileVersion: 1, dependencies: { a: { version: "1.4.0", dependencies: { b: { version: b } } }, native: { version: "1.0.0", optional: true } } });
+  const v3 = (a: string) => branch(manifest, { lockfileVersion: 3, packages: { "": manifest, "node_modules/a": { version: a }, "node_modules/a/node_modules/b": { version: "2.0.3" } } });
+  assert.equal(modulesMismatch(dir, v1("2.0.3")), undefined);
+  assert.match(modulesMismatch(dir, v1("2.0.4")) ?? "", /b es 2\.0\.3 y la rama usa 2\.0\.4/);
+  assert.equal(modulesMismatch(dir, v3("1.4.0")), undefined);
+  assert.match(modulesMismatch(dir, v3("1.5.0")) ?? "", /a es 1\.4\.0/);
+});
+
+test("node_modules of another operating system does not fit", () => {
+  const other = process.platform === "win32" ? "tool" : "tool.cmd";
+  assert.match(modulesMismatch(installed({ [`node_modules/.bin/${other}`]: "" }), branch({})) ?? "", /otro sistema/);
+});
+
+test("install scripts of the project are detected", () => {
+  assert.equal(hasInstallScripts(branch({ scripts: { postinstall: "bower install" } })), true);
+  assert.equal(hasInstallScripts(branch({ scripts: { build: "x" } })), false);
+});
