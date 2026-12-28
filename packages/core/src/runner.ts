@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
@@ -187,6 +187,37 @@ export function runShell(command: string, cwd: string, log: (l: string) => void,
   });
 }
 
+/**
+ * An untracked `.npmrc` (private registries, tokens) is not in the worktree, so the install would run without it.
+ * Copies it where the branch has none. The caller removes the copies, so neither the build nor the server sees them.
+ */
+function lendNpmrc(folders: { from: string; to: string }[]): { paths: string[]; remove(): void } {
+  const paths: string[] = [];
+  const remove = (): void => { for (const path of paths) rmSync(path, { force: true }); };
+  try {
+    for (const { from, to } of folders) {
+      const source = join(from, ".npmrc");
+      const copy = join(to, ".npmrc");
+      if (!existsSync(source) || !existsSync(to) || lstatSync(copy, { throwIfNoEntry: false })) continue;
+      copyFileSync(source, copy, constants.COPYFILE_EXCL);
+      paths.push(copy);
+      chmodSync(copy, 0o600);
+    }
+  } catch (e) {
+    remove();
+    throw e;
+  }
+  return { paths, remove };
+}
+
+/** Explains an install that a registry refused for lack of valid credentials; undefined for any other failure. */
+export function registryAuthHint(output: string): string | undefined {
+  if (!/\bE401\b|\bENEEDAUTH\b|_FETCH_401\b|\b401 Unauthorized\b|Unable to authenticate/i.test(output)) return undefined;
+  const host = /(?:realm="|401 Unauthorized[^\n]*?)https?:\/\/(?:[^\s"/@]*@)?([^\s"/]+)/i.exec(output)?.[1];
+  return `El registro ${host ? `privado ${host}` : "de paquetes"} pide autenticación: falta el token o ya no es válido. `
+    + "Tiene que estar en tu ~/.npmrc o en el .npmrc del proyecto. Para comprobarlo, copia la carpeta del proyecto entera, borra node_modules en la copia y ejecuta ahí la misma instalación con la misma versión de Node.";
+}
+
 async function waitForUrl(url: string, timeoutMs: number, failure: () => string | undefined, successOnly = false, signal?: AbortSignal): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -292,14 +323,31 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
     if (opts.install && config.build?.install) {
       phase = "instalar las dependencias";
       const inst = config.build.install;
+      const hostBuildCwd = join(hostAppDir, config.build.cwd ?? ".");
+      const npmrc = lendNpmrc([{ from: hostBuildCwd, to: buildCwd }, { from: hostAppDir, to: appDir }, { from: gitRoot, to: worktree }]);
+      if (npmrc.paths.length) log("Se usa el .npmrc de tu carpeta, que no está en la rama, solo para instalar las dependencias.");
+      let output = "";
+      const installLog = (line: string): void => {
+        output = (output + line + "\n").slice(-20_000);
+        log(line);
+      };
       try {
-        await runShell(inst, buildCwd, log, signal, env);
+        try {
+          await runShell(inst, buildCwd, installLog, signal, env);
+        } catch (e) {
+          signal?.throwIfAborted();
+          // `npm ci` exige un package-lock.json al día con package.json; si la rama no lo cumple, `npm install` sí funciona.
+          if (!(e instanceof ShellError) || e.code === 127 || e.code === 126 || !/\bnpm\s+ci\b/.test(inst) || registryAuthHint(output)) throw e;
+          log("npm ci ha fallado (suele ser un package-lock.json ausente o desincronizado en esta rama); reintento con npm install");
+          output = "";
+          await runShell(inst.replace(/\bnpm\s+ci\b/, "npm install"), buildCwd, installLog, signal, env);
+        }
       } catch (e) {
         signal?.throwIfAborted();
-        // `npm ci` exige un package-lock.json al día con package.json; si la rama no lo cumple, `npm install` sí funciona.
-        if (!(e instanceof ShellError) || e.code === 127 || e.code === 126 || !/\bnpm\s+ci\b/.test(inst)) throw e;
-        log("npm ci ha fallado (suele ser un package-lock.json ausente o desincronizado en esta rama); reintento con npm install");
-        await runShell(inst.replace(/\bnpm\s+ci\b/, "npm install"), buildCwd, log, signal, env);
+        const hint = e instanceof ShellError ? registryAuthHint(output) : undefined;
+        throw hint ? new Error(`${(e as Error).message}. ${hint}`, { cause: e }) : e;
+      } finally {
+        npmrc.remove();
       }
     }
     const findStaticRoot = runtime.autoRoot || (config.serve.staticDir === undefined && legacyDir === "." && (!config.serve.readyPath || config.serve.readyPath === "/"));
