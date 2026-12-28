@@ -285,7 +285,8 @@ test("a registry that refuses access falls back to the installed node_modules, a
   const runs = () => logs.filter((line) => line.startsWith("$ "));
   try {
     // Like npm: it only needs the registry when the private package is missing. It also writes, to detect a shared folder.
-    writeFileSync(join(bin, "npm"), '#!/bin/sh\n[ "$1" = ci ] && rm -rf node_modules\nif [ -f node_modules/pro/ok ]; then echo changed > node_modules/pro/ok; exit 0; fi\nmkdir -p node_modules/partial\necho "npm ERR! code E401" >&2\nexit 1\n', { mode: 0o755 });
+    const npm = '#!/bin/sh\n[ "$1" = ci ] && rm -rf node_modules\nif [ -f node_modules/pro/ok ]; then echo changed > node_modules/pro/ok; exit 0; fi\nmkdir -p node_modules/partial\necho "npm ERR! code E401" >&2\nexit 1\n';
+    writeFileSync(join(bin, "npm"), npm, { mode: 0o755 });
     process.env.PATH = `${bin}:${originalPath}`;
     const branch = (manifest: object) => {
       writeFileSync(join(app, "package.json"), JSON.stringify(manifest));
@@ -325,6 +326,13 @@ test("a registry that refuses access falls back to the installed node_modules, a
     writeFileSync(join(app, ".nvmrc"), process.versions.node);
     await (await prepare()).cleanup();
     assert.deepEqual(runs(), ["$ npm rebuild pro", "$ npm run postinstall"]);
+    // Those scripts can also need the private registry.
+    writeFileSync(join(app, ".npmrc"), "from=folder\n");
+    writeFileSync(join(bin, "npm"), `#!/bin/sh\n[ "$2" = postinstall ] && cp .npmrc '${join(bin, "seen")}'\nexit 0\n`, { mode: 0o755 });
+    await (await prepare()).cleanup();
+    assert.equal(readFileSync(join(bin, "seen"), "utf8"), "from=folder\n");
+    rmSync(join(app, ".npmrc"));
+    writeFileSync(join(bin, "npm"), npm, { mode: 0o755 });
     rmSync(join(app, ".nvmrc"));
     assert.equal(readFileSync(join(app, "node_modules", "pro", "ok"), "utf8"), "original");
     // Another version of the dependency is installed as usual.

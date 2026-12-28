@@ -73,6 +73,8 @@ test("every difference is reported, not only the first one", () => {
 test("install scripts of the project are listed as npm run needs them", () => {
   assert.deepEqual(installScripts(branch({ scripts: { postinstall: "bower install", prepare: "x", build: "x" } })), ["postinstall", "prepare"]);
   assert.deepEqual(installScripts(branch({ scripts: { preinstall: "x", install: "x", postinstall: "x" } })), ["install"]);
+  assert.deepEqual(installScripts(branch({ scripts: { preprepare: "x", postprepare: "x" } })), ["preprepare", "postprepare"]);
+  assert.deepEqual(installScripts(branch({ scripts: { preprepare: "x", prepare: "x", postprepare: "x" } })), ["prepare"]);
   assert.deepEqual(installScripts(branch({ scripts: { build: "x" } })), []);
 });
 

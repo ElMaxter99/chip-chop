@@ -370,20 +370,7 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
           signal?.throwIfAborted();
         }
       }
-      if (reused) {
-        const hostPin = nodePin(hostBuildCwd) ?? nodePin(hostAppDir) ?? shared.build?.nodeVersion;
-        const otherNode = nodeMajor(pin) !== nodeMajor(hostPin) || (installedByModernNpm(buildCwd) && Number(nodeMajor(pin)) < 15);
-        const native = otherNode ? nativePackages(buildCwd) : [];
-        if (native.length) {
-          log(`Se instalaron con otra versión de Node: se recompila ${native.join(", ")}.`);
-          await runShell(`npm rebuild ${native.join(" ")}`, buildCwd, log, signal, env).catch((e: unknown) => {
-            signal?.throwIfAborted();
-            log(`No se pudo recompilar: ${e instanceof Error ? e.message : String(e)}. Se intenta compilar igualmente.`);
-          });
-        }
-        for (const script of installScripts(buildCwd)) await runShell(`npm run ${script}`, buildCwd, log, signal, env);
-      }
-      const npmrc = reused ? { paths: [], remove: () => {} } : lendNpmrc([{ from: hostBuildCwd, to: buildCwd }, { from: hostAppDir, to: appDir }, { from: gitRoot, to: worktree }]);
+      const npmrc = lendNpmrc([{ from: hostBuildCwd, to: buildCwd }, { from: hostAppDir, to: appDir }, { from: gitRoot, to: worktree }]);
       if (npmrc.paths.length) log("Se usa el .npmrc de tu carpeta, que no está en la rama, solo para instalar las dependencias.");
       // `npm ci` borra node_modules y exige un package-lock.json al día con package.json; `npm install`, no.
       const npmInstall = inst.replace(/\bnpm\s+ci\b/, "npm install");
@@ -397,6 +384,19 @@ export async function prepareTarget(opts: PrepareOptions): Promise<PreparedTarge
       };
       const refused = (e: unknown): boolean => e instanceof ShellError && !!registryAuthHint(output);
       try {
+        if (reused) {
+          const hostPin = nodePin(hostBuildCwd) ?? nodePin(hostAppDir) ?? shared.build?.nodeVersion;
+          const otherNode = nodeMajor(pin) !== nodeMajor(hostPin) || (installedByModernNpm(buildCwd) && Number(nodeMajor(pin)) < 15);
+          const native = otherNode ? nativePackages(buildCwd) : [];
+          if (native.length) {
+            log(`Se instalaron con otra versión de Node: se recompila ${native.join(", ")}.`);
+            await runShell(`npm rebuild ${native.join(" ")}`, buildCwd, log, signal, env).catch((e: unknown) => {
+              signal?.throwIfAborted();
+              log(`No se pudo recompilar: ${e instanceof Error ? e.message : String(e)}. Se intenta compilar igualmente.`);
+            });
+          }
+          for (const script of installScripts(buildCwd)) await runShell(`npm run ${script}`, buildCwd, log, signal, env);
+        }
         try {
           if (!reused) await install(inst);
         } catch (e) {

@@ -25,8 +25,9 @@ function readJson<T>(file: string): T | undefined {
 /** Scripts of the project that `npm install` runs after installing, for example `postinstall: bower install`, as `npm run` needs them. */
 export function installScripts(projectDir: string): string[] {
   const scripts = readJson<Manifest>(join(projectDir, "package.json"))?.scripts ?? {};
-  // `npm run install` already runs preinstall and postinstall.
-  return [...(scripts.install ? ["install"] : ["preinstall", "postinstall"]), "prepublish", "prepare"].filter((name) => scripts[name]);
+  // `npm run install` already runs preinstall and postinstall, and so does `npm run prepare` with its own.
+  const around = (name: string): string[] => (scripts[name] ? [name] : [`pre${name}`, `post${name}`]);
+  return [...around("install"), "prepublish", ...around("prepare")].filter((name) => scripts[name]);
 }
 
 function packageFolders(nodeModules: string): { name: string; dir: string }[] {
