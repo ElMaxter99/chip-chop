@@ -9,6 +9,8 @@ interface Manifest {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>;
 }
 interface LockEntry { version?: string; optional?: boolean; devOptional?: boolean; peer?: boolean; bundled?: boolean; link?: boolean; dependencies?: Record<string, LockEntry> }
 
@@ -68,19 +70,27 @@ export function modulesMismatch(installedDir: string, branchDir: string): string
   const forWindows = existsSync(bin) && readdirSync(bin).some((file) => file.endsWith(".cmd"));
   if (existsSync(bin) && readdirSync(bin).length && forWindows !== (process.platform === "win32")) return "se instaló en otro sistema operativo";
 
-  const own = readJson<Manifest>(join(installedDir, "package.json"));
-  const ownSpecs = { ...own?.devDependencies, ...own?.dependencies };
+  // The dependencies of the project itself. npm 7 and later also install its peers, unless they are marked as optional.
+  const declared = (manifest: Manifest | undefined): Record<string, string> => ({
+    ...Object.fromEntries(Object.entries(manifest?.peerDependencies ?? {}).filter(([name]) => !manifest?.peerDependenciesMeta?.[name]?.optional)),
+    ...manifest?.devDependencies, ...manifest?.dependencies, ...manifest?.optionalDependencies,
+  });
+  const ownSpecs = declared(readJson<Manifest>(join(installedDir, "package.json")));
   const seen = new Set<string>();
   // Each folder of `chain` contains the next one; Node looks for a package from the last to the first.
-  const pending: { chain: string[]; manifest: Manifest }[] = [{ chain: [installedDir], manifest: { ...branch, dependencies: { ...branch.devDependencies, ...branch.dependencies } } }];
+  const pending: { chain: string[]; manifest: Manifest }[] = [{ chain: [installedDir], manifest: { ...branch, dependencies: declared(branch) } }];
   for (let next = pending.pop(); next; next = pending.pop()) {
     const { chain, manifest } = next;
     const root = chain.length === 1;
     for (const [name, spec] of Object.entries(manifest.dependencies ?? {})) {
-      if (manifest.optionalDependencies && Object.hasOwn(manifest.optionalDependencies, name)) continue;
+      const optional = !!manifest.optionalDependencies && Object.hasOwn(manifest.optionalDependencies, name);
       let depth = chain.length - 1;
       while (depth >= 0 && !existsSync(join(chain[depth]!, "node_modules", name, "package.json"))) depth--;
-      if (depth < 0) return `falta ${name}`;
+      if (depth < 0) {
+        // Optional means that it may be missing, not that another version is valid.
+        if (optional) continue;
+        return `falta ${name}`;
+      }
       const dir = join(chain[depth]!, "node_modules", name);
       const installed = readJson<Manifest>(join(dir, "package.json"));
       if (!installed) return `${name} está incompleto`;

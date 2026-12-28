@@ -33,6 +33,10 @@ test("node_modules fits a branch when every range is satisfied, also the nested 
   const check = (manifest: object, lock?: object) => modulesMismatch(dir, branch(manifest, lock));
   assert.equal(check({ dependencies: { a: "^1.2.0", "@pro/icons": "5.0.0" }, devDependencies: { b: "3.x" } }), undefined);
   assert.equal(check({ dependencies: { alias: "1" }, optionalDependencies: { alias: "1" } }), undefined);
+  assert.match(check({ optionalDependencies: { a: "^2.0.0" } }) ?? "", /a es 1\.4\.0/);
+  assert.equal(check({ peerDependencies: { a: "1", gone: "1" }, peerDependenciesMeta: { gone: { optional: true } } }), undefined);
+  assert.match(check({ peerDependencies: { gone: "1" } }) ?? "", /falta gone/);
+  assert.match(check({ peerDependencies: { a: "2" } }) ?? "", /a es 1\.4\.0/);
   assert.match(check({ dependencies: { a: "^2.0.0" } }) ?? "", /a es 1\.4\.0 y se necesita \^2\.0\.0/);
   assert.match(check({ dependencies: { "@pro/new": "1" } }) ?? "", /falta @pro\/new/);
   assert.match(check({ dependencies: { a: "1" }, workspaces: ["x"] }) ?? "", /workspaces/);
