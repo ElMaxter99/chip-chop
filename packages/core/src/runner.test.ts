@@ -264,3 +264,70 @@ test("only a registry that refuses the credentials is explained as such", () => 
   assert.match(registryAuthHint("npm error 401 Unauthorized - GET https://npm.example.com/pkg") ?? "", /npm\.example\.com pide/);
   assert.equal(registryAuthHint("npm ERR! code ERESOLVE\nnpm WARN deprecated angular@1.8.0"), undefined);
 });
+
+test("a registry that refuses access falls back to the installed node_modules, and a branch they fit does not install", { skip: process.platform === "win32" }, async () => {
+  const app = makeRepo();
+  const bin = mkdtempSync(join(tmpdir(), "chipchop-npm-"));
+  const originalPath = process.env.PATH;
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: app, stdio: "ignore" });
+  const file = join(app, ".chipchop", "config.yaml");
+  const configure = (install: string) => {
+    const config = parse(readFileSync(file, "utf8")) as Config;
+    config.build = { install };
+    config.serve = { staticDir: ".", url: "http://localhost:{port}" };
+    writeFileSync(file, stringify(config));
+  };
+  let logs: string[] = [];
+  const prepare = () => {
+    logs = [];
+    return prepareTarget({ hostAppDir: app, target: { ref: "develop", label: "develop" }, catalog: "cwd", install: true, keepWorktree: false, log: (line) => logs.push(line) });
+  };
+  const runs = () => logs.filter((line) => line.startsWith("$ "));
+  try {
+    // Like npm: it only needs the registry when the private package is missing. It also writes, to detect a shared folder.
+    writeFileSync(join(bin, "npm"), '#!/bin/sh\n[ "$1" = ci ] && rm -rf node_modules\nif [ -f node_modules/pro/ok ]; then echo changed > node_modules/pro/ok; exit 0; fi\nmkdir -p node_modules/partial\necho "npm ERR! code E401" >&2\nexit 1\n', { mode: 0o755 });
+    process.env.PATH = `${bin}:${originalPath}`;
+    const branch = (manifest: object) => {
+      writeFileSync(join(app, "package.json"), JSON.stringify(manifest));
+      git("add", "package.json");
+      git("commit", "-m", "Dependencies");
+    };
+    branch({ dependencies: { pro: "^1.0.0" } });
+    configure("npm install");
+    await assert.rejects(prepare(), /pide autenticación/);
+    assert.deepEqual(runs(), ["$ npm install"]);
+    mkdirSync(join(app, "node_modules", "pro"), { recursive: true });
+    writeFileSync(join(app, "node_modules", "pro", "ok"), "original");
+    for (const command of ["npm install", "npm ci"]) {
+      configure(command);
+      await (await prepare()).cleanup();
+      assert.deepEqual(runs(), [`$ ${command}`, "$ npm install"]);
+      assert.equal(readFileSync(join(app, "node_modules", "pro", "ok"), "utf8"), "original");
+    }
+    rmSync(join(app, "node_modules", "pro", "ok"));
+    await assert.rejects(prepare(), /pide autenticación/);
+    assert.equal(runs().length, 2);
+
+    // What is installed is what the branch asks for: nothing to install.
+    writeFileSync(join(app, "node_modules", "pro", "package.json"), '{"version":"1.2.0"}');
+    writeFileSync(join(app, "node_modules", "pro", "ok"), "original");
+    const reused = await prepare();
+    await reused.cleanup();
+    assert.deepEqual(runs(), []);
+    assert.ok(logs.some((line) => line.includes("se copia su node_modules")));
+    // The project's own install scripts still run, on the copy.
+    branch({ dependencies: { pro: "^1.0.0" }, scripts: { postinstall: "bower install" } });
+    await (await prepare()).cleanup();
+    assert.deepEqual(runs(), ["$ npm install"]);
+    assert.equal(readFileSync(join(app, "node_modules", "pro", "ok"), "utf8"), "original");
+    // Another version of the dependency is installed as usual.
+    branch({ dependencies: { pro: "^2.0.0" } });
+    await (await prepare()).cleanup();
+    assert.ok(logs.some((line) => line.includes("pro es 1.2.0 y se necesita ^2.0.0")));
+    assert.equal(runs()[0], "$ npm ci");
+  } finally {
+    process.env.PATH = originalPath;
+    rmSync(bin, { recursive: true, force: true });
+    rmSync(app, { recursive: true, force: true });
+  }
+});
